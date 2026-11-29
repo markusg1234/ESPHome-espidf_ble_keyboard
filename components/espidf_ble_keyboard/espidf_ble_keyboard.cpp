@@ -6011,15 +6011,18 @@ void EspidfBleKeyboard::execute_action(const std::string &action) {
     struct DepthGuard {
         EspidfBleKeyboard *kb;
         uint8_t &depth;
-        DepthGuard(EspidfBleKeyboard *k, uint8_t &d) : kb(k), depth(d) { depth++; }
+        DepthGuard(EspidfBleKeyboard *k, uint8_t &d) : kb(k), depth(d) {
+            if (depth++ == 0) kb->chains_running_.fetch_add(1);
+        }
         // Report once the whole chain has unwound, not per level: logging from
         // inside the chain costs the very stack being measured. The remote's
         // style catches up here for the same reason it is held in the first
-        // place — this is the one place that knows the chain is over, whichever
-        // task ran it and however deeply the switch was nested.
+        // place — this is the one place that knows a chain is over, however
+        // deeply the switch was nested — and only once no task is running one.
         ~DepthGuard() {
-            depth--;
-            if (depth == 0) { kb->report_action_stack_(); kb->release_style_hold_(); }
+            if (--depth != 0) return;
+            kb->report_action_stack_();
+            if (kb->chains_running_.fetch_sub(1) == 1) kb->release_style_hold_();
         }
     } depth_guard(this, action_depth_);
 
@@ -6054,7 +6057,9 @@ void EspidfBleKeyboard::execute_action(const std::string &action) {
     // conditional or a repeat count on a panel instead of the key that was hit.
     // A press sent to a linked keyboard is that keyboard's to show, not this one's,
     // and so are the keys of a to: step.
-    if (action_depth_ == 1 && action.find("lcd:") != 0 && action.find("if:") != 0 &&
+    // Only while no other task is running a chain: last_action_ is a string, and
+    // two tasks must never write it at once.
+    if (action_depth_ == 1 && chains_running_.load() == 1 && action.find("lcd:") != 0 && action.find("if:") != 0 &&
         action.find("alternate:") != 0 && action.find("repeat:") != 0 && action.find("peer:") != 0 &&
         action.find("to:") != 0 && action.find("once:") != 0) {
         // A key pressed on a tab showing another host's page arrives wrapped in

@@ -4,6 +4,14 @@ All notable changes to this project are documented here. This project follows
 [semantic versioning](https://semver.org/); releases are tagged `vX.Y.Z` and the
 web control page shows the matching version badge.
 
+## Unreleased
+
+### Fixed
+- **Host Actions keep working while another one waits.** During a Host Action's delay, the web
+  page's press-and-hold keys and the keyboard's YAML buttons and automations did their built-in key
+  instead of their own Host Action, and a YAML button's waiting Host Action did the same to every
+  other key.
+
 ## v1.22.0 — 2026-11-28
 
 ### Added

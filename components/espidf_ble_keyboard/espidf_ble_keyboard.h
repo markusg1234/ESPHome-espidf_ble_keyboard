@@ -1240,8 +1240,11 @@ class EspidfBleKeyboard : public Component
   std::vector<ButtonInfo> yaml_overrides_[MAX_HOST_SLOTS];
   std::vector<ButtonInfo> nvs_overrides_[MAX_HOST_SLOTS];
   // Depth guard: overrides only apply at depth 0, so an override body naming
-  // itself runs the built-in action instead of recursing forever.
-  uint8_t override_depth_{0};
+  // itself runs the built-in action instead of recursing forever. This and the
+  // other chain counters are thread_local, one set per task: a Host Action
+  // waiting in a delay: on one task must not switch Host Actions off on another,
+  // use up its depth caps or lend it its page slot.
+  static inline thread_local uint8_t override_depth_{0};
   /// Table-driven remote button actions (D-pad, Power, Channel, colour, apps).
   /// Returns false if the name isn't one of them, so the caller falls through.
   bool execute_remote_action_(const std::string &action);
@@ -1391,8 +1394,8 @@ class EspidfBleKeyboard : public Component
   // character no action string starts with, as PEER_JOB is.
   static const char TIMER_JOB = '\x1E';
   // The host whose Host Action is running under host_action:N: — the page a key
-  // was pressed on, when that is not the active host. -1 otherwise.
-  int8_t page_slot_ctx_{-1};
+  // was pressed on, when that is not the active host. -1 otherwise. Per task.
+  static inline thread_local int8_t page_slot_ctx_{-1};
   void run_after_(const std::string &action);
   void drop_timer_(uint8_t i);
   void timers_loop_();
@@ -1421,6 +1424,8 @@ class EspidfBleKeyboard : public Component
   // task running the action, read by the web task serving /hosts.
   std::atomic<int8_t> style_hold_{-1};
   void release_style_hold_();
+  // Chains running, on any task. The hold above is let go when the last one ends.
+  std::atomic<uint8_t> chains_running_{0};
   void publish_remote_lists_();
   // Entity states the web task and the action task want sent. They set a bit and
   // loop() publishes: ESPHome's API is only safe to feed from the main loop, which
@@ -1445,8 +1450,9 @@ class EspidfBleKeyboard : public Component
   /// one waiting.
   void sleep_ms_(uint32_t ms);
   static void action_task_entry_(void *arg);
-  UBaseType_t act_low_{(UBaseType_t) -1};
-  uint8_t act_deepest_{0};
+  // The stack probe's readings for the chain this task is running.
+  static inline thread_local UBaseType_t act_low_{(UBaseType_t) -1};
+  static inline thread_local uint8_t act_deepest_{0};
 
 #ifdef USE_BLE_KB_PRESENCE
   // Presence test (presence_scan:). loop() starts and stops the scans and matches
@@ -1789,18 +1795,19 @@ class EspidfBleKeyboard : public Component
   static const size_t MAX_ONCE_GATES = 16;
   std::map<std::string, OnceRec> once_ran_;
   // Nesting depth for `macro:<name>`; macros run inline, so this bounds the
-  // stack when macros reference each other.
+  // stack when macros reference each other. Per task, as override_depth_ is.
   static const uint8_t MAX_MACRO_DEPTH = 4;
-  uint8_t macro_depth_{0};
+  static inline thread_local uint8_t macro_depth_{0};
   // Nesting depth for action strings themselves. repeat:, alternate: and the
   // '|' split all call back into execute_action(), and nothing bounded that:
   // the per-level repeat cap multiplies through nesting rather than limiting
   // it, so a string short enough to fit in one request could recurse far deeper
   // than the web server task's stack — measured at ~860 bytes free — and run
   // off the end of it before typing a single key. Eight is past anything
-  // written by hand and well short of what the stack can carry.
+  // written by hand and well short of what the stack can carry. Per task: each
+  // task's stack is its own.
   static const uint8_t MAX_ACTION_DEPTH = 8;
-  uint8_t action_depth_{0};
+  static inline thread_local uint8_t action_depth_{0};
 };
 
 class EspidfBleKeyboardButton : public button::Button, public Component {
