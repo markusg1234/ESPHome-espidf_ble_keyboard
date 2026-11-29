@@ -179,6 +179,7 @@ class EspidfBleKeyboard : public Component
   void send_sleep();
   void send_shutdown();
   void send_hibernate();
+  void send_restart();
   void send_consumer(uint16_t usage);
   void send_power();
   void send_media_play_pause();
@@ -1703,6 +1704,7 @@ class EspidfBleKeyboard : public Component
   /// The stack's room for reports on this link, and the most it has had (tx_room_max_).
   uint16_t tx_room_();
   void send_system_(uint8_t usage);
+  void run_dialog_(const char *command);  // Win+R, then the command typed
 
   // Non-blocking string typing state machine (driven from loop())
   // Keystrokes are pre-resolved (UTF-8 decoded + layout-mapped) at enqueue time,

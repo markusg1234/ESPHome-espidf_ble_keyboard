@@ -1,6 +1,6 @@
 # ⌨️ BLE Keyboard Keycodes Reference
 
-> **Looking for named actions?** `sleep`, `shutdown`, `hibernate`, `power`, `mute`, `volume_up`, `play_pause` and more are documented in the [README](../README.md#action-types).
+> **Looking for named actions?** `sleep`, `shutdown`, `hibernate`, `restart`, `power`, `mute`, `volume_up`, `play_pause` and more are documented in the [README](../README.md#action-types).
 
 Use keycodes in the `action:` field with the `combo:` syntax:
 

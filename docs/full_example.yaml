@@ -256,6 +256,10 @@ button:
     action: "sleep"
   - platform: espidf_ble_keyboard
     keyboard_id: my_keyboard
+    name: "Restart PC"
+    action: "restart"
+  - platform: espidf_ble_keyboard
+    keyboard_id: my_keyboard
     name: "Do Not Disturb"
     action: "do_not_disturb"
 

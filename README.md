@@ -16,7 +16,7 @@ This is a custom [ESPHome](https://esphome.io) component that turns an ESP32 int
 * **String Typing:** Type any string directly. The active **keyboard layout** (`us`, `uk`, `de`, `be`) controls how each character is mapped to HID keycodes. UK adds `£`, `¬`, `€`; DE adds `ä`, `ö`, `ü`, `ß`, `€`, `§`, `°`; BE adds `é`, `è`, `à`, `ç`, `ù`, `€`, `£`, `²`, `§`, `µ` plus dead-key sequences (`â ê î ô û ä ë ï ö ü` + uppercase) via UTF-8.
 * **Keyboard Layouts:** Choose `us` (default), `uk`, `de`, or `be` in YAML, or switch live from the web UI (persisted to NVS). Layout is fully extensible — see [Keyboard layouts](#keyboard-layouts).
 * **Press and hold (push-to-talk):** Hold a key down on the host for as long as a physical button is held, instead of sending a tap — per key, and per button per host on the web remote. See [Press and hold](#press-and-hold).
-* **Pre-defined Actions:** Built-in helpers for `ctrl_alt_del`, `sleep`, `hibernate` and `shutdown`.
+* **Pre-defined Actions:** Built-in helpers for `ctrl_alt_del`, `sleep`, `hibernate`, `restart` and `shutdown`.
 * **Media Keys:** Control volume, playback, mute and more via HID consumer control.
 * **Power Button:** Native HID power/sleep signals — no Run dialog, clean OS-level control.
 * **Consumer Control:** Send any HID consumer code directly from YAML using `consumer:0xXXXX` syntax.
@@ -202,6 +202,11 @@ button:
     keyboard_id: my_keyboard
     name: "Shutdown PC"
     action: "shutdown"
+
+  - platform: espidf_ble_keyboard
+    keyboard_id: my_keyboard
+    name: "Restart PC"
+    action: "restart"
 
   - platform: espidf_ble_keyboard
     keyboard_id: my_keyboard
@@ -571,6 +576,7 @@ espidf_ble_keyboard:
 | `"ctrl_alt_del"` | Send the Ctrl+Alt+Del secure login sequence. |
 | `"sleep"` | HID System Sleep signal — clean OS-level sleep. |
 | `"hibernate"` | Hibernate the PC — saves to disk, full power off. Requires `powercfg /hibernate on`. |
+| `"restart"` | Restart a Windows PC through the Run dialog, as hibernate does. An app with unsaved work still gets to ask first. |
 | `"shutdown"` | HID System Power Down signal — clean OS-level shutdown. |
 | `"power"` | HID power button — triggers Windows power button action. |
 | `"mute"` | Toggle mute (`0x00E2`). Android mutes whatever its volume keys would change: on a Samsung phone with *Use Volume keys for media* on, that's media, so the slider drops to 0. It never selects the phone's Sound / Vibrate / Mute mode — see [Phone sound modes](#phone-sound-modes-android). |
@@ -3708,7 +3714,7 @@ After the first successful bond, reconnect behavior is typically stable.
 * **iOS pairs but no typing/control:** Ensure you are using `passkey_mode: secure_connections`. Remove the bond on both the iOS device and the ESP32 (reboot/reflash), then pair again. After pairing, check the log for `Consumer CCC=0x0001` and `System CCC=0x0001` — if these are missing, iOS has not fully subscribed to the HID reports. Reflash and re-pair from a clean state.
 * **Typed text in the wrong case:** Caps Lock is on at the host, and the host is a Mac or iPad, where Shift can't undo it — start the macro with `caps_lock:off`. See [Caps Lock and typed text](#caps-lock-and-typed-text).
 * **Typing speed / dropped characters:** The default `key_delay_ms: 80` (40ms key-down + 40ms key-up) suits most connections. If characters are dropped on a slow BLE connection, increase this value (e.g. `key_delay_ms: 120`). If typing feels too slow, it can be reduced. Either can be set for one host only — see [Typing per host](#typing-per-host). A curly quote or an accented letter missing from typed text is a character the layout has no key for — see [Characters a layout lacks](#characters-a-layout-lacks).
-* **Hibernate not working:** Hibernate uses the Windows Run dialog. Ensure the PC is not in a state where it is blocked (e.g., fullscreen app or UAC prompt). Also ensure hibernate is enabled: run `powercfg /hibernate on` in an admin command prompt.
+* **Hibernate or restart not working:** Both use the Windows Run dialog. Ensure the PC is not in a state where it is blocked (e.g., fullscreen app or UAC prompt). For hibernate, also ensure it is enabled: run `powercfg /hibernate on` in an admin command prompt.
 * **PC not waking from sleep:** Check that **USB Wake Support** (or similar) is enabled in your BIOS/UEFI Power Management settings.
 * **Re-pair after firmware update:** If the HID descriptor changes (e.g. after adding media keys), you must remove and re-pair the device in Windows Bluetooth settings.
 * **Hosts stop reconnecting after updating ESPHome to 2026.10:** its ESP-IDF, 5.5.6, lets a paired host reconnect once after each restart and refuses it from then on. Versions of this component from before the fix are affected — update it and install again. A host that still won't reconnect has thrown its key away after being refused: pair it again once.

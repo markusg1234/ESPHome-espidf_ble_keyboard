@@ -5353,14 +5353,22 @@ void EspidfBleKeyboard::send_mouse_goto(int32_t x, int32_t y) {
     send_mouse_report_(held_mouse_buttons_, -1, 0, 0);
 }
 
-void EspidfBleKeyboard::send_hibernate() {
+// A command typed into Windows' Run dialog. Hibernate and restart go this way
+// because Windows acts on no HID usage for either (it ignores System Cold and
+// Warm Restart).
+void EspidfBleKeyboard::run_dialog_(const char *command) {
     if (!is_connected_) return;
     // Win+R is a single blocking key combo (no watchdog risk).
     send_key_combo(0x08, 0x15);
     vTaskDelay(pdMS_TO_TICKS(600));
     // Queue the command text + Enter through the non-blocking state machine.
-    send_string("shutdown /h\n");
+    send_string(command);
 }
+
+void EspidfBleKeyboard::send_hibernate() { run_dialog_("shutdown /h\n"); }
+
+// At once, but not forced: an app with unsaved work still gets to ask.
+void EspidfBleKeyboard::send_restart() { run_dialog_("shutdown /r /t 0\n"); }
 
 // ── Centralized action executor ──────────────────────────────────
 
@@ -6437,6 +6445,7 @@ void EspidfBleKeyboard::execute_action(const std::string &action) {
     else if (action == "sleep")        send_sleep();
     else if (action == "shutdown")     send_shutdown();
     else if (action == "hibernate")    send_hibernate();
+    else if (action == "restart")      send_restart();
     else if (action == "power")        send_power();
     else if (action == "play_pause")   send_media_play_pause();
     else if (action == "next_track")   send_media_next();

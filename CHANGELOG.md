@@ -6,6 +6,10 @@ web control page shows the matching version badge.
 
 ## Unreleased
 
+### Added
+- **Restart a Windows PC** with the `restart` action. Like hibernate, it goes through the Run
+  dialog, and an app with unsaved work still gets to ask first.
+
 ### Fixed
 - **Host Actions keep working while another one waits.** During a Host Action's delay, the web
   page's press-and-hold keys and the keyboard's YAML buttons and automations did their built-in key
