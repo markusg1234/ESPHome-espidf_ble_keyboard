@@ -4,7 +4,7 @@ All notable changes to this project are documented here. This project follows
 [semantic versioning](https://semver.org/); releases are tagged `vX.Y.Z` and the
 web control page shows the matching version badge.
 
-## Unreleased
+## v1.23.0 — 2026-12-13
 
 ### Added
 - **Restart a Windows PC** with the `restart` action. Like hibernate, it goes through the Run
