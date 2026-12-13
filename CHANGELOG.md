@@ -11,6 +11,9 @@ web control page shows the matching version badge.
   made anywhere else moves it to match.
 - **YAML triggers for the hosts**: `on_connect`, `on_disconnect`, `on_host_switch` and
   `on_pair_refused`, on the main component.
+- **IR codes.** With an IR LED and receiver on the ESP32, the web page learns codes from your
+  remotes or takes pasted ones, and `ir:<name>` sends them from any key, macro or Host Action.
+  The same hardware can also show up in Home Assistant as an infrared adapter.
 
 ## v1.23.0 — 2026-12-13
 

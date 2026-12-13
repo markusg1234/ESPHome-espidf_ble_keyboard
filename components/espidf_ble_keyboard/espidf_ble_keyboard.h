@@ -29,6 +29,9 @@
 #include "esp_gap_ble_api.h"
 #include "esp_gatts_api.h"
 #include "nvs_flash.h"
+#ifdef USE_BLE_KB_IR
+#include "esphome/components/remote_base/remote_base.h"
+#endif
 
 #ifdef USE_BLE_KEYBOARD_WEB_CONTROL
 #include "esphome/components/web_server_base/web_server_base.h"
@@ -619,6 +622,40 @@ class EspidfBleKeyboard : public Component
   /// Staged bytes -> the slot already holding `name`, else the first free one.
   IconSave commit_icon(const std::string &name);
   bool delete_icon(const std::string &name);
+#ifdef USE_BLE_KB_IR
+
+  // IR codes (ir_codes.cpp): learned through `ir_receiver`, pasted on the page or
+  // restored from a backup, and sent with `ir:<name>` through `ir_transmitter`.
+  // Stored like the icons, a body to a slot and only the names and sizes in RAM.
+  // A body is text, "<carrier Hz>:<µs>,-<µs>,…", marks positive: ESPHome's own
+  // raw form, so a code pastes in straight from a receiver's log line.
+  static const uint8_t MAX_IR_CODES = 32;
+  static const uint16_t MAX_IR_LEN = 4000;
+  void set_ir_transmitter(remote_base::RemoteTransmitterBase *transmitter) { ir_tx_ = transmitter; }
+  void set_ir_receiver(remote_base::RemoteReceiverBase *receiver) { ir_rx_ = receiver; }
+  remote_base::RemoteReceiverListener *get_ir_listener() { return &ir_listener_; }
+  void set_ir_carrier(uint32_t hz) { ir_carrier_hz_ = hz; }
+  bool has_ir_transmitter() const { return ir_tx_ != nullptr; }
+  bool has_ir_receiver() const { return ir_rx_ != nullptr; }
+  uint32_t ir_carrier() const { return ir_carrier_hz_; }
+  /// Name of the code in slot `index`; empty when the slot is free.
+  const char *ir_code_name(uint8_t index) const { return index < MAX_IR_CODES ? ir_names_[index] : ""; }
+  uint16_t ir_code_size(uint8_t index) const { return index < MAX_IR_CODES ? ir_sizes_[index] : 0; }
+  bool read_ir_code(const std::string &name, std::string &out) const;
+  /// As stage_template_chunk, into the same buffer, capped at MAX_IR_LEN.
+  bool stage_ir_chunk(uint16_t seq, const std::string &data);
+  enum class IrSave : uint8_t { OK, BAD_NAME, BAD_CODE, NOTHING_STAGED, FULL, WRITE_FAILED };
+  /// Staged text -> the slot already holding `name`, else the first free one.
+  IrSave commit_ir_code(const std::string &name);
+  bool delete_ir_code(const std::string &name);
+  /// Arm the receiver: the next frame it hears is stored as `name`. An empty
+  /// name cancels. False for a bad name, or with no receiver.
+  bool ir_learn(const std::string &name);
+  /// {"state":"idle|waiting|done|timeout|full|failed","name":"…","left":s}
+  void append_ir_learn_json(std::string &json) const;
+  /// From the receiver, on the loop.
+  bool ir_on_receive_(remote_base::RemoteReceiveData data);
+#endif
 
   /// Run an action string on the component's own action task instead of the
   /// caller's. The web server's task has 4352 bytes, and a chain measured on
@@ -1570,6 +1607,38 @@ class EspidfBleKeyboard : public Component
   uint16_t icon_sizes_[MAX_ICONS]{};
   void load_icon_names_();
   int find_icon_(const std::string &name) const;
+#ifdef USE_BLE_KB_IR
+  // IR codes (NVS "irc<index>" for the body, "irn<index>" for the name), and the
+  // listener the receiver calls on the loop for every frame it hears.
+  static const uint8_t STAGED_IR = STAGED_ICON + 1;
+  class IrListener : public remote_base::RemoteReceiverListener {
+   public:
+    explicit IrListener(EspidfBleKeyboard *kb) : kb_(kb) {}
+    bool on_receive(remote_base::RemoteReceiveData data) override { return kb_->ir_on_receive_(data); }
+
+   protected:
+    EspidfBleKeyboard *kb_;
+  };
+  IrListener ir_listener_{this};
+  remote_base::RemoteTransmitterBase *ir_tx_{nullptr};
+  remote_base::RemoteReceiverBase *ir_rx_{nullptr};
+  uint32_t ir_carrier_hz_{38000};
+  char ir_names_[MAX_IR_CODES][16]{};
+  uint16_t ir_sizes_[MAX_IR_CODES]{};
+  // Learning, armed from the web task and finished on the loop.
+  enum : uint8_t { IR_IDLE, IR_WAITING, IR_DONE, IR_TIMEOUT, IR_FULL, IR_FAILED };
+  std::atomic<uint8_t> ir_learn_state_{IR_IDLE};
+  char ir_learn_name_[16]{};
+  std::atomic<uint32_t> ir_learn_until_ms_{0};
+  void load_ir_names_();
+  void ir_loop_();
+  int find_ir_code_(const std::string &name) const;
+  IrSave save_ir_code_(const std::string &name, const std::string &body);
+  void send_ir_now_(const std::string &name, uint32_t times, uint32_t gap_ms);
+#endif
+  /// The `ir:` action, "<name>[:<times>[:<gap ms>]]" (ir_codes.cpp). In a build
+  /// without IR it only says so, so the step is never typed to the host.
+  void run_ir_(const std::string &rest);
 
   // Multi-host state
   uint8_t host_slots_{MAX_HOST_SLOTS};

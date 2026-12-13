@@ -1429,6 +1429,58 @@ class BleKbWebHandler : public AsyncWebHandler {
       send_response(200, "application/json", body);
       return;
     }
+#ifdef USE_BLE_KB_IR
+
+    if (path == "ir_codes") {
+      // Names and sizes as /icons gives them, what this keyboard can do with
+      // them, and how a learn is going: the page polls this while one waits.
+      std::string json = "{\"max\":";
+      json.reserve(192 + EspidfBleKeyboard::MAX_IR_CODES * 36);
+      json += std::to_string(EspidfBleKeyboard::MAX_IR_CODES);
+      json += ",\"len\":";
+      json += std::to_string(EspidfBleKeyboard::MAX_IR_LEN);
+      json += ",\"carrier\":";
+      json += std::to_string(kb_->ir_carrier());
+      json += kb_->has_ir_transmitter() ? ",\"tx\":true" : ",\"tx\":false";
+      json += kb_->has_ir_receiver() ? ",\"rx\":true" : ",\"rx\":false";
+      json += ",\"learn\":";
+      kb_->append_ir_learn_json(json);
+      json += ",\"items\":[";
+      bool first = true;
+      for (uint8_t i = 0; i < EspidfBleKeyboard::MAX_IR_CODES; i++) {
+        const char *n = kb_->ir_code_name(i);
+        if (!n[0]) continue;
+        if (!first) json += ",";
+        first = false;
+        json += "{\"name\":\"";
+        json += n;  // a-z, 0-9 and _ by the time it is stored
+        json += "\",\"size\":";
+        json += std::to_string(kb_->ir_code_size(i));
+        json += "}";
+      }
+      json += "]}";
+      send_response(200, "application/json", json);
+      return;
+    }
+
+    if (path == "ir_code") {
+      // One code's text, for a backup or for copying elsewhere.
+      std::string name = request->hasArg("name") ? request->arg("name").c_str() : "";
+      size_t need = 0;
+      for (uint8_t i = 0; i < EspidfBleKeyboard::MAX_IR_CODES; i++) {
+        if (!name.empty() && name == kb_->ir_code_name(i)) need = kb_->ir_code_size(i);
+      }
+      if (need > 0 && heap_short(need, "IR code", name.c_str()))
+        return;
+      std::string body;
+      if (!kb_->read_ir_code(name, body)) {
+        send_response(404, "text/plain", "No IR code by that name");
+        return;
+      }
+      send_response(200, "text/plain", body);
+      return;
+    }
+#endif
 
     if (path == "backup") {
       // Guarded like /irk, and for a milder version of the same reason. It is
@@ -2314,6 +2366,64 @@ class BleKbWebHandler : public AsyncWebHandler {
         send_response(200, "text/plain", "OK");
       }
 
+#ifdef USE_BLE_KB_IR
+    } else if (path == "ir_chunk") {
+      // One piece of a pasted or restored code, into the buffer styles and icons use.
+      int seq = request->hasArg("seq") ? atoi(request->arg("seq").c_str()) : -1;
+      std::string data = request->hasArg("data") ? request->arg("data").c_str() : "";
+      if (seq < 0 || seq > 65535) {
+        send_response(400, "text/plain", "Invalid chunk number");
+      } else if (!kb_->stage_ir_chunk((uint16_t) seq, data)) {
+        send_response(400, "text/plain",
+                      "Chunk rejected — start again (IR codes are capped at 4000 characters)");
+      } else {
+        send_response(200, "text/plain", "OK");
+      }
+
+    } else if (path == "ir_save") {
+      std::string name = request->hasArg("name") ? request->arg("name").c_str() : "";
+      switch (kb_->commit_ir_code(name)) {
+        case EspidfBleKeyboard::IrSave::OK:
+          send_response(200, "text/plain", "OK");
+          break;
+        case EspidfBleKeyboard::IrSave::BAD_NAME:
+          send_response(400, "text/plain", "Invalid name (max 15 chars: a-z, 0-9, _)");
+          break;
+        case EspidfBleKeyboard::IrSave::BAD_CODE:
+          send_response(400, "text/plain",
+                        "Not a raw IR code: microseconds, marks and spaces taking turns from a mark");
+          break;
+        case EspidfBleKeyboard::IrSave::NOTHING_STAGED:
+          send_response(400, "text/plain", "Nothing uploaded to save");
+          break;
+        case EspidfBleKeyboard::IrSave::FULL:
+          send_response(409, "text/plain", "No room — the keyboard holds 32 IR codes. Delete one first.");
+          break;
+        default:
+          send_response(400, "text/plain", "Could not write the IR code to storage");
+          break;
+      }
+
+    } else if (path == "ir_delete") {
+      std::string name = request->hasArg("name") ? request->arg("name").c_str() : "";
+      if (!kb_->delete_ir_code(name)) {
+        send_response(404, "text/plain", "No IR code by that name");
+      } else {
+        send_response(200, "text/plain", "OK");
+      }
+
+    } else if (path == "ir_learn") {
+      // A name arms the receiver for the next code it hears; none cancels.
+      std::string name = request->hasArg("name") ? request->arg("name").c_str() : "";
+      if (!kb_->ir_learn(name)) {
+        send_response(400, "text/plain",
+                      kb_->has_ir_receiver() ? "Invalid name (max 15 chars: a-z, 0-9, _)"
+                                             : "This keyboard has no ir_receiver: in its YAML");
+      } else {
+        send_response(200, "text/plain", "OK");
+      }
+
+#endif
     } else if (path == "goto_scale_slot") {
       // Restore calibration for any slot, not just the active one.
       int slot = request->hasArg("slot") ? atoi(request->arg("slot").c_str()) : -1;

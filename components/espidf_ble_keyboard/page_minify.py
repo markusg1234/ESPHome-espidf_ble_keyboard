@@ -19,6 +19,41 @@ class PageMinifyError(Exception):
     pass
 
 
+# A part of the page that only some builds use sits between markers: in HTML
+#   <!--feature:ir--> ... <!--/feature:ir-->
+# and in script
+#   /*feature:ir*/ ... /*/feature:ir*/
+# strip_page_features() drops each block whose feature is off, and only the
+# markers of the rest. The markers are comments, so a page served as written,
+# as the test stub serves it, keeps every part. Blocks don't nest; one left open,
+# closed twice or closed by the other kind of marker raises.
+_FEATURE_MARK = re.compile(r"<!--(/?)feature:([a-z_]+)-->|/\*(/?)feature:([a-z_]+)\*/")
+
+
+def strip_page_features(html, enabled):
+    out, i, open_mark = [], 0, None
+    for m in _FEATURE_MARK.finditer(html):
+        html_mark = m.group(2) is not None
+        closing = (m.group(1) if html_mark else m.group(3)) == "/"
+        name = m.group(2) if html_mark else m.group(4)
+        if not closing:
+            if open_mark is not None:
+                raise PageMinifyError(f"feature:{name} opened inside feature:{open_mark[0]}")
+            out.append(html[i:m.start()])
+            open_mark = (name, html_mark)
+        else:
+            if open_mark != (name, html_mark):
+                raise PageMinifyError(f"feature:{name} closed without being opened")
+            if name in enabled:
+                out.append(html[i:m.start()])
+            open_mark = None
+        i = m.end()
+    if open_mark is not None:
+        raise PageMinifyError(f"feature:{open_mark[0]} is never closed")
+    out.append(html[i:])
+    return "".join(out)
+
+
 # After one of these a '/' starts a regex; after anything else that ends a value
 # it divides.
 _REGEX_AFTER_CHARS = set("(,=:[!&|?{};+-*%<>~^")

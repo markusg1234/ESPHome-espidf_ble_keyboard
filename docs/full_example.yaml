@@ -1,7 +1,8 @@
 # espidf_ble_keyboard with every feature switched on, for five hosts. Delete what you don't need.
 # Commented-out blocks need hardware or a second device: linked keyboards, battery, GPIO keys,
-# Wake-on-LAN and an IR blaster. Macros, remote styles, on-connect actions, screen keyboards
-# and the IRK settings are set on the web page, not here — see the README.
+# Wake-on-LAN, an IR LED and receiver, and an IR blaster. Macros, remote styles, on-connect
+# actions, screen keyboards, IR codes and the IRK settings are set on the web page, not here —
+# see the README.
 
 substitutions:
   device_name: bluetooth-keyboard
@@ -152,6 +153,9 @@ espidf_ble_keyboard:
 
   presence_scan: true
   bluetooth_logs: warnings       # the Bluetooth stack's own log lines: warnings, errors or none (less flash)
+  # ir_transmitter: ir_tx        # the IR blocks at the end: send codes with ir:<name>
+  # ir_receiver: ir_rx           # learn them from a remote on the web page
+  # ir_carrier_frequency: 38kHz
   # battery_level: battery_pct   # the ADC sensor below
 
   on_rssi_above:
@@ -387,6 +391,10 @@ button:
   # - platform: wake_on_lan
   #   name: "Wake PC"
   #   target_mac_address: "AA:BB:CC:DD:EE:FF"
+  # - platform: espidf_ble_keyboard
+  #   keyboard_id: my_keyboard
+  #   name: "TV Power IR"
+  #   action: "ir:tv_power"        # a code learned under that name
 
   - platform: restart
     id: restart_button
@@ -556,3 +564,31 @@ sensor:
   #     - clamp:
   #         min_value: 0
   #         max_value: 100
+
+# An IR LED and an IR receiver, for the keyboard's IR codes and for Home Assistant's infrared
+# adapter (Settings > Connectivity > Infrared); leave out without the hardware.
+# remote_transmitter:
+#   - id: ir_tx
+#     pin: GPIO25
+#     carrier_duty_percent: 50%
+#     non_blocking: true
+#
+# remote_receiver:
+#   id: ir_rx
+#   pin:
+#     number: GPIO27
+#     inverted: true
+#     mode:
+#       input: true
+#       pullup: true
+#   tolerance: 25%
+#   idle: 10ms
+#
+# infrared:
+#   - platform: ir_rf_proxy
+#     name: IR Transmitter
+#     remote_transmitter_id: ir_tx
+#   - platform: ir_rf_proxy
+#     name: IR Receiver
+#     receiver_frequency: 38kHz
+#     remote_receiver_id: ir_rx

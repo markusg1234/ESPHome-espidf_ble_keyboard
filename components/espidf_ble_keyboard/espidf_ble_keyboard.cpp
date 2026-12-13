@@ -3460,6 +3460,9 @@ void EspidfBleKeyboard::setup() {
     apply_typing_(active_slot_);
     load_templates_();
     load_icon_names_();
+#ifdef USE_BLE_KB_IR
+    load_ir_names_();
+#endif
     // Publish after loading, not just when the sensors are attached: the
     // set_*_sensor() calls run at registration, which is before this setup()
     // reads NVS, so their initial publish always described an empty list. Until
@@ -3913,6 +3916,9 @@ void EspidfBleKeyboard::loop() {
     host_events_loop_(false);
 #endif
     check_on_connect_();
+#ifdef USE_BLE_KB_IR
+    ir_loop_();  // a learn nothing answered in time
+#endif
 
     if (is_connected_) {
         s_directed_adv_active = false;
@@ -6572,6 +6578,11 @@ void EspidfBleKeyboard::execute_action(const std::string &action) {
     // string gets typed to the host as literal text instead of running.
     else if (action.find("press_button:") == 0) {
         press_external_button_(action.substr(13));
+    }
+    // An IR code. Here in a build without IR too, so a macro copied from a
+    // keyboard that has it never types "ir:…" into the host.
+    else if (action.find("ir:") == 0) {
+        run_ir_(action.substr(3));
     }
     // A step run only when it is due. One step, after the '|' split, so the
     // steps after it in a macro always run.

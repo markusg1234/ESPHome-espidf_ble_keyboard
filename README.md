@@ -25,6 +25,7 @@ This is a custom [ESPHome](https://esphome.io) component that turns an ESP32 int
 * **RSSI Sensor:** Read the signal strength (dBm) of the connected host on a configurable interval. Supports proximity-based automations via `on_rssi_above` / `on_rssi_below`.
 * **Host MAC Sensor:** Expose the Bluetooth address of the connected host, so automations can act on *which* machine is connected. Reports the stable identity address, so it holds even on Android and iOS where the connection address rotates.
 * **Bonded Slot Protection:** A host slot belongs to its host until you forget it. A stranger that pairs while a bonded slot is active is refused and its bond removed, instead of quietly taking the slot over.
+* **IR Codes:** With an IR LED and receiver on the ESP32, learn codes from your remotes on the web page and send them with `ir:<name>` from any key, macro or Host Action. The same hardware can show up in Home Assistant as an infrared emitter and receiver. See [IR codes](#ir-codes).
 * **Host Select and Events:** The hosts as a Home Assistant drop-down that switches on a pick and follows every switch, and YAML triggers for a host connecting, leaving, being switched to, or a stranger being refused. See [`select`](#select-platform-espidf_ble_keyboard) and [Host events](#host-events).
 * **Keyboard LED Feedback:** Expose host-side Num Lock, Caps Lock, and Scroll Lock LED state as ESPHome binary sensors. Updated whenever the host writes a HID output report.
 * **Battery Level:** Report a real charge percentage over the BLE Battery Service, so the host's Bluetooth settings show it like any other wireless keyboard. Point `battery_level:` at any sensor reading 0–100. See [Battery level](#battery-level).
@@ -344,6 +345,9 @@ binary_sensor:
 * **battery_level** (Optional, ID): A sensor whose value (0–100) is published over the BLE Battery Service, so the host's Bluetooth settings show the keyboard's real charge. Any sensor reading a percentage will do — an ADC with a calibration filter, a fuel-gauge IC, a template sensor. Values outside 0–100 are clamped and an unavailable reading is ignored rather than sent as 0%. Without this the service is still advertised and reports a fixed 100%. See [Battery level](#battery-level).
 * **presence_scan** (Optional, bool): Listen for paired hosts nearby, all the time — for the `presence`, `presence_count` and `presence_rssi` sensors, and for the web page's green dots, which the **Green dot** tick box under **Host Actions → Identity Key (IRK)** shows or hides in each browser; the **IRK** and **MAC** boxes beside it choose what counts as hearing a host. The radio spends about a tenth of its time listening. Defaults to `false`. See [Paired hosts nearby](#paired-hosts-nearby).
 * **bluetooth_logs** (Optional, string): How much of the Bluetooth stack's own logging is built into the firmware — its `BT_…` lines, not this component's. `warnings` (default) keeps its warnings and errors, `errors` drops the warnings and frees about 27 KB of flash, and `none` drops everything it logs and frees about 100 KB. They are the only account of a fault inside the stack, so give them up only on a board that is short of flash, and put them back while chasing a pairing or connection problem.
+* **ir_transmitter** (Optional, ID): A `remote_transmitter` with an IR LED, for sending [IR codes](#ir-codes) with `ir:<name>`.
+* **ir_receiver** (Optional, ID): A `remote_receiver` with an IR receiver, for learning [IR codes](#ir-codes) from a remote.
+* **ir_carrier_frequency** (Optional, frequency): What a learned code is sent at. A receiver hears a code with its carrier already taken off, so it can't tell. Defaults to `38kHz`, which most remotes use; 1–500 kHz.
 * **keyboard_layout** (Optional, string): Default keyboard layout. One of `us` (default), `uk`, `de`, `be`. Controls how `send_string` maps each character to USB HID keycodes — must match the *host's* keyboard layout. A host can have its own: `layout:` in its `hosts:` entry, or one picked for it on the web page. See [Keyboard layouts](#keyboard-layouts) below.
 * **hosts** (Optional, list): Per-slot settings. Each entry has:
   * **slot** (Required, int): Host slot number (0–9).
@@ -1687,6 +1691,7 @@ The panel is a deliberate 16 characters wide, so it sits inside the 280px body a
 | `"forget_host:N"` | Remove the bond for host slot N (0–9). Clears the stored address and removes the BLE bond from the ESP32. If the forgotten host is currently connected, it is disconnected. |
 | `"advertise:N:on"` / `":off"` / `":toggle"` | Turn host slot N's Bluetooth on or off, as the Host Actions tick does; without N, the active host's. Off on the active host disconnects it. See [A Slot That Never Advertises](#a-slot-that-never-advertises). |
 | `"press_button:<object_id>"` | Press another ESPHome button — e.g. `press_button:samsung_43_m70f_wol`. See [Pressing other ESPHome buttons](#pressing-other-esphome-buttons). |
+| `"ir:<name>"` | Send a learned or pasted [IR code](#ir-codes). `ir:<name>:3` sends it three times, 40 ms apart, and `ir:<name>:3:100` sets the gap, 0–1000 ms. |
 | `"alternate:<a> \|\| <b> \|\| …"` | Run **one branch** per press, advancing each time. Branches split on `\|\|`; a single `\|` still means "next step", so a branch can be a whole sequence. See [Toggling one button between two actions](#toggling-one-button-between-two-actions). |
 | `"macro:<name>"` | Run a stored [web macro](#web-macros) by name — a live reference, so editing the macro updates everything pointing at it. Macros may call each other (nesting is capped). |
 | `"if:<source>: <when on> \|\| <when off>"` | Branch on something the device actually knows, instead of `alternate:`'s blind counter. Branches split on `\|\|` and each may be a whole sequence. Nothing runs until the source has a state. See [Branching on real state](#branching-on-real-state). |
@@ -1926,6 +1931,61 @@ mode: single
 Then `ha_action:script.phone_ringer;mode=next` on a key steps Sound → Vibrate → Mute → Sound, starting from the mode the phone is actually in, so changing it by hand doesn't put the key out of step. `mode=normal`, `mode=vibrate` and `mode=silent` set one mode. The key or macro needs both switches from [Calling Home Assistant Actions](#calling-home-assistant-actions): `ha_action: true` in the keyboard's YAML and **Allow the device to perform Home Assistant actions** in HA.
 
 On the phone, switch on *Remotely control app & device* for your server: in the Companion app, go to *Settings → Companion app* and tap the server. Without it the app ignores commands and a run does nothing at all. `next` also needs the app's *Ringer mode* sensor, which is off until you enable it under *Settings → Companion app → Manage sensors*. The first command asks for Do Not Disturb access. If a run posts an ordinary notification instead of changing the mode, the command wasn't one of the three modes. The app may also turn Do Not Disturb on with `silent`, and off with the other two.
+
+---
+
+## IR Codes
+
+With an IR LED and an IR receiver on the ESP32, the keyboard learns codes from the remotes in the room and sends them itself, with no Home Assistant in between. An `ir:<name>` step goes anywhere an action does: a remote key, a macro, a Host Action, a YAML button.
+
+```yaml
+remote_transmitter:
+  id: ir_tx
+  pin: GPIO25                # the IR LED, through a transistor
+  carrier_duty_percent: 50%
+  non_blocking: true         # sending doesn't hold up the keyboard
+
+remote_receiver:
+  id: ir_rx
+  pin:
+    number: GPIO27           # a 38 kHz receiver such as a TSOP38238
+    inverted: true
+    mode:
+      input: true
+      pullup: true
+  tolerance: 25%
+  idle: 10ms
+
+espidf_ble_keyboard:
+  id: my_keyboard
+  ir_transmitter: ir_tx
+  ir_receiver: ir_rx
+```
+
+**Learning.** Open **Host Actions → IR Codes**, type a name such as `tv_power` and press **Learn**. Point the remote at the receiver and press the button within 15 seconds. The keyboard keeps the first whole code it hears, and the list shows it with a button to send it straight away. A held button's repeat signal is too short to count, so a long press does no harm.
+
+**Pasting.** A code can go in by hand too: type its name, paste it into the box and press **Save**. The box takes raw timings in microseconds, as a receiver's `dump: raw` log line shows them (`Received Raw: 9000, -4500, 560, …`), a YAML list, or the stored form with its carrier first (`36000:2400,-600,…`).
+
+**Sending.** `ir:tv_power` sends the code once. Some devices want a code more than once before they act: `ir:tv_power:3` sends it three times, 40 ms apart, and `ir:tv_power:3:100` sets the gap.
+
+The keyboard holds 32 codes of up to 4000 characters. They are part of a backup, and a restore replaces them. A keyboard with only a receiver learns codes but can't send them, and one with only a transmitter sends pasted ones. The panel is in every build, so you can see the feature is there; its list and Learn button appear once the YAML names a transmitter or a receiver.
+
+### In Home Assistant
+
+The same LED and receiver can also serve Home Assistant, which lists them under **Settings → Connectivity → Infrared**. There, an infrared integration such as LG Infrared sends through the LED, and the receiver can trigger automations. Add ESPHome's own IR proxy, one entity for each:
+
+```yaml
+infrared:
+  - platform: ir_rf_proxy
+    name: IR Transmitter
+    remote_transmitter_id: ir_tx
+  - platform: ir_rf_proxy
+    name: IR Receiver
+    receiver_frequency: 38kHz
+    remote_receiver_id: ir_rx
+```
+
+Both share the hardware with the keyboard: what the receiver hears goes to Home Assistant and to a learn alike. ESPHome marks the proxy experimental, and it needs the `api:` component.
 
 ---
 

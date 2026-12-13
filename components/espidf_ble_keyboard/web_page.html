@@ -1335,6 +1335,18 @@ A button is its action name, or <code>["spare1","Netflix"]</code> to label it &m
 <div id="ico-msg" style="font-size:11px;color:var(--muted)"></div>
 </div>
 </div>
+<div class="hid-panel" id="ir-panel">
+<button class="hid-toggle" id="ir-toggle">IR Codes &#9662;</button>
+<div class="hid-body" id="ir-body">
+<div style="font-size:12px;color:var(--muted);margin:6px 0">For what only answers infrared &mdash; a TV, an amplifier, an air conditioner. Learn a code by pointing its remote at the keyboard and pressing the button, or paste one, then send it with <code>ir:&lt;name&gt;</code> from any remote key, macro or Host Action. The keyboard needs an IR LED and an IR receiver on its ESP32, named in the YAML with <code>ir_transmitter:</code> and <code>ir_receiver:</code> &mdash; see the README.</div>
+<!--feature:ir-->
+<div id="ir-list"></div>
+<div class="macro-form"><input id="ir-name" placeholder="Name, e.g. tv_power" maxlength="15" autocomplete="off" autocapitalize="off" spellcheck="false" title="1-15 characters of a-z, 0-9 or _. A key sends it with ir: and this name."><button id="ir-learn" title="Then point the remote at the keyboard and press the button.">Learn</button></div>
+<div class="macro-form"><textarea id="ir-code" placeholder="Or paste a raw code under the name above &mdash; 9000, -4500, 560, -560, &hellip; in microseconds, as a receiver's log line shows it." rows="3" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea><button id="ir-save">Save</button></div>
+<div id="ir-msg" style="font-size:11px;color:var(--muted)"></div>
+<!--/feature:ir-->
+</div>
+</div>
 <div class="hid-panel" id="irk-panel">
 <button class="hid-toggle" id="irk-toggle">Identity Key (IRK) &#9662;</button>
 <div class="hid-body" id="irk-body">
@@ -8165,6 +8177,182 @@ function insertStep(el,val){
     if(icoPanel.classList.contains('open')){icoNote('');loadIcons()}
   });
 
+  // ── IR codes ──
+  // The panel and its line on what it needs are in every build, so the feature
+  // can be found. Its list, Learn and paste box are only in one with IR: the
+  // block between the feature markers is left out of the rest at build time.
+  const irPanel=document.getElementById('ir-panel');
+  const irToggle=document.getElementById('ir-toggle');
+  let irOpened=null;
+  if(irToggle)irToggle.addEventListener('click',()=>{
+    irPanel.classList.toggle('open');
+    const open=irPanel.classList.contains('open');
+    irToggle.innerHTML='IR Codes '+(open?'▴':'▾');
+    if(open&&irOpened)irOpened();
+  });
+  /*feature:ir*/
+  const irList=document.getElementById('ir-list');
+  const irName=document.getElementById('ir-name');
+  const irLearnBtn=document.getElementById('ir-learn');
+  const irCode=document.getElementById('ir-code');
+  const irSaveBtn=document.getElementById('ir-save');
+  const irMsg=document.getElementById('ir-msg');
+  let irItems=[],irInfo={},irPoll=null;
+  function irNote(m,err){if(irMsg){irMsg.textContent=m||'';irMsg.style.color=err?'#c44':'var(--muted)'}}
+
+  function renderIr(){
+    if(!irList)return;
+    irList.innerHTML='';
+    if(irLearnBtn){
+      irLearnBtn.disabled=!irInfo.rx;
+      if(!irInfo.rx)irLearnBtn.title='Needs ir_receiver: in the YAML.';
+    }
+    if(!irItems.length){
+      const e=document.createElement('span');
+      e.className='prog-empty';e.textContent='No IR codes yet.';
+      irList.appendChild(e);
+      return;
+    }
+    irItems.forEach(it=>{
+      const row=document.createElement('div');
+      row.className='ovr-row';
+      const n=document.createElement('span');
+      n.className='ovr-name';n.textContent=it.name;
+      const a=document.createElement('span');
+      a.className='ovr-act';a.textContent='ir:'+it.name+' · '+it.size+' characters';
+      const sb=document.createElement('button');
+      sb.className='macro-act';sb.textContent='▶';
+      sb.disabled=!irInfo.tx;
+      sb.title=irInfo.tx?'Send it now.':'Needs ir_transmitter: in the YAML.';
+      sb.addEventListener('click',()=>{
+        post('press',{action:'ir:'+it.name}).then(()=>irNote('Sent '+it.name+'.')).catch(e=>irNote(e.message,true));
+      });
+      const db=document.createElement('button');
+      db.className='macro-act del';db.textContent='✕';db.title='Delete this IR code. Keys sending it then do nothing.';
+      db.addEventListener('click',()=>{
+        if(!confirm('Delete the IR code "'+it.name+'"?\n\nKeys sending it then do nothing.'))return;
+        post('ir_delete',{name:it.name}).then(loadIr).then(()=>irNote('Deleted.')).catch(e=>irNote(e.message,true));
+      });
+      row.appendChild(n);row.appendChild(a);row.appendChild(sb);row.appendChild(db);
+      irList.appendChild(row);
+    });
+  }
+
+  // Resolves with the device's reply, or null when it could not be read.
+  function loadIr(){
+    return apiGetJSON('ir_codes').then(d=>{
+      irInfo=d||{};
+      irItems=Array.isArray(irInfo.items)?irInfo.items:[];
+      renderIr();
+      return irInfo;
+    }).catch(()=>{irNote('Could not read the IR codes.',true);return null});
+  }
+  irOpened=loadIr;
+
+  // A raw code in the forms people copy one in: ESPHome's log lines ("Received
+  // Raw: 9000, -4500, …", their [tags] dropped), a YAML list, or the stored form,
+  // carrier first ("38000:9000,-4500,…"). Neighbours of one sign are one timing
+  // and a leading space goes, so what is sent takes turns from a mark. Null for
+  // anything with fewer than two timings in it.
+  function irParse(text){
+    let t=String(text||'').replace(/\[[^\]]*[A-Za-z:][^\]]*\]/g,' ').replace(/^[\s\S]*Raw:/,'');
+    let carrier=irInfo.carrier||38000;
+    const m=t.match(/^\s*(\d+)\s*:/);
+    if(m){carrier=Number(m[1]);t=t.slice(m[0].length)}
+    const out=[];
+    (t.match(/-?\d+/g)||[]).map(Number).forEach(v=>{
+      if(!v||(!out.length&&v<0))return;
+      if(out.length&&(v>0)===(out[out.length-1]>0))out[out.length-1]+=v;
+      else out.push(v);
+    });
+    return out.length>=2?carrier+':'+out.join(','):null;
+  }
+  function uploadIr(name,body){
+    return uploadChunks('ir_chunk',body).then(()=>post('ir_save',{name:name}));
+  }
+  function irNameOk(){
+    const name=(irName&&irName.value||'').trim();
+    if(!RMT_ICON_NAME.test(name)){irNote('Give it a name first: 1-15 of a-z, 0-9 or _.',true);return null}
+    if(irItems.some(it=>it.name===name)&&!confirm('Replace the IR code "'+name+'"?'))return null;
+    return name;
+  }
+
+  function irLearnEnd(){
+    if(irPoll){clearTimeout(irPoll);irPoll=null}
+    if(irLearnBtn)irLearnBtn.textContent='Learn';
+  }
+  function irWatch(){
+    irPoll=setTimeout(()=>{
+      loadIr().then(d=>{
+        if(!irPoll)return;
+        const l=d&&d.learn||{};
+        if(l.state==='waiting'){
+          irNote('Point the remote at the keyboard and press the button… '+l.left+' s');
+          irWatch();
+          return;
+        }
+        irLearnEnd();
+        if(l.state==='done')irNote('Learned '+l.name+'. A key sends it with ir:'+l.name+'.');
+        else if(l.state==='timeout')irNote('Nothing was heard. Hold the remote close to the receiver and try again.',true);
+        else if(l.state==='full')irNote('No room: the keyboard holds '+(d.max||32)+' IR codes. Delete one first.',true);
+        else if(l.state==='failed')irNote('That code could not be stored.',true);
+        else irNote('');
+      });
+    },1000);
+  }
+  if(irLearnBtn)irLearnBtn.addEventListener('click',()=>{
+    if(irPoll){
+      post('ir_learn',{name:''}).then(()=>{irLearnEnd();irNote('Stopped.')}).catch(e=>irNote(e.message,true));
+      return;
+    }
+    const name=irNameOk();
+    if(!name)return;
+    post('ir_learn',{name:name}).then(()=>{
+      irLearnBtn.textContent='Stop';
+      irNote('Point the remote at the keyboard and press the button…');
+      irWatch();
+    }).catch(e=>irNote(e.message,true));
+  });
+  if(irSaveBtn)irSaveBtn.addEventListener('click',()=>{
+    const body=irParse(irCode&&irCode.value);
+    if(!body){irNote('That is not a raw code: microseconds, marks and spaces taking turns.',true);return}
+    if(body.length>(irInfo.len||4000)){irNote('Too long: the keyboard keeps codes up to '+(irInfo.len||4000)+' characters.',true);return}
+    const name=irNameOk();
+    if(!name)return;
+    uploadIr(name,body).then(()=>{irCode.value='';irNote('Saved '+name+'.');return loadIr()})
+      .catch(e=>irNote(e.message,true));
+  });
+
+  // Backup and restore, called from that section below. The codes are read one
+  // request at a time, as the icons are, rather than built into the device's reply.
+  function irBackup(d){
+    return apiGetJSON('ir_codes').then(l=>{
+      const ir={};
+      let chain=Promise.resolve();
+      (l.items||[]).forEach(it=>{
+        chain=chain.then(()=>fetch('api/ble_keyboard/ir_code?'+new URLSearchParams({name:it.name})))
+          .then(r=>{if(!r.ok)throw new Error('could not read IR code "'+it.name+'"');return r.text()})
+          .then(t=>{ir[it.name]=t});
+      });
+      return chain.then(()=>{d.ir=ir;return d});
+    });
+  }
+  // Replace, as the icons do: what the keyboard holds goes, then the file's are written.
+  function irRestore(d,notes){
+    const ir=d.ir&&typeof d.ir==='object'&&!Array.isArray(d.ir)?d.ir:{};
+    return apiGetJSON('ir_codes').then(l=>{
+      let chain=Promise.resolve();
+      (l.items||[]).forEach(it=>{chain=chain.then(()=>post('ir_delete',{name:it.name}))});
+      Object.keys(ir).forEach(n=>{
+        const body=typeof ir[n]==='string'?irParse(ir[n]):null;
+        if(!RMT_ICON_NAME.test(n)||!body){notes.push('IR code "'+n+'" was not valid and was skipped');return}
+        chain=chain.then(()=>uploadIr(n,body));
+      });
+      return chain;
+    });
+  }
+  /*/feature:ir*/
+
   // ── Identity key (IRK) ──
   // Every other panel here loads itself when it is opened. This one does not: the
   // key is the one secret the page can show, so it is fetched only when somebody
@@ -8293,7 +8481,7 @@ function insertStep(el,val){
           .then(r=>{if(r.items&&r.items.length)sk[o.value]=r.items});
       });
       return chain.then(()=>{d.screen_keys=sk;return d});
-    }).then(d=>{
+    })/*feature:ir*/.then(irBackup)/*/feature:ir*/.then(d=>{
       const ui={};
       UI_KEYS.forEach(k=>{const v=localStorage.getItem(k);if(v!==null)ui[k]=v});
       d.ui=ui;
@@ -8304,7 +8492,8 @@ function insertStep(el,val){
       setTimeout(()=>URL.revokeObjectURL(url),1000);
       const nm=(d.macros||[]).length, no=Object.keys(d.overrides||{}).length, nh=(d.hosts||[]).length;
       const ni=Object.keys(d.icons||{}).length;
-      status('Saved '+name+' — '+nm+' macro(s), '+no+' slot(s) with overrides, '+nh+' host(s), '+ni+' icon(s).');
+      status('Saved '+name+' — '+nm+' macro(s), '+no+' slot(s) with overrides, '+nh+' host(s), '+ni+' icon(s)'
+        /*feature:ir*/+', '+Object.keys(d.ir||{}).length+' IR code(s)'/*/feature:ir*/+'.');
     }).catch(e=>status('Backup failed: '+e.message,true));
   });
 
@@ -8342,6 +8531,7 @@ function insertStep(el,val){
         +'  • typing settings and layouts for '+Object.keys(typ).length+' host slot(s) — the rest go back to the defaults\n'
         +'  • screen keyboards for '+(d.screen_keys&&typeof d.screen_keys==='object'?Object.keys(d.screen_keys).length:0)+' host slot(s) — existing ones are deleted first\n'
         +'  • '+(d.icons&&typeof d.icons==='object'?Object.keys(d.icons).length:0)+' button icon(s) — existing icons are deleted first\n'
+        /*feature:ir*/+'  • '+(d.ir&&typeof d.ir==='object'?Object.keys(d.ir).length:0)+' IR code(s) — existing codes are deleted first\n'/*/feature:ir*/
         +'  • '+(Array.isArray(d.remote_templates)?d.remote_templates.length:0)+' custom remote style(s), and the style each host uses — existing custom styles are deleted first\n'
         +'  • Remote Buttons, Hold to Repeat, Press and Hold and Advertise over Bluetooth, for every host\n'
         +'  • UI preferences (theme, zoom, section layout)';
@@ -8474,7 +8664,10 @@ function insertStep(el,val){
         });
         return chain;
       });
-    }).then(()=>{
+    })/*feature:ir*/.then(()=>{
+      status('Restoring: IR codes...');
+      return irRestore(d,notes);
+    })/*/feature:ir*/.then(()=>{
       status('Restoring: remote styles...');
       // Custom styles first, then the per-host assignments that point at them.
       // Every storage slot is cleared first so one the file doesn't mention

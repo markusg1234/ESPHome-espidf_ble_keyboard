@@ -6,7 +6,7 @@ from pathlib import Path
 import esphome.codegen as cg
 import esphome.config_validation as cv
 import esphome.final_validate as fv
-from esphome.components import binary_sensor, button, sensor, text, text_sensor
+from esphome.components import binary_sensor, button, remote_base, sensor, text, text_sensor
 from esphome.const import CONF_ID, KEY_CORE, KEY_FRAMEWORK_VERSION
 from esphome.core import CORE, EsphomeError, HexInt
 from esphome.coroutine import coroutine_with_priority
@@ -72,6 +72,9 @@ CONF_ACTIONS = "actions"
 CONF_BATTERY_LEVEL = "battery_level"
 CONF_PRESENCE_SCAN = "presence_scan"
 CONF_BLUETOOTH_LOGS = "bluetooth_logs"
+CONF_IR_TRANSMITTER = "ir_transmitter"
+CONF_IR_RECEIVER = "ir_receiver"
+CONF_IR_CARRIER_FREQUENCY = "ir_carrier_frequency"
 # How much of Bluedroid's own logging is built in: its BT_… lines, not this
 # component's. Each message is text in flash plus a call where it is printed.
 BLUETOOTH_LOGS = ("warnings", "errors", "none")
@@ -649,6 +652,16 @@ CONFIG_SCHEMA = cv.All(
         cv.Optional(CONF_BLUETOOTH_LOGS, default="warnings"): cv.one_of(
             *BLUETOOTH_LOGS, lower=True
         ),
+        # IR codes (ir_codes.cpp): learned from a remote through the receiver,
+        # sent with the ir:<name> action through the transmitter. Either alone is
+        # allowed: a receiver only learns, a transmitter only sends pasted codes.
+        # The carrier is what a learned code is sent at — a receiver hears the
+        # code with its carrier already taken off.
+        cv.Optional(CONF_IR_TRANSMITTER): cv.use_id(remote_base.RemoteTransmitterBase),
+        cv.Optional(CONF_IR_RECEIVER): cv.use_id(remote_base.RemoteReceiverBase),
+        cv.Optional(CONF_IR_CARRIER_FREQUENCY, default="38kHz"): cv.All(
+            cv.frequency, cv.Range(min=1000, max=500000)
+        ),
         cv.Optional(CONF_CUSTOM_TEXT_ID): cv.ensure_list(cv.use_id(cg.EntityBase)),
         cv.Optional(CONF_SOURCES): cv.All(
             cv.ensure_list(_validate_source),
@@ -807,6 +820,21 @@ async def to_code(config):
         battery = await cg.get_variable(config[CONF_BATTERY_LEVEL])
         cg.add(var.set_battery_sensor(battery))
 
+    if CONF_IR_TRANSMITTER in config or CONF_IR_RECEIVER in config:
+        cg.add_define("USE_BLE_KB_IR")
+        cg.add(var.set_ir_carrier(int(config[CONF_IR_CARRIER_FREQUENCY])))
+        if CONF_IR_TRANSMITTER in config:
+            cg.add(var.set_ir_transmitter(await cg.get_variable(config[CONF_IR_TRANSMITTER])))
+        if CONF_IR_RECEIVER in config:
+            receiver = await cg.get_variable(config[CONF_IR_RECEIVER])
+            cg.add(var.set_ir_receiver(receiver))
+            # From ESPHome 2026.11 a receiver's listener slots are counted at
+            # codegen; before that, registering was a plain call.
+            if hasattr(remote_base, "add_listener"):
+                remote_base.add_listener(receiver, var.get_ir_listener())
+            else:
+                cg.add(receiver.register_listener(var.get_ir_listener()))
+
     if config[CONF_PRESENCE_SCAN]:
         cg.add_define("USE_BLE_KB_PRESENCE")
         # On by default wherever the 4.2 advertising this component needs is,
@@ -919,6 +947,18 @@ async def to_code(config):
         # same bytes as a Linux one, and mtime=0 so the same page always gzips to
         # the same array — otherwise every build would look changed.
         html = page.read_bytes().replace(b"\r\n", b"\n")
+        # Parts of the page only some builds use, such as the IR codes' list and
+        # Learn, are left out of the rest. A page whose markers don't pair up is
+        # stored whole instead: those parts then only report a missing endpoint.
+        try:
+            from .page_minify import strip_page_features
+
+            features = set()
+            if CONF_IR_TRANSMITTER in config or CONF_IR_RECEIVER in config:
+                features.add("ir")
+            html = strip_page_features(html.decode("utf-8"), features).encode("utf-8")
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("The control page's optional parts could not be left out (%s).", err)
         # Comments and indentation out before gzip — about half the page, and
         # ~60 KB of flash. See page_minify.py for what is and isn't touched. It
         # never fails a build: anything it can't account for ships the page as
