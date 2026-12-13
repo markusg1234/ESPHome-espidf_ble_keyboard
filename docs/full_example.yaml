@@ -166,6 +166,26 @@ espidf_ble_keyboard:
       - logger.log:
           format: "Host far away (RSSI %d dBm)"
           args: [rssi]
+  on_connect:
+    then:
+      - logger.log:
+          format: "Slot %d connected (%s)"
+          args: [slot, mac.c_str()]
+  on_disconnect:
+    then:
+      - logger.log:
+          format: "Slot %d disconnected"
+          args: [slot]
+  on_host_switch:
+    then:
+      - logger.log:
+          format: "Switched from slot %d to slot %d"
+          args: [from, to]
+  on_pair_refused:
+    then:
+      - logger.log:
+          format: "Refused %s: its slot is taken"
+          args: [mac.c_str()]
 
 button:
   - platform: espidf_ble_keyboard
@@ -483,6 +503,12 @@ binary_sensor:
 
   - platform: status
     name: "Status"
+
+select:
+  - platform: espidf_ble_keyboard
+    keyboard_id: my_keyboard
+    type: active_host
+    name: "Host"
 
 sensor:
   - platform: espidf_ble_keyboard

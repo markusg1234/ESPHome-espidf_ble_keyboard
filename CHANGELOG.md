@@ -4,6 +4,14 @@ All notable changes to this project are documented here. This project follows
 [semantic versioning](https://semver.org/); releases are tagged `vX.Y.Z` and the
 web control page shows the matching version badge.
 
+## Unreleased
+
+### Added
+- **The hosts as a select entity** in Home Assistant: picking one switches to it, and a switch
+  made anywhere else moves it to match.
+- **YAML triggers for the hosts**: `on_connect`, `on_disconnect`, `on_host_switch` and
+  `on_pair_refused`, on the main component.
+
 ## v1.23.0 — 2026-12-13
 
 ### Added

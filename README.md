@@ -25,6 +25,7 @@ This is a custom [ESPHome](https://esphome.io) component that turns an ESP32 int
 * **RSSI Sensor:** Read the signal strength (dBm) of the connected host on a configurable interval. Supports proximity-based automations via `on_rssi_above` / `on_rssi_below`.
 * **Host MAC Sensor:** Expose the Bluetooth address of the connected host, so automations can act on *which* machine is connected. Reports the stable identity address, so it holds even on Android and iOS where the connection address rotates.
 * **Bonded Slot Protection:** A host slot belongs to its host until you forget it. A stranger that pairs while a bonded slot is active is refused and its bond removed, instead of quietly taking the slot over.
+* **Host Select and Events:** The hosts as a Home Assistant drop-down that switches on a pick and follows every switch, and YAML triggers for a host connecting, leaving, being switched to, or a stranger being refused. See [`select`](#select-platform-espidf_ble_keyboard) and [Host events](#host-events).
 * **Keyboard LED Feedback:** Expose host-side Num Lock, Caps Lock, and Scroll Lock LED state as ESPHome binary sensors. Updated whenever the host writes a HID output report.
 * **Battery Level:** Report a real charge percentage over the BLE Battery Service, so the host's Bluetooth settings show it like any other wireless keyboard. Point `battery_level:` at any sensor reading 0–100. See [Battery level](#battery-level).
 * **Paired Hosts Nearby:** Hear a paired phone in range by its identity key, so its changing address is no obstacle — a green dot on its button in the web page's host bar, plus a presence binary sensor, a sighting count and the signal strength it was heard at for Home Assistant, `if:` and automations. See [Paired hosts nearby](#paired-hosts-nearby).
@@ -565,6 +566,34 @@ espidf_ble_keyboard:
 
 > **Tip:** Typical indoor RSSI values range from around −40 dBm (very close) to −90 dBm (far/weak). A threshold of −70 to −75 is a reasonable starting point for proximity detection.
 
+#### Host Events
+
+Four more triggers on the main component follow the hosts. Slots count from 0, as in `hosts:`.
+
+| Trigger | Fires when | Variables |
+|---|---|---|
+| `on_connect` | A slot's own host has connected and is ready for keys | `slot` (int), `mac` (string, as the [Host MAC](#host-mac) sensor shows it) |
+| `on_disconnect` | That host's link has gone | `slot` (int) |
+| `on_host_switch` | The active host changes, from anywhere | `from`, `to` (int) |
+| `on_pair_refused` | A device paired into a slot another host is bonded to, and was turned away | `mac` (string) |
+
+```yaml
+espidf_ble_keyboard:
+  id: my_keyboard
+  on_connect:
+    then:
+      - logger.log:
+          format: "Slot %d connected (%s)"
+          args: [slot, mac.c_str()]
+  on_host_switch:
+    then:
+      - logger.log:
+          format: "Switched from slot %d to slot %d"
+          args: [from, to]
+```
+
+`on_connect` fires once a link, about half a second after the host is ready, whether or not the host's on-connect action in Host Actions runs. A device being turned away fires only `on_pair_refused`. Picking the host that is already active only reconnects it, so it fires no `on_host_switch`.
+
 #### Action Types
 
 | Action | Description |
@@ -784,6 +813,24 @@ It carries the keyboard's own `@` values and anything listed in `sources:`, repu
 > **These are diagnostic entities.** They carry machine-readable state for the cards rather than anything to read yourself, so they default to `entity_category: diagnostic` — Home Assistant files them under **Diagnostic** on the device page and leaves them out of auto-generated dashboards, instead of listing a long comma-separated repeat config across the integration screen. Set `entity_category:` on the sensor to promote one back to the main list. Add only the sensors your cards actually use; each is optional.
 
 > ESPHome text sensors appear in Home Assistant under the **`sensor.`** domain, not `text_sensor.`. With the YAML above the entities are `sensor.<device>_hidden_buttons`, `sensor.<device>_hold_buttons`, `sensor.<device>_repeat_buttons`, `sensor.<device>_remote_style`, `sensor.<device>_lcd` and `sensor.<device>_host_mac`. Those names are what the cards auto-detect; if you give one a different `name`, set the matching `hidden_entity:` / `hold_entity:` / `repeat_entity:` / `lcd_entity:` on the card.
+
+### `select` (Platform: `espidf_ble_keyboard`)
+
+Optional. The hosts as a drop-down: picking one switches to it, and a switch made anywhere else moves it to match.
+
+* **keyboard_id** (Required, ID): The ID of the `espidf_ble_keyboard` component.
+* **type** (Optional, string): `active_host` (default).
+* **name** (Optional, string): Friendly entity name shown in Home Assistant.
+
+```yaml
+select:
+  - platform: espidf_ble_keyboard
+    keyboard_id: my_keyboard
+    type: active_host
+    name: "Host"
+```
+
+It has one option for each slot up to `host_slots`, named the way the host bar names it (see [Naming the hosts](#naming-the-hosts)); two hosts with the same name get their slot number added. Picking the active host reconnects it, as tapping it in the host bar does.
 
 ---
 
@@ -1054,7 +1101,7 @@ A few things worth knowing:
 
 ### Host Switching from Home Assistant
 
-Easiest: set `api_services: true` on the component — it auto-registers `switch_host` and `forget_host` (see [Home Assistant services](#home-assistant-services)). To define them manually instead:
+A [`select`](#select-platform-espidf_ble_keyboard) entity lists the hosts and switches on a pick, with no services at all. For automations that pass a slot number, set `api_services: true` on the component — it auto-registers `switch_host` and `forget_host` (see [Home Assistant services](#home-assistant-services)). To define them manually instead:
 
 ```yaml
 api:

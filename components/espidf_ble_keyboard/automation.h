@@ -105,6 +105,45 @@ class RssiBelowTrigger : public Trigger<int> {
     });
   }
 };
+#ifdef USE_BLE_KB_HOST_EVENTS
+
+// ── Host events ──────────────────────────────────────────────────────────────
+// All four fire from loop(), so their automations run on the main loop like any
+// other trigger's. Built only when a config uses one.
+
+/// A slot's own host connected and has been ready for keys for 400 ms: `slot`,
+/// and `mac`, its identity address as the host_mac text sensor shows it.
+class ConnectTrigger : public Trigger<int, std::string> {
+ public:
+  explicit ConnectTrigger(EspidfBleKeyboard *parent) {
+    parent->add_connect_callback([this](uint8_t slot, const std::string &mac) { this->trigger(slot, mac); });
+  }
+};
+
+/// The link an on_connect announced has gone.
+class DisconnectTrigger : public Trigger<int> {
+ public:
+  explicit DisconnectTrigger(EspidfBleKeyboard *parent) {
+    parent->add_disconnect_callback([this](uint8_t slot) { this->trigger(slot); });
+  }
+};
+
+/// The active host changed, from whatever source.
+class HostSwitchTrigger : public Trigger<int, int> {
+ public:
+  explicit HostSwitchTrigger(EspidfBleKeyboard *parent) {
+    parent->add_host_switch_callback([this](uint8_t from, uint8_t to) { this->trigger(from, to); });
+  }
+};
+
+/// A device paired into a slot another host is bonded to, and was turned away.
+class PairRefusedTrigger : public Trigger<std::string> {
+ public:
+  explicit PairRefusedTrigger(EspidfBleKeyboard *parent) {
+    parent->add_pair_refused_callback([this](const std::string &mac) { this->trigger(mac); });
+  }
+};
+#endif  // USE_BLE_KB_HOST_EVENTS
 
 }  // namespace espidf_ble_keyboard
 }  // namespace esphome

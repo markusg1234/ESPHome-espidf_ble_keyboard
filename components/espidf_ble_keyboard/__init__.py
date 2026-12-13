@@ -119,9 +119,20 @@ espidf_ble_keyboard_ns = cg.esphome_ns.namespace("espidf_ble_keyboard")
 EspidfBleKeyboard = espidf_ble_keyboard_ns.class_("EspidfBleKeyboard", cg.Component)
 RssiAboveTrigger = espidf_ble_keyboard_ns.class_("RssiAboveTrigger", automation.Trigger.template(cg.int_))
 RssiBelowTrigger = espidf_ble_keyboard_ns.class_("RssiBelowTrigger", automation.Trigger.template(cg.int_))
+ConnectTrigger = espidf_ble_keyboard_ns.class_(
+    "ConnectTrigger", automation.Trigger.template(cg.int_, cg.std_string))
+DisconnectTrigger = espidf_ble_keyboard_ns.class_("DisconnectTrigger", automation.Trigger.template(cg.int_))
+HostSwitchTrigger = espidf_ble_keyboard_ns.class_(
+    "HostSwitchTrigger", automation.Trigger.template(cg.int_, cg.int_))
+PairRefusedTrigger = espidf_ble_keyboard_ns.class_(
+    "PairRefusedTrigger", automation.Trigger.template(cg.std_string))
 
 CONF_ON_RSSI_ABOVE = "on_rssi_above"
 CONF_ON_RSSI_BELOW = "on_rssi_below"
+CONF_ON_CONNECT = "on_connect"
+CONF_ON_DISCONNECT = "on_disconnect"
+CONF_ON_HOST_SWITCH = "on_host_switch"
+CONF_ON_PAIR_REFUSED = "on_pair_refused"
 CONF_THRESHOLD = "threshold"
 
 # Press-and-hold actions. A `button` entity can't drive these — it has a press
@@ -667,6 +678,18 @@ CONFIG_SCHEMA = cv.All(
             cv.GenerateID(automation.CONF_TRIGGER_ID): cv.declare_id(RssiBelowTrigger),
             cv.Required(CONF_THRESHOLD): cv.int_range(min=-127, max=0),
         }),
+        cv.Optional(CONF_ON_CONNECT): automation.validate_automation({
+            cv.GenerateID(automation.CONF_TRIGGER_ID): cv.declare_id(ConnectTrigger),
+        }),
+        cv.Optional(CONF_ON_DISCONNECT): automation.validate_automation({
+            cv.GenerateID(automation.CONF_TRIGGER_ID): cv.declare_id(DisconnectTrigger),
+        }),
+        cv.Optional(CONF_ON_HOST_SWITCH): automation.validate_automation({
+            cv.GenerateID(automation.CONF_TRIGGER_ID): cv.declare_id(HostSwitchTrigger),
+        }),
+        cv.Optional(CONF_ON_PAIR_REFUSED): automation.validate_automation({
+            cv.GenerateID(automation.CONF_TRIGGER_ID): cv.declare_id(PairRefusedTrigger),
+        }),
     }).extend(cv.COMPONENT_SCHEMA),
     _web_control_schema,
 )
@@ -925,6 +948,21 @@ async def to_code(config):
     for conf in config.get(CONF_ON_RSSI_BELOW, []):
         trigger = cg.new_Pvariable(conf[automation.CONF_TRIGGER_ID], var, conf[CONF_THRESHOLD])
         await automation.build_automation(trigger, [(cg.int_, "rssi")], conf)
+
+    # The host events are built only for a config that uses one (the select
+    # platform turns them on too), so a config without them compiles as before.
+    host_events = (
+        (CONF_ON_CONNECT, [(cg.int_, "slot"), (cg.std_string, "mac")]),
+        (CONF_ON_DISCONNECT, [(cg.int_, "slot")]),
+        (CONF_ON_HOST_SWITCH, [(cg.int_, "from"), (cg.int_, "to")]),
+        (CONF_ON_PAIR_REFUSED, [(cg.std_string, "mac")]),
+    )
+    if any(config.get(key) for key, _ in host_events):
+        cg.add_define("USE_BLE_KB_HOST_EVENTS")
+    for key, args in host_events:
+        for conf in config.get(key, []):
+            trigger = cg.new_Pvariable(conf[automation.CONF_TRIGGER_ID], var)
+            await automation.build_automation(trigger, args, conf)
 
     try:
         from esphome.components.esp32 import include_builtin_idf_component

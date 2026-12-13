@@ -781,6 +781,9 @@ class EspidfBleKeyboard : public Component
     // Which slot this link was made for. Advertising only ever runs for the
     // active slot, so that is the one a new connection belongs to.
     link_slot_.store(connected ? (int8_t) active_slot_ : (int8_t) -1);
+#ifdef USE_BLE_KB_HOST_EVENTS
+    if (connected) link_seq_.fetch_add(1);
+#endif
     link_secure_.store(false);
     tx_room_max_ = 0;   // each link has a room of its own (tx_clear_)
     drop_mouse_motion_();   // motion meant for a link that has gone
@@ -1089,6 +1092,20 @@ class EspidfBleKeyboard : public Component
   void update_rssi(int8_t rssi);
   void add_rssi_above_callback(std::function<void(int8_t)> cb) { rssi_above_callbacks_.push_back(std::move(cb)); }
   void add_rssi_below_callback(std::function<void(int8_t)> cb) { rssi_below_callbacks_.push_back(std::move(cb)); }
+#ifdef USE_BLE_KB_HOST_EVENTS
+  // Host events for the YAML triggers and the host select, built only when a
+  // config uses one of them. All fire from loop().
+  void add_connect_callback(std::function<void(uint8_t, const std::string &)> cb) {
+    connect_callbacks_.push_back(std::move(cb));
+  }
+  void add_disconnect_callback(std::function<void(uint8_t)> cb) { disconnect_callbacks_.push_back(std::move(cb)); }
+  void add_host_switch_callback(std::function<void(uint8_t, uint8_t)> cb) {
+    host_switch_callbacks_.push_back(std::move(cb));
+  }
+  void add_pair_refused_callback(std::function<void(const std::string &)> cb) {
+    pair_refused_callbacks_.push_back(std::move(cb));
+  }
+#endif
 
   /// Turn away a peer that bonded while the active slot was already taken. Called
   /// from the GAP handler; the disconnect and bond removal happen in loop().
@@ -1192,6 +1209,26 @@ class EspidfBleKeyboard : public Component
   void publish_host_mac_();
   void remember_host_identity_();
   void reject_host_();
+#ifdef USE_BLE_KB_HOST_EVENTS
+  /// The connected host as the host_mac sensor shows it: its identity address,
+  /// else the address it connected with.
+  void format_host_mac_(char out[18]) const;
+  void announce_connect_(uint8_t slot);
+  void host_events_loop_(bool switched);
+
+  // YAML host triggers. announced_slot_ is the slot whose on_connect fired, until
+  // its link goes, and announced_seq_ that link's number (link_seq_ counts every
+  // connect), so a link is announced once and a quick reconnect is still seen
+  // to have left; reported_slot_ is the active slot on_host_switch last announced.
+  std::vector<std::function<void(uint8_t, const std::string &)>> connect_callbacks_;
+  std::vector<std::function<void(uint8_t)>> disconnect_callbacks_;
+  std::vector<std::function<void(uint8_t, uint8_t)>> host_switch_callbacks_;
+  std::vector<std::function<void(const std::string &)>> pair_refused_callbacks_;
+  std::atomic<uint32_t> link_seq_{0};
+  uint32_t announced_seq_{0};
+  int8_t announced_slot_{-1};
+  uint8_t reported_slot_{0};
+#endif
   binary_sensor::BinarySensor *paired_binary_sensor_{nullptr};
   std::vector<std::pair<uint8_t, binary_sensor::BinarySensor *>> slot_paired_sensors_;
   std::atomic<bool> pending_led_update_{false};

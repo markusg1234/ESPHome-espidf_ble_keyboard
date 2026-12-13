@@ -1758,6 +1758,48 @@ void EspidfBleKeyboard::publish_host_mac_() {
     host_mac_sensor_->publish_state(addr_str);
 }
 
+#ifdef USE_BLE_KB_HOST_EVENTS
+// The connected host the way the host_mac sensor shows it, for on_connect.
+void EspidfBleKeyboard::format_host_mac_(char out[18]) const {
+    esp_bd_addr_t identity;
+    if (peer_identity_addr(peer_addr_, identity)) format_bd_addr(identity, out);
+    else format_bd_addr(peer_addr_, out);
+}
+
+// From check_on_connect_(), once a link is ready: on_connect for the slot's own
+// host, once a link. A macro that switches away and straight back makes the
+// same link ready again.
+void EspidfBleKeyboard::announce_connect_(uint8_t slot) {
+    if (find_slot_for_peer(peer_addr_) != (int8_t) slot) return;  // a stranger about to be refused
+    const uint32_t link = link_seq_.load();
+    if (announced_slot_ >= 0 && announced_seq_ == link) return;
+    announced_slot_ = (int8_t) slot;
+    announced_seq_ = link;
+    if (connect_callbacks_.empty()) return;
+    char mac[18];
+    format_host_mac_(mac);
+    const std::string mac_str = mac;
+    for (auto &cb : connect_callbacks_) cb(slot, mac_str);
+}
+
+// From loop(): on_disconnect once the announced link has gone, and
+// on_host_switch when the active slot has changed. Switches made between two
+// passes arrive as one; a host picked again while active only reconnects.
+void EspidfBleKeyboard::host_events_loop_(bool switched) {
+    if (announced_slot_ >= 0 && (!is_connected_ || link_seq_.load() != announced_seq_)) {
+        const uint8_t gone = (uint8_t) announced_slot_;
+        announced_slot_ = -1;
+        for (auto &cb : disconnect_callbacks_) cb(gone);
+    }
+    const uint8_t now_slot = active_slot_;
+    if (switched && now_slot != reported_slot_) {
+        const uint8_t was = reported_slot_;
+        reported_slot_ = now_slot;
+        for (auto &cb : host_switch_callbacks_) cb(was, now_slot);
+    }
+}
+
+#endif
 void EspidfBleKeyboard::remember_host_identity_() {
     if (!is_connected_) return;
     // Only resolvable while the host is connected: the bond table is keyed on the
@@ -1790,6 +1832,17 @@ void EspidfBleKeyboard::reject_host_() {
     char addr_str[18];
     format_bd_addr(reject_addr_, addr_str);
     ESP_LOGW(TAG, "Refused %s: slot %u is bonded; forget it first", addr_str, reject_slot_);
+#ifdef USE_BLE_KB_HOST_EVENTS
+    // on_pair_refused names the device by its identity, which only the bond
+    // about to be removed still holds.
+    std::string refused = addr_str;
+    esp_bd_addr_t identity;
+    if (peer_identity_addr(reject_addr_, identity)) {
+        char id_str[18];
+        format_bd_addr(identity, id_str);
+        refused = id_str;
+    }
+#endif
     // Removes this peer's bond only — the slot owner's bond is a separate entry.
     esp_ble_remove_bond_device(reject_addr_);
     bond_log_record(BOND_LOSS_REJECT, 0, reject_slot_, reject_addr_);
@@ -1799,6 +1852,9 @@ void EspidfBleKeyboard::reject_host_() {
     // refused (pairing no longer queues one for it); the disconnect will queue its
     // own and the sensor clears then.
     pending_host_mac_update_.store(false);
+#ifdef USE_BLE_KB_HOST_EVENTS
+    for (auto &cb : pair_refused_callbacks_) cb(refused);
+#endif
 }
 
 void EspidfBleKeyboard::load_hidden_() {
@@ -3417,6 +3473,9 @@ void EspidfBleKeyboard::setup() {
     load_layout_();
     apply_layout_(active_slot_);
     generate_slot_addrs_();
+#ifdef USE_BLE_KB_HOST_EVENTS
+    reported_slot_ = active_slot_;   // the boot host is no switch
+#endif
     if (active_host_sensor_ != nullptr)
         active_host_sensor_->publish_state(active_slot_);
     publish_hidden_();
@@ -3788,6 +3847,9 @@ void EspidfBleKeyboard::loop() {
     if (const uint8_t pub = pending_publish_.exchange(0)) {
         if ((pub & PUB_ACTIVE_HOST) && active_host_sensor_ != nullptr)
             active_host_sensor_->publish_state(active_slot_);
+#ifdef USE_BLE_KB_HOST_EVENTS
+        if (pub & PUB_ACTIVE_HOST) host_events_loop_(true);
+#endif
         if (pub & PUB_HIDDEN) publish_hidden_();
         if (pub & PUB_HOLD) publish_hold_();
         if (pub & PUB_REPEAT) publish_repeat_();
@@ -3846,6 +3908,10 @@ void EspidfBleKeyboard::loop() {
             bond_log_record(pending_bond_log_[i].cause, pending_bond_log_[i].reason,
                             pending_bond_log_[i].slot, pending_bond_log_[i].addr);
     }
+#ifdef USE_BLE_KB_HOST_EVENTS
+    // Ahead of the check below, so a disconnect is announced before the next connect.
+    host_events_loop_(false);
+#endif
     check_on_connect_();
 
     if (is_connected_) {
@@ -5543,6 +5609,9 @@ void EspidfBleKeyboard::check_on_connect_() {
     if (now - ready_since_ms_ < 400) return;
     on_connect_checked_ = true;
     const uint8_t slot = active_slot_;
+#ifdef USE_BLE_KB_HOST_EVENTS
+    announce_connect_(slot);  // the YAML on_connect, whatever the action below skips
+#endif
     if (on_connect_[slot].empty()) return;
     // Not the slot's own host — a stranger in the moment before it is refused.
     if (find_slot_for_peer(peer_addr_) != (int8_t) slot) return;
