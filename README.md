@@ -1999,7 +1999,7 @@ Both share the hardware with the keyboard: what the receiver hears goes to Home 
 
 Bluetooth only goes one way: the keyboard can't see where a PC's cursor really is, what its volume is set to, or which app is in front. `docs/pc_helper.bat` runs on a Windows PC as a tray icon and tells it, over Wi-Fi:
 
-- **The cursor and the monitors.** `mouse_goto` checks where the cursor really landed and corrects itself, so it is exact without hand calibration, and it learns the PC's scale as it goes. `mouse_abs_save` and `mouse_abs_restore` save and restore the real cursor, even after a physical mouse has moved it. The [Position Finder](#calibrating-with-the-position-finder) draws the PC's real monitors, numbered as your `monitors:` list numbers them, and follows the cursor with a dot and its coordinates. Its `mouse_goto` value takes each spot the cursor stops at outside the Finder, so point at a spot, hold it there a moment, then **Copy** it for a button or macro.
+- **The cursor and the monitors.** `mouse_goto` goes straight there from where the cursor really is, not by the desktop's corner, then asks the PC where it landed and corrects itself, so it is exact without hand calibration and quick, a fraction of a second; it learns the PC's scale as it goes. `mouse_abs_save` and `mouse_abs_restore` save and restore the real cursor, even after a physical mouse has moved it. The [Position Finder](#calibrating-with-the-position-finder) draws the PC's real monitors, numbered as your `monitors:` list numbers them, and follows the cursor with a dot and its coordinates. Its `mouse_goto` value takes each spot the cursor stops at outside the Finder, so point at a spot, hold it there a moment, then **Copy** it for a button or macro.
 - **The volume and mute.** `pc_volume` (`34%`) and `pc_mute` (`on`/`off`) are values for [LCD panels](#lcd-panels) and `lit:`, and a pot follows the real level with `["pot",{"level":"pc_volume","inc":2}]` (Windows moves 2% a press).
 - **The app in front.** `pc_app` is its process name, such as `chrome` or `vlc`, for a panel, and `if:` branches on it: `if:pc_app=vlc,mpc-hc64: play_pause || combo:0x00:0x3E` plays or pauses in a player and refreshes elsewhere. Window titles are never sent.
 
@@ -2022,7 +2022,7 @@ $b = [byte[]]::new(32); [Security.Cryptography.RandomNumberGenerator]::Create().
 
 **When the dot stays orange,** the address, key or port is wrong, or the keyboard was built without `pc_helper:`. **Host Actions → PC Helper** on the keyboard's page lists every PC Helper it has heard, and a wrong key is named in the keyboard's log. So is a PC whose clock was put back: its readings are ignored until the clock passes where it was, or the keyboard restarts. To see what the PC Helper sends, run it from a command prompt after `set BLEKB_CONSOLE=1`.
 
-It sends small UDP datagrams, signed with the key: up to 20 a second while the cursor moves, otherwise one every 2 seconds. It needs nothing installed, and its PowerShell is there to read before you run it.
+It sends small UDP datagrams, signed with the key: up to about 60 a second while the cursor moves, otherwise one every 2 seconds, and it answers the keyboard's question of where a moved cursor stopped. A copy of the .bat from before that question still works, with a goto waiting a little longer to see the cursor land. It needs nothing installed, and its PowerShell is there to read before you run it.
 
 ---
 

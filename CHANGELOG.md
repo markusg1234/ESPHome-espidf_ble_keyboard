@@ -16,8 +16,8 @@ web control page shows the matching version badge.
   The same hardware can also show up in Home Assistant as an infrared adapter.
 - **A PC Helper for Windows**, a tray app with nothing to install, tells the keyboard where the
   cursor really is, the monitor layout, the volume and the app in front. A move to an exact spot
-  lands there without calibrating, the Position Finder follows the real cursor, and panels, pots
-  and `if:` can use the PC's volume and app.
+  goes straight there and lands on it without calibrating, the Position Finder follows the real
+  cursor, and panels, pots and `if:` can use the PC's volume and app.
 
 ## v1.23.0 — 2026-12-13
 

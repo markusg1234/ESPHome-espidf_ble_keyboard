@@ -5371,6 +5371,10 @@ void EspidfBleKeyboard::send_mouse_goto(int32_t x, int32_t y) {
     last_goto_y_ = y;
     // Motion an interactive move left waiting would land in the middle of the steps.
     drop_mouse_motion_();
+#ifdef USE_BLE_KB_PC_HELPER
+    // With the PC Helper heard, straight there from where the cursor really is.
+    if (pc_helper_goto_(x, y)) return;
+#endif
     // 1) Anchor at ~the desktop origin (primary monitor top-left = Windows 0,0),
     //    which the absolute pointer reliably reaches. Two sends, for two reasons:
     //    (a) hosts ignore an absolute report IDENTICAL to the previous one (the

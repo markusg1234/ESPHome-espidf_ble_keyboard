@@ -109,9 +109,11 @@ function Get-AppName {
   if ($a.Length -gt 32) { $a = $a.Substring(0, 32) }
   return $a
 }
-# The datagram's text before its signature. $full adds everything but the cursor.
-function Get-Body([int[]]$cur, [bool]$full, [string]$mon, [int[]]$audio, [string]$app) {
-  $b = "v=1;s=$Slot;n=$(Next-Counter);c=$($cur[0]),$($cur[1])"
+# The datagram's text before its signature. $full adds everything but the cursor;
+# q is how long the cursor has been still, and k the keyboard's mark it answers.
+function Get-Body([int[]]$cur, [bool]$full, [string]$mon, [int[]]$audio, [string]$app, [long]$q = 0, [string]$k = '') {
+  $b = "v=1;s=$Slot;n=$(Next-Counter);c=$($cur[0]),$($cur[1]);q=$([Math]::Min($q, 86400000))"
+  if ($k) { $b += ";k=$k" }
   if ($full) {
     $b += ";m=$mon"
     if ($audio[0] -ge 0) { $b += ";vol=$($audio[0]);mute=$($audio[1])" }
@@ -139,6 +141,16 @@ $script:ready = $false; $script:resolveAt = -10000; $script:ackAt = -100000; $sc
 $script:cur = @(0, 0); $script:curSentAt = 0; $script:fullAt = -100000
 $script:mon = ''; $script:monAt = -100000; $script:app = ''; $script:appAt = -100000
 $script:audio = @(-1, -1); $script:audioAt = -100000
+$script:seen = @(0, 0); $script:movedAt = 0
+# The cursor now, and when it last moved: what q= says.
+function Read-Cursor([long]$t) {
+  $c = [BlekbPc]::Cursor()
+  if ($c[0] -ne $script:seen[0] -or $c[1] -ne $script:seen[1]) { $script:seen = $c; $script:movedAt = $t }
+  return $c
+}
+# Ticks every 15 ms while the cursor moves, so a goto learns quickly where it
+# stopped, and every 50 ms once it has been still for a second.
+function Tick-Ms { if ($sw.ElapsedMilliseconds - $script:movedAt -lt 1000) { 15 } else { 50 } }
 
 function Send-Body([string]$body) {
   if ($script:paused -or -not $script:ready) { return }
@@ -155,7 +167,14 @@ function Step {
   }
   while ($script:ready -and $udp.Available -gt 0) {
     $ep = New-Object Net.IPEndPoint([Net.IPAddress]::Any, 0)
-    try { if ([Text.Encoding]::ASCII.GetString($udp.Receive([ref]$ep)).StartsWith('ok ')) { $script:ackAt = $t } } catch { break }
+    try { $got = [Text.Encoding]::ASCII.GetString($udp.Receive([ref]$ep)) } catch { break }
+    if ($got.StartsWith('ok ')) { $script:ackAt = $t }
+    elseif ($got -match '^m (\d{1,10})$') {
+      # The keyboard asks where the cursor is now: a goto waiting to see it land.
+      $c = Read-Cursor $t
+      $script:cur = $c; $script:curSentAt = $t
+      Send-Body (Get-Body $c $false '' @(-1, -1) '' ($t - $script:movedAt) $Matches[1])
+    }
   }
   # Every reading first, so a datagram they change carries all of them.
   $full = $false
@@ -166,18 +185,18 @@ function Step {
     if ($v[0] -ne $script:audio[0] -or $v[1] -ne $script:audio[1]) { $script:audio = $v; $full = $true }
   }
   if ($t - $script:fullAt -ge 2000) { $full = $true }
-  $c = [BlekbPc]::Cursor()
+  $c = Read-Cursor $t
   $moved = $c[0] -ne $script:cur[0] -or $c[1] -ne $script:cur[1]
-  if ($full -or ($moved -and $t - $script:curSentAt -ge 50)) {
+  if ($full -or ($moved -and $t - $script:curSentAt -ge 10)) {
     $script:cur = $c; $script:curSentAt = $t
     if ($full) { $script:fullAt = $t }
-    Send-Body (Get-Body $c $full $script:mon $script:audio $script:app)
+    Send-Body (Get-Body $c $full $script:mon $script:audio $script:app ($t - $script:movedAt))
   }
 }
 
 if ($console) {
   Write-Host "Sending to ${Keyboard}:$Port as host slot $Slot. Ctrl+C to stop." -ForegroundColor Cyan
-  while ($limit -le 0 -or $sw.Elapsed.TotalSeconds -lt $limit) { Step; Start-Sleep -Milliseconds 50 }
+  while ($limit -le 0 -or $sw.Elapsed.TotalSeconds -lt $limit) { Step; Start-Sleep -Milliseconds (Tick-Ms) }
   exit
 }
 
@@ -210,6 +229,7 @@ $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 50
 $timer.add_Tick({
   try { Step } catch {}
+  $ms = Tick-Ms; if ($timer.Interval -ne $ms) { $timer.Interval = $ms }
   $t = $sw.ElapsedMilliseconds
   $state = if ($script:paused) { 'paused' } elseif ($t - $script:ackAt -lt 5000) { 'ok' } else { 'none' }
   if ($state -ne $script:shown) {

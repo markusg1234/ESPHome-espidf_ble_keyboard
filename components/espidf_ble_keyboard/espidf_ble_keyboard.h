@@ -1661,6 +1661,8 @@ class EspidfBleKeyboard : public Component
     int8_t slot{-1};
     uint32_t heard_ms{0};
     uint32_t ip{0};
+    uint16_t port{0};      // its UDP port, network order: where a mark goes
+    bool answers{false};   // a pc_helper.bat that reads q= and answers marks
     bool has_cursor{false};
     int32_t cx{0}, cy{0};  // Windows virtual-desktop pixels
     uint32_t cursor_ms{0};
@@ -1669,6 +1671,10 @@ class EspidfBleKeyboard : public Component
     int16_t volume{-1};
     int8_t mute{-1};
     char app[PC_HELPER_APP_LEN + 1]{};
+    // Its answer to the last mark: where the cursor was and how long it had been still.
+    uint32_t mark{0};
+    uint32_t mark_quiet{0};
+    int32_t mark_cx{0}, mark_cy{0};
   };
   static const uint8_t MAX_PC_HELPERS = 4;
   PcHelper pc_helpers_[MAX_PC_HELPERS];
@@ -1682,6 +1688,7 @@ class EspidfBleKeyboard : public Component
   // the four entries, so a slot whose entry was reused doesn't start again at 0.
   uint64_t pc_helper_last_n_[10]{};
   uint32_t pc_helper_scale_saved_ms_{0};
+  uint32_t pc_helper_mark_{0};  // the last mark asked for
   int32_t saved_pc_x_{0}, saved_pc_y_{0};  // mouse_abs_save's real cursor
   int8_t saved_pc_slot_{-1};
   void pc_helper_setup_();
@@ -1692,8 +1699,13 @@ class EspidfBleKeyboard : public Component
   void pc_helper_lcd_values_(std::vector<std::pair<std::string, std::string>> &out) const;
   bool pc_helper_bool_(const std::string &key, bool &out) const;
   void pc_helper_step_(int32_t dx, int32_t dy);
+  void pc_helper_leg_(int32_t cx, int32_t cy);
+  bool pc_helper_run_(const PcHelper &c, int32_t x, int32_t y);
+  void pc_helper_ask_(const PcHelper &c, uint32_t mark);
   bool pc_helper_settled_(PcHelper &c);
-  void pc_helper_correct_(int32_t x, int32_t y, bool learn);
+  /// Corrects onto (x, y); `learn` sets the goto scale from a move begun at (x0, y0).
+  void pc_helper_correct_(int32_t x, int32_t y, bool learn, int32_t x0, int32_t y0);
+  bool pc_helper_goto_(int32_t x, int32_t y);
   void pc_helper_finish_goto_(int32_t x, int32_t y);
   bool pc_helper_save_cursor_();
   bool pc_helper_restore_cursor_();

@@ -3,12 +3,14 @@
 // sockets, HMAC or ESPHome, so the rules can be tested on a PC
 // (local/pc-helper-host). One datagram is
 //
-//   v=1;s=<slot>;n=<counter>[;c=x,y][;m=x,y,w,h,p|…][;vol=0-100][;mute=0|1][;app=name];h=<32 hex>
+//   v=1;s=<slot>;n=<counter>[;c=x,y][;q=ms][;k=mark][;m=x,y,w,h,p|…][;vol=0-100][;mute=0|1][;app=name];h=<32 hex>
 //
 // h is the first 16 bytes of HMAC-SHA256(key, everything before ";h="). n rises
 // with every datagram a helper sends (milliseconds since 1970), which is
 // what turns a replayed one away. A field left out leaves that reading as it was;
-// the helper sends all of them every 2 s anyway.
+// the helper sends all of them every 2 s anyway. q is how long the cursor had been
+// still when it was read, and k answers the keyboard's "m <mark>": a reading taken
+// after the keyboard asked, which is how a goto knows the cursor has landed.
 
 #include <cstddef>
 #include <cstdint>
@@ -38,6 +40,9 @@ struct PcHelperMsg {
   int8_t mute{-1};
   bool has_app{false};
   char app[PC_HELPER_APP_LEN + 1]{};
+  bool has_quiet{false};
+  uint32_t quiet{0};  // ms the cursor had been still when read
+  uint32_t mark{0};   // the keyboard's mark this reading answers, 0 for none
 };
 
 // Splits off the signature: `signed_len` is how much of `msg` it covers, `mac`
@@ -138,6 +143,13 @@ inline bool pc_helper_parse(const char *msg, size_t len, PcHelperMsg &out) {
         q = bar + 1;
       }
       out.has_monitors = true;
+    } else if (klen == 1 && *p == 'q') {
+      if (!pc_helper_int(v, stop, n[0]) || n[0] < 0 || n[0] > 86400000) return false;
+      out.quiet = (uint32_t) n[0];
+      out.has_quiet = true;
+    } else if (klen == 1 && *p == 'k') {
+      if (!pc_helper_int(v, stop, n[0]) || n[0] < 1 || n[0] > 4294967295LL) return false;
+      out.mark = (uint32_t) n[0];
     } else if (klen == 3 && memcmp(p, "vol", 3) == 0) {
       if (!pc_helper_int(v, stop, n[0]) || n[0] < 0 || n[0] > 100) return false;
       out.volume = (int16_t) n[0];
@@ -185,6 +197,76 @@ inline bool pc_helper_app_matches(const char *app, const char *list) {
     p = comma + 1;
   }
   return false;
+}
+
+// ── A goto's route ──
+// With the cursor's real place known, a goto goes straight there rather than by
+// the desktop's corner. Windows stops a pointer at a monitor's edge with no
+// monitor beyond it, so every report of the way must land on a monitor.
+
+inline bool pc_helper_on_screen(const PcHelperMonitor *mon, uint8_t n, int32_t x, int32_t y) {
+  for (uint8_t i = 0; i < n; i++) {
+    if (x >= mon[i].x && x < mon[i].x + mon[i].w && y >= mon[i].y && y < mon[i].y + mon[i].h) return true;
+  }
+  return false;
+}
+
+// Reports a straight run of `cx`, `cy` mouse counts takes, at most 127 a report.
+inline int32_t pc_helper_run_steps(int32_t cx, int32_t cy) {
+  const int32_t ax = cx < 0 ? -cx : cx, ay = cy < 0 ? -cy : cy;
+  return ((ax > ay ? ax : ay) + 126) / 127;
+}
+
+// How far report `i` of `steps` has taken a run of `c` counts, rounded as it goes,
+// so the run keeps to its line and no report moves more than 127.
+inline int32_t pc_helper_run_at(int32_t c, int32_t steps, int32_t i) {
+  const int64_t a = (int64_t) c * i;
+  const int64_t r = ((a < 0 ? -a : a) * 2 + steps) / ((int64_t) steps * 2);
+  return (int32_t) (a < 0 ? -r : r);
+}
+
+inline int32_t pc_helper_round(float f) { return (int32_t) (f < 0 ? f - 0.5f : f + 0.5f); }
+
+// Whether every report of a run of (cx, cy) counts from pixel (x, y) lands on a
+// monitor, its counts turned back into pixels with the goto scale (sx, sy).
+inline bool pc_helper_run_ok(const PcHelperMonitor *mon, uint8_t n, int32_t x, int32_t y, int32_t cx, int32_t cy,
+                             float sx, float sy) {
+  const int32_t steps = pc_helper_run_steps(cx, cy);
+  for (int32_t i = 1; i <= steps; i++) {
+    const int32_t px = x + pc_helper_round((float) pc_helper_run_at(cx, steps, i) / sx);
+    const int32_t py = y + pc_helper_round((float) pc_helper_run_at(cy, steps, i) / sy);
+    if (!pc_helper_on_screen(mon, n, px, py)) return false;
+  }
+  return true;
+}
+
+struct PcHelperRun {
+  int32_t cx, cy;  // mouse counts
+};
+
+// The way from pixel (x0, y0) to (x1, y1): one straight run, else X then Y, else Y
+// then X, the first whose every report lands on a monitor. Returns how many runs
+// `out` holds; 0 when none does, or either end is off the monitors.
+inline uint8_t pc_helper_route(const PcHelperMonitor *mon, uint8_t n, int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+                               float sx, float sy, PcHelperRun out[2]) {
+  if (n == 0 || sx <= 0 || sy <= 0 || !pc_helper_on_screen(mon, n, x0, y0) || !pc_helper_on_screen(mon, n, x1, y1))
+    return 0;
+  const int32_t cx = pc_helper_round((float) (x1 - x0) * sx), cy = pc_helper_round((float) (y1 - y0) * sy);
+  if (pc_helper_run_ok(mon, n, x0, y0, cx, cy, sx, sy)) {
+    out[0] = {cx, cy};
+    return 1;
+  }
+  if (pc_helper_run_ok(mon, n, x0, y0, cx, 0, sx, sy) && pc_helper_run_ok(mon, n, x1, y0, 0, cy, sx, sy)) {
+    out[0] = {cx, 0};
+    out[1] = {0, cy};
+    return 2;
+  }
+  if (pc_helper_run_ok(mon, n, x0, y0, 0, cy, sx, sy) && pc_helper_run_ok(mon, n, x0, y1, cx, 0, sx, sy)) {
+    out[0] = {0, cy};
+    out[1] = {cx, 0};
+    return 2;
+  }
+  return 0;
 }
 
 }  // namespace espidf_ble_keyboard
