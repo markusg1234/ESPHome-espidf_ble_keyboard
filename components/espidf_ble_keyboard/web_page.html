@@ -947,6 +947,7 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 <div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap">
 <code id="finder-val" style="font-size:14px;padding:5px 10px;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--fg)">mouse_goto:0:0</code>
 <button class="mbtn" id="finder-copy" style="flex:0 0 auto">Copy</button>
+<!--feature:pc_helper--><span id="finder-pc-pos" style="display:none;font-size:13px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums" title="Where the PC's cursor is now, as its PC Helper reports it: the blue dot on the map. The value takes each spot the cursor stops at outside the Position Finder: point, hold it there a moment, then Copy."><span style="color:#1e88e5">&#9679;</span> PC cursor <span id="finder-pc-xy" style="color:var(--fg)"></span></span><!--/feature:pc_helper-->
 <span id="finder-info" style="font-size:12px;color:var(--muted)"></span>
 </div>
 <div id="finder-edit-section">
@@ -960,7 +961,8 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 <button id="gy-up" style="flex:0 0 auto;min-width:32px;padding:5px 8px;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--fg);font-size:16px;font-weight:700;cursor:pointer">+</button>
 <span style="font-size:11px;color:var(--muted)">moves the cursor &amp; updates the value (1&nbsp;px steps)</span>
 </div>
-<div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap">
+<!--feature:pc_helper--><div id="finder-pc-note" style="display:none;font-size:12px;color:var(--muted);margin-top:10px">The PC Helper corrects <code>mouse_goto</code> and keeps this host's scale, so there is nothing to calibrate.</div><!--/feature:pc_helper-->
+<div id="finder-scale-row" style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap">
 <label style="font-size:12px;color:var(--muted)">goto scale (live)</label>
 <label style="font-size:12px;color:var(--muted)">X</label>
 <button id="sx-dn" style="flex:0 0 auto;min-width:32px;padding:5px 8px;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--fg);font-size:16px;font-weight:700;cursor:pointer">&minus;</button>
@@ -973,7 +975,7 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 <button id="sc-reset" style="flex:0 0 auto;padding:5px 10px;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--fg);font-size:13px;cursor:pointer">Reset</button>
 <span style="font-size:11px;color:var(--muted)">&plusmn; nudges 0.0001 (4 dp) · Reset = YAML default · saved per host (also YAML <code>mouse_goto_scale_x</code> / <code>_y</code>)</span>
 </div>
-<div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap">
+<div id="finder-cal-row" style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap">
 <label style="font-size:12px;color:var(--muted)">landed&nbsp;at</label>
 <input id="finder-act-x" type="number" placeholder="actual X" style="width:90px;padding:5px 8px;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--fg);font-size:14px">
 <input id="finder-act-y" type="number" placeholder="actual Y" style="width:90px;padding:5px 8px;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--fg);font-size:14px">
@@ -1345,6 +1347,15 @@ A button is its action name, or <code>["spare1","Netflix"]</code> to label it &m
 <div class="macro-form"><textarea id="ir-code" placeholder="Or paste a raw code under the name above &mdash; 9000, -4500, 560, -560, &hellip; in microseconds, as a receiver's log line shows it." rows="3" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea><button id="ir-save">Save</button></div>
 <div id="ir-msg" style="font-size:11px;color:var(--muted)"></div>
 <!--/feature:ir-->
+</div>
+</div>
+<div class="hid-panel" id="pc-panel">
+<button class="hid-toggle" id="pc-toggle">PC Helper &#9662;</button>
+<div class="hid-body" id="pc-body">
+<div style="font-size:12px;color:var(--muted);margin:6px 0">What Bluetooth can't tell the keyboard &mdash; where a Windows PC's cursor really is, its monitors, its volume and the app in front &mdash; from <code>docs/pc_helper.bat</code>, which runs on the PC as a tray icon. With it, <code>mouse_goto</code> lands exactly and learns the PC's scale, and LCD panels, pots and <code>if:</code> can use <code>pc_volume</code>, <code>pc_mute</code> and <code>pc_app</code>. The keyboard needs <code>pc_helper:</code> with a <code>key:</code> in its YAML &mdash; see the README.</div>
+<!--feature:pc_helper-->
+<div id="pc-list"></div>
+<!--/feature:pc_helper-->
 </div>
 </div>
 <div class="hid-panel" id="irk-panel">
@@ -8353,6 +8364,59 @@ function insertStep(el,val){
   }
   /*/feature:ir*/
 
+  // ── PC Helper ──
+  // Listed in every build, like IR Codes; the list is only in one with pc_helper:.
+  const pcPanel=document.getElementById('pc-panel');
+  const pcToggle=document.getElementById('pc-toggle');
+  let pcOpened=null,pcClosed=null;
+  if(pcToggle)pcToggle.addEventListener('click',()=>{
+    pcPanel.classList.toggle('open');
+    const open=pcPanel.classList.contains('open');
+    pcToggle.innerHTML='PC Helper '+(open?'▴':'▾');
+    if(open&&pcOpened)pcOpened();
+    if(!open&&pcClosed)pcClosed();
+  });
+  /*feature:pc_helper*/
+  const pcList=document.getElementById('pc-list');
+  let pcTimer=null;
+  function pcAgo(ms){const s=Math.round(ms/1000);return s<60?s+' s':Math.round(s/60)+' min'}
+  function renderPc(d){
+    if(!pcList)return;
+    pcList.innerHTML='';
+    const items=(d&&d.items)||[];
+    if(!items.length){
+      const e=document.createElement('span');
+      e.className='prog-empty';
+      e.textContent=d&&d.port?'No PC Helper heard yet. Start docs/pc_helper.bat on a PC, with this keyboard\'s address and key, on UDP '+d.port+'.':'The keyboard could not open its UDP port; see its log.';
+      pcList.appendChild(e);
+      return;
+    }
+    items.forEach(it=>{
+      const row=document.createElement('div');
+      row.className='ovr-row';
+      const n=document.createElement('span');
+      n.className='ovr-name';
+      n.textContent=(hostNames[it.slot]||('Host '+(it.slot+1)))+(it.slot===d.active?' (active)':'');
+      const a=document.createElement('span');
+      a.className='ovr-act';
+      const parts=[it.ip,it.fresh?'heard '+pcAgo(it.age)+' ago':'not heard for '+pcAgo(it.age)];
+      if(it.app)parts.push(it.app);
+      if(it.volume!=null)parts.push('volume '+it.volume+'%'+(it.mute?', muted':''));
+      if(it.cursor)parts.push('cursor '+it.cursor[0]+','+it.cursor[1]);
+      if(it.monitors&&it.monitors.length)parts.push(it.monitors.length+' monitor'+(it.monitors.length>1?'s':''));
+      a.textContent=parts.join(' · ');
+      row.style.opacity=it.fresh?'':'0.6';
+      row.appendChild(n);row.appendChild(a);
+      pcList.appendChild(row);
+    });
+  }
+  function loadPc(){
+    return apiGetJSON('pc').then(renderPc).catch(()=>{if(pcList)pcList.textContent='Could not read the PC Helpers.'});
+  }
+  pcOpened=()=>{loadPc();if(!pcTimer)pcTimer=setInterval(()=>{if(!document.hidden)loadPc()},2000)};
+  pcClosed=()=>{if(pcTimer){clearInterval(pcTimer);pcTimer=null}};
+  /*/feature:pc_helper*/
+
   // ── Identity key (IRK) ──
   // Every other panel here loads itself when it is opened. This one does not: the
   // key is the one secret the page can show, so it is fetched only when somebody
@@ -11586,7 +11650,10 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
       d.style.cssText='position:absolute;box-sizing:border-box;border:1px solid var(--accent);display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;color:var(--accent);opacity:.85';
       d.style.left=(m.x/SW*100)+'%';d.style.top=(m.y/SH*100)+'%';
       d.style.width=(m.w/SW*100)+'%';d.style.height=(m.h/SH*100)+'%';
-      d.textContent=i+(m.p?' (primary 0,0)':'');if(m.p)d.style.borderWidth='2px';map.appendChild(d);
+      // n: the number mouse_abs_mon takes, when the PC Helper's monitors stand in
+      // for the YAML's (null for one the YAML doesn't list); otherwise the index.
+      const n=m.n===undefined?i:m.n;
+      d.textContent=(n===null?'':n)+(m.p?(n===null?'':' ')+'(primary 0,0)':'');if(m.p)d.style.borderWidth='2px';map.appendChild(d);
     });
     const mk=document.createElement('div');
     mk.id='finder-marker';
@@ -11596,7 +11663,7 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
     sm.id='finder-sent';
     sm.style.cssText='position:absolute;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;border:2px solid #2ec27e;background:rgba(46,194,126,.4);box-shadow:0 0 0 1px #fff;pointer-events:none;display:none';
     map.appendChild(sm);
-    if(lastTx!=null)placeSent(lastTx,lastTy);
+    if(lastTx!=null)/*feature:pc_helper*/if(pcOn)pcMarks();else /*/feature:pc_helper*/placeSent(lastTx,lastTy);
   }
   function placeSent(tx,ty){
     lastTx=tx;lastTy=ty;
@@ -11621,6 +11688,7 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
   function load(){
     fetch('api/ble_keyboard/screen').then(r=>r.json()).then(d=>{
       SW=d.w||1920;SH=d.h||1080;OX=d.ox||0;OY=d.oy||0;mons=d.mon||[];
+      /*feature:pc_helper*/pcLayout='';pcYaml={ox:OX,oy:OY,mons:mons};/*/feature:pc_helper*/
       if(scaleInX&&d.gsx!=null&&document.activeElement!==scaleInX)scaleInX.value=(+d.gsx).toFixed(4);
       if(scaleInY&&d.gsy!=null&&document.activeElement!==scaleInY)scaleInY.value=(+d.gsy).toFixed(4);
       draw();
@@ -11654,7 +11722,7 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
     const mk=document.getElementById('finder-marker');
     if(mk){mk.style.display='';mk.style.left=(px*100)+'%';mk.style.top=(py*100)+'%'}
     let mon='';
-    for(let i=0;i<mons.length;i++){const m=mons[i];if(gx>=m.x&&gx<m.x+m.w&&gy>=m.y&&gy<m.y+m.h){mon=' · mon '+i;break}}
+    for(let i=0;i<mons.length;i++){const m=mons[i];if(gx>=m.x&&gx<m.x+m.w&&gy>=m.y&&gy<m.y+m.h){const n=m.n===undefined?i:m.n;if(n!==null)mon=' · mon '+n;break}}
     info.textContent='Windows '+wx+','+wy+mon+' — release to move cursor';
   }
   map.addEventListener('contextmenu',e=>e.preventDefault());  // stop long-press / right-click menu
@@ -11692,8 +11760,106 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
   function pollSent(){
     if(!map.offsetParent)return;
     if(locked&&(++sentTick%4))return;
-    fetch('api/ble_keyboard/goto_last').then(r=>r.json()).then(d=>{if(d&&d.x!=null)placeSent(d.x,d.y)}).catch(()=>{})
+    fetch('api/ble_keyboard/goto_last').then(r=>r.json()).then(d=>{if(d&&d.x!=null/*feature:pc_helper*/&&(!pcOn||d.x!==lastTx||d.y!==lastTy)/*/feature:pc_helper*/)placeSent(d.x,d.y)}).catch(()=>{})
+    /*feature:pc_helper*/;if(!pcOn)pcPoll()/*/feature:pc_helper*/
   }
+  /*feature:pc_helper*/
+  // The active host's PC Helper: its real monitors replace the YAML's on the
+  // map, a blue dot and the coordinates beside the value follow its real cursor,
+  // and "landed at" fills itself in. The value takes each spot the cursor comes
+  // to rest on outside the Position Finder, so Copy copies the spot pointed at.
+  let pcLayout='',pcMk=null,pcOn=null,pcBusy=false,pcYaml={ox:0,oy:0,mons:[]},pcPrev=null,pcOver=false;
+  const pcPos=document.getElementById('finder-pc-pos'),pcXY=document.getElementById('finder-pc-xy');
+  const PC_HINT='point at a spot on the PC and hold it there a moment, then Copy';
+  const PC_GOT='where the PC\'s cursor stopped — Copy it for a button or macro';
+  // A mouse on the Position Finder is, with the page open on the PC itself, its
+  // cursor come to read the value or press Copy: no spot is taken while it is
+  // here. Anywhere else, the rest of this page included, is a spot like any other:
+  // a page filling the primary monitor would otherwise keep that whole monitor out.
+  {const card=document.getElementById('finder-card')||map;
+    card.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse')pcOver=true});
+    card.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse')pcOver=false});
+    window.addEventListener('blur',()=>{pcOver=false})}
+  // Calibration is the helper's job while it runs: its rows give way to a note.
+  function pcMode(on){
+    if(pcOn===on)return;
+    pcOn=on;
+    ['finder-scale-row','finder-cal-row'].forEach(id=>{const r=document.getElementById(id);if(r)r.style.display=on?'none':'flex'});
+    const note=document.getElementById('finder-pc-note');
+    if(note)note.style.display=on?'':'none';
+    if(pcPos&&!on)pcPos.style.display='none';
+    pcPrev=null;
+    if(on&&!info.textContent)info.textContent=PC_HINT;
+    if(!on&&(info.textContent===PC_HINT||info.textContent===PC_GOT))info.textContent='';
+  }
+  function pcActive(d){return (d.items||[]).find(x=>x.slot===d.active&&x.fresh)}
+  // A real monitor keeps the number the YAML's monitors: gives the one at the same
+  // place, the number mouse_abs_mon takes; null when the YAML lists none there.
+  function pcIdx(m){
+    const ym=pcYaml.mons;
+    for(let j=0;j<ym.length;j++){
+      const y=ym[j];
+      if(Math.abs(y.x-pcYaml.ox-m[0])<=2&&Math.abs(y.y-pcYaml.oy-m[1])<=2&&Math.abs(y.w-m[2])<=2&&Math.abs(y.h-m[3])<=2)return j;
+    }
+    return null;
+  }
+  // The green ring at the last target and the red marker at the value, after a
+  // redraw or when the value moves.
+  function pcMarks(){
+    const put=(id,x,y)=>{const e=document.getElementById(id);if(!e)return;const dx=(x+OX)/SW,dy=(y+OY)/SH;
+      if(dx<0||dx>1||dy<0||dy>1)e.style.display='none';else{e.style.display='';e.style.left=(dx*100)+'%';e.style.top=(dy*100)+'%'}};
+    if(lastTx!=null)put('finder-sent',lastTx,lastTy);
+    put('finder-marker',wx,wy);
+  }
+  function pcPoll(){
+    if(pcBusy)return;
+    pcBusy=true;
+    fetch('api/ble_keyboard/pc').then(r=>r.json()).then(d=>{
+      const it=pcActive(d);
+      pcMode(!!it);
+      if(!it||!it.cursor){if(pcMk)pcMk.style.display='none';if(pcPos)pcPos.style.display='none'}
+      if(!it)return;
+      const ms=it.monitors||[],key=JSON.stringify(ms);
+      if(ms.length&&key!==pcLayout){
+        pcLayout=key;
+        const minX=Math.min(...ms.map(m=>m[0])),minY=Math.min(...ms.map(m=>m[1]));
+        SW=Math.max(...ms.map(m=>m[0]+m[2]))-minX;SH=Math.max(...ms.map(m=>m[1]+m[3]))-minY;OX=-minX;OY=-minY;
+        mons=ms.map(m=>({x:m[0]-minX,y:m[1]-minY,w:m[2],h:m[3],p:!!m[4],n:pcIdx(m)}));
+        draw();
+      }
+      if(!it.cursor)return;
+      if(!pcMk||!pcMk.isConnected){
+        pcMk=document.createElement('div');pcMk.id='finder-pc';
+        pcMk.style.cssText='position:absolute;z-index:2;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:#1e88e5;box-shadow:0 0 0 2px #fff;pointer-events:none';
+        map.appendChild(pcMk);
+      }
+      const cx=it.cursor[0],cy=it.cursor[1];
+      pcMk.style.display='';pcMk.style.left=((cx+OX)/SW*100)+'%';pcMk.style.top=((cy+OY)/SH*100)+'%';
+      pcMk.title='The PC\'s cursor, '+cx+','+cy;
+      if(actXIn&&document.activeElement!==actXIn)actXIn.value=cx;
+      if(actYIn&&document.activeElement!==actYIn)actYIn.value=cy;
+      if(pcPos){
+        let mon='';
+        const gx=cx+OX,gy=cy+OY;
+        for(let i=0;i<mons.length;i++){const m=mons[i];if(gx>=m.x&&gx<m.x+m.w&&gy>=m.y&&gy<m.y+m.h){const n=m.n===undefined?i:m.n;if(n!==null)mon=' · mon '+n;break}}
+        pcXY.textContent=cx+', '+cy+mon;
+        pcPos.style.display='';
+      }
+      // Two readings in a row at one spot: the cursor has stopped there.
+      const still=!!pcPrev&&Math.abs(pcPrev[0]-cx)<=2&&Math.abs(pcPrev[1]-cy)<=2;
+      pcPrev=[cx,cy];
+      if(still&&!pcOver&&!dragging&&(cx!==wx||cy!==wy)){
+        wx=cx;wy=cy;
+        val.textContent='mouse_goto:'+wx+':'+wy;
+        pcMarks();
+        info.textContent=PC_GOT;
+      }
+    }).catch(()=>{}).finally(()=>{pcBusy=false});
+  }
+  // While the active host's helper is heard, its cursor is read twice a second,
+  // locked or not: reading it moves nothing. Otherwise pollSent looks for one.
+  pollEvery(()=>{if(pcOn&&map.offsetParent)pcPoll()},500);
+  /*/feature:pc_helper*/
   pollEvery(pollSent,1200);
   if(window.ResizeObserver){new ResizeObserver(()=>{if(map.clientWidth!==lastW)draw()}).observe(map)}
   else{window.addEventListener('resize',draw)}

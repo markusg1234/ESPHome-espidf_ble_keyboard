@@ -12,6 +12,7 @@ using System;
 using System.Runtime.InteropServices;
 public static class Mouse {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr c);
   [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
   public struct POINT { public int X; public int Y; }
@@ -19,7 +20,9 @@ public static class Mouse {
   public static void Restore(int x, int y) { SetCursorPos(x, y); }
 }
 "@
-[void][Mouse]::SetProcessDPIAware()
+# Physical pixels on every monitor, even ones set to another display scale.
+try { $dpiOk = [Mouse]::SetProcessDpiAwarenessContext([IntPtr](-4)) } catch { $dpiOk = $false }
+if (-not $dpiOk) { [void][Mouse]::SetProcessDPIAware() }
 $f = Join-Path $env:TEMP 'blekb_cursor.txt'
 switch ($env:BLEKB_MODE) {
   'save'    { [Mouse]::Save() | Set-Content -LiteralPath $f; Write-Host ('saved ' + (Get-Content -LiteralPath $f)) -ForegroundColor Cyan }

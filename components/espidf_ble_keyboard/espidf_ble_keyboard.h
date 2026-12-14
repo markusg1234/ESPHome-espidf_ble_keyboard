@@ -32,6 +32,10 @@
 #ifdef USE_BLE_KB_IR
 #include "esphome/components/remote_base/remote_base.h"
 #endif
+#ifdef USE_BLE_KB_PC_HELPER
+#include "pc_helper_msg.h"
+struct sockaddr_in;
+#endif
 
 #ifdef USE_BLE_KEYBOARD_WEB_CONTROL
 #include "esphome/components/web_server_base/web_server_base.h"
@@ -655,6 +659,17 @@ class EspidfBleKeyboard : public Component
   void append_ir_learn_json(std::string &json) const;
   /// From the receiver, on the loop.
   bool ir_on_receive_(remote_base::RemoteReceiveData data);
+#endif
+#ifdef USE_BLE_KB_PC_HELPER
+
+  // PC Helper (pc_helper.cpp, docs/pc_helper.bat): the real cursor, monitor
+  // layout, volume and app in front of the PC that is the active host.
+  void set_pc_helper(const std::string &key, uint16_t port) {
+    pc_helper_key_ = key;
+    pc_helper_port_ = port;
+  }
+  /// Every helper heard since boot, as /pc gives them to the page.
+  void append_pc_helper_json(std::string &json);
 #endif
 
   /// Run an action string on the component's own action task instead of the
@@ -1639,6 +1654,50 @@ class EspidfBleKeyboard : public Component
   /// The `ir:` action, "<name>[:<times>[:<gap ms>]]" (ir_codes.cpp). In a build
   /// without IR it only says so, so the step is never typed to the host.
   void run_ir_(const std::string &rest);
+#ifdef USE_BLE_KB_PC_HELPER
+  // One helper per host slot, up to four PCs. Written by pc_helper_poll_ under
+  // the mutex, read under it from the loop, the action task and the web task.
+  struct PcHelper {
+    int8_t slot{-1};
+    uint32_t heard_ms{0};
+    uint32_t ip{0};
+    bool has_cursor{false};
+    int32_t cx{0}, cy{0};  // Windows virtual-desktop pixels
+    uint32_t cursor_ms{0};
+    uint8_t monitors{0};
+    PcHelperMonitor mon[PC_HELPER_MAX_MONITORS]{};
+    int16_t volume{-1};
+    int8_t mute{-1};
+    char app[PC_HELPER_APP_LEN + 1]{};
+  };
+  static const uint8_t MAX_PC_HELPERS = 4;
+  PcHelper pc_helpers_[MAX_PC_HELPERS];
+  std::string pc_helper_key_;
+  uint16_t pc_helper_port_{6123};
+  int pc_helper_fd_{-1};
+  SemaphoreHandle_t pc_helper_mutex_{nullptr};
+  bool pc_helper_was_fresh_{false};
+  uint32_t pc_helper_bad_logged_ms_{0};
+  // Each slot's last counter, which the next datagram must beat. Kept apart from
+  // the four entries, so a slot whose entry was reused doesn't start again at 0.
+  uint64_t pc_helper_last_n_[10]{};
+  uint32_t pc_helper_scale_saved_ms_{0};
+  int32_t saved_pc_x_{0}, saved_pc_y_{0};  // mouse_abs_save's real cursor
+  int8_t saved_pc_slot_{-1};
+  void pc_helper_setup_();
+  void pc_helper_poll_();
+  void pc_helper_take_(const char *buf, size_t len, const sockaddr_in &from);
+  /// A copy of the slot's helper, when it has been heard within 10 s.
+  bool pc_helper_fresh_(uint8_t slot, PcHelper &out) const;
+  void pc_helper_lcd_values_(std::vector<std::pair<std::string, std::string>> &out) const;
+  bool pc_helper_bool_(const std::string &key, bool &out) const;
+  void pc_helper_step_(int32_t dx, int32_t dy);
+  bool pc_helper_settled_(PcHelper &c);
+  void pc_helper_correct_(int32_t x, int32_t y, bool learn);
+  void pc_helper_finish_goto_(int32_t x, int32_t y);
+  bool pc_helper_save_cursor_();
+  bool pc_helper_restore_cursor_();
+#endif
 
   // Multi-host state
   uint8_t host_slots_{MAX_HOST_SLOTS};

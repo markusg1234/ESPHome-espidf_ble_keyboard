@@ -1429,6 +1429,17 @@ class BleKbWebHandler : public AsyncWebHandler {
       send_response(200, "application/json", body);
       return;
     }
+#ifdef USE_BLE_KB_PC_HELPER
+    if (path == "pc") {
+      // The PC Helpers: what the page's PC Helper panel and Position
+      // Finder show. A few hundred bytes at most, four helpers of it.
+      std::string json;
+      json.reserve(1024);
+      kb_->append_pc_helper_json(json);
+      send_response(200, "application/json", json);
+      return;
+    }
+#endif
 #ifdef USE_BLE_KB_IR
 
     if (path == "ir_codes") {

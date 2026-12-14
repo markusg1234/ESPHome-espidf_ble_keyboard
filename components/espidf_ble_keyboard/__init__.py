@@ -75,6 +75,8 @@ CONF_BLUETOOTH_LOGS = "bluetooth_logs"
 CONF_IR_TRANSMITTER = "ir_transmitter"
 CONF_IR_RECEIVER = "ir_receiver"
 CONF_IR_CARRIER_FREQUENCY = "ir_carrier_frequency"
+CONF_PC_HELPER = "pc_helper"
+CONF_PORT = "port"
 # How much of Bluedroid's own logging is built in: its BT_… lines, not this
 # component's. Each message is text in flash plus a call where it is printed.
 BLUETOOTH_LOGS = ("warnings", "errors", "none")
@@ -460,6 +462,39 @@ def _peer_url(value):
 # 2026.6.0 has no cv.sensitive and only redacts by the field's name.
 _sensitive = getattr(cv, "sensitive", lambda inner: inner)
 
+# The PC Helper (pc_helper.cpp, docs/pc_helper.bat). The key signs every
+# datagram, and sits in the .bat between single quotes: any printable ASCII but a
+# space or a quote, so a base64 key fits. It sits there in plain text too, so it
+# should be one made for this alone, not the API's encryption key.
+PC_HELPER_SCHEMA = cv.Schema({
+    cv.Required(CONF_KEY): _sensitive(cv.All(cv.string_strict, cv.Length(min=16, max=64))),
+    cv.Optional(CONF_PORT, default=6123): cv.int_range(min=1024, max=65535),
+})
+
+
+# Keys everyone has: the .bat's placeholder, and the README's example from before
+# it showed !secret. Either one lets anybody sign readings for this keyboard.
+_PC_HELPER_PUBLIC_KEYS = ("paste-the-key-from-the-yaml", "Kq3uWv8xZ0mF2hJ7tY5pLs")
+
+
+def _pc_helper_key_chars(config):
+    """The key's characters (ESPHome has no regex validator), and the socket it needs."""
+    comp = config.get(CONF_PC_HELPER)
+    if comp and not re.fullmatch(r"[!#-&(-~]+", comp[CONF_KEY]):
+        raise cv.Invalid("pc_helper: the key takes printable characters, without spaces or quotes",
+                         [CONF_PC_HELPER, CONF_KEY])
+    if comp and comp[CONF_KEY] in _PC_HELPER_PUBLIC_KEYS:
+        raise cv.Invalid("pc_helper: that key is in the documentation, so anyone has it; make one of your own",
+                         [CONF_PC_HELPER, CONF_KEY])
+    if comp:
+        # One UDP socket, open for as long as the keyboard runs.
+        try:
+            from esphome.components import socket
+            socket.consume_sockets(1, "espidf_ble_keyboard pc_helper")(config)
+        except (ImportError, AttributeError):
+            pass
+    return config
+
 PEER_SCHEMA = cv.Schema({
     cv.Required(CONF_NAME): _peer_name,
     cv.Required(CONF_URL): _peer_url,
@@ -662,6 +697,9 @@ CONFIG_SCHEMA = cv.All(
         cv.Optional(CONF_IR_CARRIER_FREQUENCY, default="38kHz"): cv.All(
             cv.frequency, cv.Range(min=1000, max=500000)
         ),
+        # The PC Helper: the real cursor, monitor layout, volume and app in
+        # front, from docs/pc_helper.bat on the PC that is the active host.
+        cv.Optional(CONF_PC_HELPER): PC_HELPER_SCHEMA,
         cv.Optional(CONF_CUSTOM_TEXT_ID): cv.ensure_list(cv.use_id(cg.EntityBase)),
         cv.Optional(CONF_SOURCES): cv.All(
             cv.ensure_list(_validate_source),
@@ -705,6 +743,7 @@ CONFIG_SCHEMA = cv.All(
         }),
     }).extend(cv.COMPONENT_SCHEMA),
     _web_control_schema,
+    _pc_helper_key_chars,
 )
 
 
@@ -835,6 +874,11 @@ async def to_code(config):
             else:
                 cg.add(receiver.register_listener(var.get_ir_listener()))
 
+    if CONF_PC_HELPER in config:
+        cg.add_define("USE_BLE_KB_PC_HELPER")
+        helper = config[CONF_PC_HELPER]
+        cg.add(var.set_pc_helper(helper[CONF_KEY], helper[CONF_PORT]))
+
     if config[CONF_PRESENCE_SCAN]:
         cg.add_define("USE_BLE_KB_PRESENCE")
         # On by default wherever the 4.2 advertising this component needs is,
@@ -956,6 +1000,8 @@ async def to_code(config):
             features = set()
             if CONF_IR_TRANSMITTER in config or CONF_IR_RECEIVER in config:
                 features.add("ir")
+            if CONF_PC_HELPER in config:
+                features.add("pc_helper")
             html = strip_page_features(html.decode("utf-8"), features).encode("utf-8")
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("The control page's optional parts could not be left out (%s).", err)

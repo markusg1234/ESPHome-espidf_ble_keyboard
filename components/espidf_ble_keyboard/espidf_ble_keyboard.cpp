@@ -2038,6 +2038,9 @@ const EspidfBleKeyboard::Source *EspidfBleKeyboard::flag_source_(const std::stri
 }
 
 bool EspidfBleKeyboard::source_bool(const std::string &key, bool &out) const {
+#ifdef USE_BLE_KB_PC_HELPER
+    if (pc_helper_bool_(key, out)) return true;  // pc_mute, pc_app=<name>
+#endif
     for (const auto &src : sources_) {
         if (src.key != key || src.flag == nullptr) continue;
         if (!src.flag->has_state()) return false;   // nothing heard yet
@@ -2106,6 +2109,9 @@ std::vector<std::pair<std::string, std::string>> EspidfBleKeyboard::lcd_values()
             out.emplace_back("@mac", addr);
         }
     }
+#ifdef USE_BLE_KB_PC_HELPER
+    pc_helper_lcd_values_(out);  // pc_volume, pc_mute, pc_app
+#endif
 
     for (const auto &src : sources_) {
         std::string value;
@@ -3522,6 +3528,9 @@ void EspidfBleKeyboard::setup() {
       web_control_->setup();
     }
 #endif
+#ifdef USE_BLE_KB_PC_HELPER
+    pc_helper_setup_();
+#endif
 
     // The task that runs action strings handed over by the web server. Created
     // last so nothing it might touch is still uninitialised.
@@ -3918,6 +3927,9 @@ void EspidfBleKeyboard::loop() {
     check_on_connect_();
 #ifdef USE_BLE_KB_IR
     ir_loop_();  // a learn nothing answered in time
+#endif
+#ifdef USE_BLE_KB_PC_HELPER
+    pc_helper_poll_();
 #endif
 
     if (is_connected_) {
@@ -5423,6 +5435,10 @@ void EspidfBleKeyboard::send_mouse_goto(int32_t x, int32_t y) {
     send_mouse_report_(held_mouse_buttons_, 1, 0, 0);
     vTaskDelay(pdMS_TO_TICKS(10));
     send_mouse_report_(held_mouse_buttons_, -1, 0, 0);
+#ifdef USE_BLE_KB_PC_HELPER
+    // Where the cursor really landed, corrected onto the target.
+    pc_helper_finish_goto_(x, y);
+#endif
 }
 
 // A command typed into Windows' Run dialog. Hibernate and restart go this way
@@ -6558,6 +6574,11 @@ void EspidfBleKeyboard::execute_action(const std::string &action) {
     // the name the YAML automation action uses, kept as an alias so both read
     // naturally next to `key_hold:`.
     else if (action == "release" || action == "key_release") release_held();
+#ifdef USE_BLE_KB_PC_HELPER
+    // The real cursor, while the active host's helper knows it.
+    else if (action == "mouse_abs_save" && pc_helper_save_cursor_()) {}
+    else if (action == "mouse_abs_restore" && pc_helper_restore_cursor_()) {}
+#endif
     else if (action == "mouse_abs_save") {
         saved_abs_x_ = cur_abs_x_; saved_abs_y_ = cur_abs_y_; has_saved_abs_ = true;
     }

@@ -1,0 +1,365 @@
+// The PC Helper (docs/pc_helper.bat): what HID can't tell the keyboard — where
+// the cursor really is, the monitor layout, the volume and the app in front —
+// sent from the PC in signed UDP datagrams (pc_helper_msg.h has their rules).
+// Built only when the YAML has a `pc_helper:` block (USE_BLE_KB_PC_HELPER).
+//
+// Every reading belongs to one host slot, the one the helper says it runs on,
+// and is used only while that slot is the active host and the helper has been
+// heard within the last 10 s. Nothing here waits on the PC: with no helper,
+// or a stale one, every feature behaves exactly as it does without this file.
+#include "espidf_ble_keyboard.h"
+
+#ifdef USE_BLE_KB_PC_HELPER
+
+#include "esphome/core/hal.h"
+#include "esphome/core/log.h"
+
+#include "lwip/sockets.h"
+#include "mbedtls/md.h"
+
+#include <cmath>
+#include <cstdlib>
+
+namespace esphome {
+namespace espidf_ble_keyboard {
+
+static const char *const TAG = "espidf_ble_keyboard.pc";
+static const uint32_t PC_HELPER_STALE_MS = 10000;
+// A learned goto scale is written at most this often: with pointer acceleration
+// left on, every goto measures a slightly different one.
+static const uint32_t PC_HELPER_SCALE_SAVE_MS = 60000;
+
+void EspidfBleKeyboard::pc_helper_setup_() {
+    pc_helper_mutex_ = xSemaphoreCreateMutex();
+    const int fd = lwip_socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (fd < 0) {
+        ESP_LOGW(TAG, "No socket for the PC Helper");
+        return;
+    }
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(pc_helper_port_);
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (lwip_bind(fd, (sockaddr *) &addr, sizeof(addr)) != 0) {
+        ESP_LOGW(TAG, "PC Helper: UDP port %u is taken", (unsigned) pc_helper_port_);
+        lwip_close(fd);
+        return;
+    }
+    lwip_fcntl(fd, F_SETFL, lwip_fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
+    pc_helper_fd_ = fd;
+    ESP_LOGI(TAG, "Listening for the PC Helper on UDP %u", (unsigned) pc_helper_port_);
+}
+
+// Constant time, so a guessed signature learns nothing from how long the answer took.
+static bool same16(const uint8_t *a, const uint8_t *b) {
+    uint8_t d = 0;
+    for (int i = 0; i < 16; i++) d |= (uint8_t) (a[i] ^ b[i]);
+    return d == 0;
+}
+
+// One datagram, with the mutex held.
+void EspidfBleKeyboard::pc_helper_take_(const char *buf, size_t len, const sockaddr_in &from) {
+    size_t signed_len = 0;
+    uint8_t mac[16], want[32];
+    if (!pc_helper_split(buf, len, signed_len, mac)) return;
+    const mbedtls_md_info_t *md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+    if (md == nullptr ||
+        mbedtls_md_hmac(md, (const unsigned char *) pc_helper_key_.data(), pc_helper_key_.size(),
+                        (const unsigned char *) buf, signed_len, want) != 0)
+        return;
+    if (!same16(want, mac)) {
+        const uint32_t now = millis();
+        if (pc_helper_bad_logged_ms_ == 0 || now - pc_helper_bad_logged_ms_ > 30000) {
+            pc_helper_bad_logged_ms_ = now | 1;
+            char ip[16];
+            inet_ntoa_r(from.sin_addr, ip, sizeof(ip));
+            ESP_LOGW(TAG, "PC Helper at %s signs with another key", ip);
+        }
+        return;
+    }
+    PcHelperMsg m;
+    if (!pc_helper_parse(buf, signed_len, m)) return;
+
+    const uint32_t now = millis();
+    // Counters only rise, per slot, for as long as the keyboard runs: a recorded
+    // datagram can't be played back once its PC has sent anything newer, however
+    // long that PC then goes quiet. A PC whose clock was put back is turned away
+    // until its clock passes the old counter, or the keyboard restarts.
+    if (m.counter <= pc_helper_last_n_[m.slot]) {
+        if (pc_helper_bad_logged_ms_ == 0 || now - pc_helper_bad_logged_ms_ > 30000) {
+            pc_helper_bad_logged_ms_ = now | 1;
+            ESP_LOGW(TAG, "PC Helper for slot %u sent an old counter: a replayed datagram, or its PC's clock went back",
+                     (unsigned) m.slot);
+        }
+        return;
+    }
+    pc_helper_last_n_[m.slot] = m.counter;
+    PcHelper *c = nullptr;
+    for (auto &e : pc_helpers_) {
+        if (e.slot == (int8_t) m.slot) c = &e;
+    }
+    if (c == nullptr) {
+        // A free entry, else the one heard from longest ago.
+        for (auto &e : pc_helpers_) {
+            if (e.slot < 0) {
+                c = &e;
+                break;
+            }
+            if (c == nullptr || now - e.heard_ms > now - c->heard_ms) c = &e;
+        }
+        *c = PcHelper();
+        c->slot = (int8_t) m.slot;
+    }
+    const bool stale = now - c->heard_ms >= PC_HELPER_STALE_MS;
+    c->heard_ms = now | 1;
+    c->ip = from.sin_addr.s_addr;
+    bool readings = stale;
+    if (m.has_cursor) {
+        c->cx = m.cx;
+        c->cy = m.cy;
+        c->has_cursor = true;
+        c->cursor_ms = now | 1;
+    }
+    if (m.has_monitors) {
+        c->monitors = m.monitors;
+        memcpy(c->mon, m.mon, sizeof(c->mon));
+    }
+    if (m.volume >= 0 && m.volume != c->volume) {
+        c->volume = m.volume;
+        readings = true;
+    }
+    if (m.mute >= 0 && m.mute != c->mute) {
+        c->mute = m.mute;
+        readings = true;
+    }
+    if (m.has_app && strcmp(m.app, c->app) != 0) {
+        memcpy(c->app, m.app, sizeof(c->app));
+        readings = true;
+    }
+    if (readings && c->slot == (int8_t) active_slot_) pending_lcd_publish_.store(true);
+
+    // Answered, so the helper's tray can say the address and key are right.
+    char ack[32];
+    const int k = snprintf(ack, sizeof(ack), "ok %llu", (unsigned long long) m.counter);
+    lwip_sendto(pc_helper_fd_, ack, k, 0, (const sockaddr *) &from, sizeof(from));
+}
+
+// From the loop every pass, and from a goto's wait on whichever task runs it. One
+// at a time: the other caller simply skips its turn.
+void EspidfBleKeyboard::pc_helper_poll_() {
+    if (pc_helper_fd_ < 0 || pc_helper_mutex_ == nullptr) return;
+    if (xSemaphoreTake(pc_helper_mutex_, 0) != pdTRUE) return;
+    char buf[400];
+    for (int i = 0; i < 8; i++) {
+        sockaddr_in from{};
+        socklen_t flen = sizeof(from);
+        const int n = lwip_recvfrom(pc_helper_fd_, buf, sizeof(buf), 0, (sockaddr *) &from, &flen);
+        if (n <= 0) break;
+        pc_helper_take_(buf, (size_t) n, from);
+    }
+    // The active host's readings leave the panels when its helper goes quiet.
+    bool fresh = false;
+    for (const auto &e : pc_helpers_) {
+        if (e.slot == (int8_t) active_slot_ && millis() - e.heard_ms < PC_HELPER_STALE_MS) fresh = true;
+    }
+    if (fresh != pc_helper_was_fresh_) {
+        pc_helper_was_fresh_ = fresh;
+        pending_lcd_publish_.store(true);
+    }
+    xSemaphoreGive(pc_helper_mutex_);
+}
+
+bool EspidfBleKeyboard::pc_helper_fresh_(uint8_t slot, PcHelper &out) const {
+    if (pc_helper_mutex_ == nullptr || xSemaphoreTake(pc_helper_mutex_, pdMS_TO_TICKS(50)) != pdTRUE) return false;
+    bool found = false;
+    for (const auto &e : pc_helpers_) {
+        if (e.slot == (int8_t) slot && millis() - e.heard_ms < PC_HELPER_STALE_MS) {
+            out = e;
+            found = true;
+        }
+    }
+    xSemaphoreGive(pc_helper_mutex_);
+    return found;
+}
+
+void EspidfBleKeyboard::pc_helper_lcd_values_(std::vector<std::pair<std::string, std::string>> &out) const {
+    PcHelper c;
+    if (!pc_helper_fresh_(active_slot_, c)) return;
+    if (c.volume >= 0) out.emplace_back("pc_volume", std::to_string((int) c.volume) + "%");
+    if (c.mute >= 0) out.emplace_back("pc_mute", c.mute ? "on" : "off");
+    if (c.app[0]) out.emplace_back("pc_app", c.app);
+}
+
+// pc_mute, and pc_app=<name>[,<name>…], for if: and once:. False, so the caller
+// carries on with its own sources, for any other key or before there is a reading.
+bool EspidfBleKeyboard::pc_helper_bool_(const std::string &key, bool &out) const {
+    const bool mute = key == "pc_mute";
+    const bool app = key.compare(0, 7, "pc_app=") == 0;
+    if (!mute && !app) return false;
+    PcHelper c;
+    if (!pc_helper_fresh_(active_slot_, c)) return false;
+    if (mute) {
+        if (c.mute < 0) return false;
+        out = c.mute == 1;
+        return true;
+    }
+    if (!c.app[0]) return false;
+    out = pc_helper_app_matches(c.app, key.c_str() + 7);
+    return true;
+}
+
+// Steps the cursor by (dx, dy) mouse counts, 127 at a time, as mouse_goto does.
+void EspidfBleKeyboard::pc_helper_step_(int32_t dx, int32_t dy) {
+    while (dx != 0 || dy != 0) {
+        const int32_t sx = dx > 127 ? 127 : (dx < -127 ? -127 : dx);
+        const int32_t sy = dy > 127 ? 127 : (dy < -127 ? -127 : dy);
+        send_mouse_report_(held_mouse_buttons_, (int8_t) sx, (int8_t) sy, 0);
+        dx -= sx;
+        dy -= sy;
+        wait_tx_room_(8);
+    }
+}
+
+// Waits until the cursor has landed — the moves had 150 ms to arrive and the
+// helper has reported no movement for 120 ms — then reads where it is. False
+// when the helper went quiet meanwhile.
+bool EspidfBleKeyboard::pc_helper_settled_(PcHelper &c) {
+    const uint32_t start = millis();
+    while (true) {
+        sleep_ms_(30);
+        pc_helper_poll_();
+        if (!pc_helper_fresh_(active_slot_, c) || !c.has_cursor) return false;
+        const uint32_t now = millis();
+        if ((now - start >= 150 && now - c.cursor_ms >= 120) || now - start > 600) return true;
+    }
+}
+
+// Corrects the cursor onto (x, y), up to three times, from where the helper
+// says it is. `learn` lets the first reading teach the host's goto scale.
+void EspidfBleKeyboard::pc_helper_correct_(int32_t x, int32_t y, bool learn) {
+    PcHelper c;
+    for (int round = 0; round < 3; round++) {
+        if (!pc_helper_settled_(c)) return;
+        const int32_t ex = x - c.cx, ey = y - c.cy;
+        if (ex >= -1 && ex <= 1 && ey >= -1 && ey <= 1) {
+            if (round) {
+                ESP_LOGD(TAG, "Goto landed on %d,%d after %d correction(s)", (int) c.cx, (int) c.cy, round);
+            }
+            return;
+        }
+        if (learn && round == 0) {
+            // Homing leaves the cursor at the desktop origin, so where it landed is
+            // how far the steps took it: the Position Finder's own formula, per axis,
+            // over a distance long enough to mean something.
+            float sx = goto_scale_x_, sy = goto_scale_y_;
+            bool changed = false;
+            if (std::abs(x) >= 200 && c.cx != 0) {
+                const float r = (float) x / (float) c.cx;
+                if (r > 0.5f && r < 2.0f) sx = std::fmin(20.0f, std::fmax(0.05f, sx * r));
+            }
+            if (std::abs(y) >= 200 && c.cy != 0) {
+                const float r = (float) y / (float) c.cy;
+                if (r > 0.5f && r < 2.0f) sy = std::fmin(20.0f, std::fmax(0.05f, sy * r));
+            }
+            changed = std::fabs(sx - goto_scale_x_) > goto_scale_x_ * 0.002f ||
+                      std::fabs(sy - goto_scale_y_) > goto_scale_y_ * 0.002f;
+            if (changed) {
+                goto_scale_x_ = sx;
+                goto_scale_y_ = sy;
+                const uint32_t now = millis();
+                if (pc_helper_scale_saved_ms_ == 0 || now - pc_helper_scale_saved_ms_ >= PC_HELPER_SCALE_SAVE_MS) {
+                    pc_helper_scale_saved_ms_ = now | 1;
+                    save_goto_scale_for_host();
+                }
+            }
+        }
+        float fx = (float) ex * goto_scale_x_, fy = (float) ey * goto_scale_y_;
+        int32_t dx = (int32_t) lroundf(fx), dy = (int32_t) lroundf(fy);
+        if (dx == 0 && ex != 0) dx = ex > 0 ? 1 : -1;  // at least a count toward it
+        if (dy == 0 && ey != 0) dy = ey > 0 ? 1 : -1;
+        ESP_LOGD(TAG, "Goto off by %d,%d; correcting", (int) ex, (int) ey);
+        pc_helper_step_(dx, dy);
+    }
+}
+
+// The tail of mouse_goto, once its own steps are sent.
+void EspidfBleKeyboard::pc_helper_finish_goto_(int32_t x, int32_t y) {
+    PcHelper c;
+    if (!pc_helper_fresh_(active_slot_, c) || !c.has_cursor) return;
+    pc_helper_correct_(x, y, true);
+}
+
+// mouse_abs_save: the real cursor, when the active host's helper knows it.
+bool EspidfBleKeyboard::pc_helper_save_cursor_() {
+    PcHelper c;
+    if (!pc_helper_fresh_(active_slot_, c) || !c.has_cursor) return false;
+    saved_pc_x_ = c.cx;
+    saved_pc_y_ = c.cy;
+    saved_pc_slot_ = (int8_t) active_slot_;
+    // The device's own save too, for a restore after the helper has gone.
+    saved_abs_x_ = cur_abs_x_;
+    saved_abs_y_ = cur_abs_y_;
+    has_saved_abs_ = true;
+    return true;
+}
+
+// mouse_abs_restore: straight from where the cursor is to where it was saved,
+// with no trip to the corner a goto makes.
+bool EspidfBleKeyboard::pc_helper_restore_cursor_() {
+    if (saved_pc_slot_ != (int8_t) active_slot_) return false;
+    PcHelper c;
+    if (!pc_helper_fresh_(active_slot_, c) || !c.has_cursor) return false;
+    const int32_t ex = saved_pc_x_ - c.cx, ey = saved_pc_y_ - c.cy;
+    pc_helper_step_((int32_t) lroundf((float) ex * goto_scale_x_), (int32_t) lroundf((float) ey * goto_scale_y_));
+    pc_helper_correct_(saved_pc_x_, saved_pc_y_, false);
+    return true;
+}
+
+// /pc: every helper heard since boot, for the page. Built from the table under
+// the lock rather than from a copy: this runs on the web task, whose stack has
+// no room for four of them.
+void EspidfBleKeyboard::append_pc_helper_json(std::string &json) {
+    if (pc_helper_mutex_ == nullptr || xSemaphoreTake(pc_helper_mutex_, pdMS_TO_TICKS(100)) != pdTRUE) {
+        json += "{\"port\":0,\"items\":[]}";
+        return;
+    }
+    const uint32_t now = millis();
+    json += "{\"port\":";
+    json += std::to_string(pc_helper_fd_ >= 0 ? pc_helper_port_ : 0);
+    json += ",\"active\":";
+    json += std::to_string(active_slot_);
+    json += ",\"items\":[";
+    bool first = true;
+    for (const auto &c : pc_helpers_) {
+        if (c.slot < 0) continue;
+        if (!first) json += ",";
+        first = false;
+        char ip[16];
+        in_addr a;
+        a.s_addr = c.ip;
+        inet_ntoa_r(a, ip, sizeof(ip));
+        json += "{\"slot\":" + std::to_string(c.slot) + ",\"age\":" + std::to_string(now - c.heard_ms) +
+                ",\"fresh\":" + (now - c.heard_ms < PC_HELPER_STALE_MS ? "true" : "false") + ",\"ip\":\"" + ip + "\"";
+        if (c.has_cursor) json += ",\"cursor\":[" + std::to_string(c.cx) + "," + std::to_string(c.cy) + "]";
+        json += ",\"monitors\":[";
+        for (uint8_t i = 0; i < c.monitors; i++) {
+            const auto &m = c.mon[i];
+            if (i) json += ",";
+            json += "[" + std::to_string(m.x) + "," + std::to_string(m.y) + "," + std::to_string(m.w) + "," +
+                    std::to_string(m.h) + "," + (m.primary ? "1" : "0") + "]";
+        }
+        json += "]";
+        if (c.volume >= 0) json += ",\"volume\":" + std::to_string(c.volume);
+        if (c.mute >= 0) json += c.mute ? ",\"mute\":true" : ",\"mute\":false";
+        json += ",\"app\":\"";
+        json += c.app;  // a-z, 0-9, . _ - by the time it is stored
+        json += "\"}";
+    }
+    xSemaphoreGive(pc_helper_mutex_);
+    json += "]}";
+}
+
+}  // namespace espidf_ble_keyboard
+}  // namespace esphome
+
+#endif  // USE_BLE_KB_PC_HELPER

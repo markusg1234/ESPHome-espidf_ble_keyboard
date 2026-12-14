@@ -26,6 +26,7 @@ This is a custom [ESPHome](https://esphome.io) component that turns an ESP32 int
 * **Host MAC Sensor:** Expose the Bluetooth address of the connected host, so automations can act on *which* machine is connected. Reports the stable identity address, so it holds even on Android and iOS where the connection address rotates.
 * **Bonded Slot Protection:** A host slot belongs to its host until you forget it. A stranger that pairs while a bonded slot is active is refused and its bond removed, instead of quietly taking the slot over.
 * **IR Codes:** With an IR LED and receiver on the ESP32, learn codes from your remotes on the web page and send them with `ir:<name>` from any key, macro or Host Action. The same hardware can show up in Home Assistant as an infrared emitter and receiver. See [IR codes](#ir-codes).
+* **PC Helper:** A small tray app for Windows, `docs/pc_helper.bat`, tells the keyboard what Bluetooth can't: where the cursor really is, the monitor layout, the volume and the app in front. `mouse_goto` then lands exactly, and panels, pots and `if:` can use the PC's volume and app. See [PC Helper](#pc-helper).
 * **Host Select and Events:** The hosts as a Home Assistant drop-down that switches on a pick and follows every switch, and YAML triggers for a host connecting, leaving, being switched to, or a stranger being refused. See [`select`](#select-platform-espidf_ble_keyboard) and [Host events](#host-events).
 * **Keyboard LED Feedback:** Expose host-side Num Lock, Caps Lock, and Scroll Lock LED state as ESPHome binary sensors. Updated whenever the host writes a HID output report.
 * **Battery Level:** Report a real charge percentage over the BLE Battery Service, so the host's Bluetooth settings show it like any other wireless keyboard. Point `battery_level:` at any sensor reading 0–100. See [Battery level](#battery-level).
@@ -347,6 +348,9 @@ binary_sensor:
 * **bluetooth_logs** (Optional, string): How much of the Bluetooth stack's own logging is built into the firmware — its `BT_…` lines, not this component's. `warnings` (default) keeps its warnings and errors, `errors` drops the warnings and frees about 27 KB of flash, and `none` drops everything it logs and frees about 100 KB. They are the only account of a fault inside the stack, so give them up only on a board that is short of flash, and put them back while chasing a pairing or connection problem.
 * **ir_transmitter** (Optional, ID): A `remote_transmitter` with an IR LED, for sending [IR codes](#ir-codes) with `ir:<name>`.
 * **ir_receiver** (Optional, ID): A `remote_receiver` with an IR receiver, for learning [IR codes](#ir-codes) from a remote.
+* **pc_helper** (Optional): Listen for the [PC Helper](#pc-helper). Without it, none of its code is in the firmware.
+  * **key** (Required, string): 16–64 characters, the same as in `pc_helper.bat`: any printable ASCII but spaces and quotes, so a base64 key works. Make one of your own ([how](#pc-helper)), not the API's encryption key. It signs everything the PC Helper sends, so nothing else on the network can feed the keyboard readings.
+  * **port** (Optional, int): The UDP port to listen on. Defaults to `6123`.
 * **ir_carrier_frequency** (Optional, frequency): What a learned code is sent at. A receiver hears a code with its carrier already taken off, so it can't tell. Defaults to `38kHz`, which most remotes use; 1–500 kHz.
 * **keyboard_layout** (Optional, string): Default keyboard layout. One of `us` (default), `uk`, `de`, `be`. Controls how `send_string` maps each character to USB HID keycodes — must match the *host's* keyboard layout. A host can have its own: `layout:` in its `hosts:` entry, or one picked for it on the web page. See [Keyboard layouts](#keyboard-layouts) below.
 * **hosts** (Optional, list): Per-slot settings. Each entry has:
@@ -1819,6 +1823,8 @@ if:monitor: consumer:0x30 | delay:1000 | ok || home | press_button:samsung_43_m7
 
 A media player works as the source when its integration reports plain `on` and `off`, as Samsung's does. Any other state, such as `playing`, leaves the source at its last value.
 
+The [PC Helper](#pc-helper) adds two sources with no YAML: `pc_mute`, and `pc_app=<name>`, which is on while that app is in front — `if:pc_app=vlc: play_pause || combo:0x00:0x3E`. Several names separated by commas count as one.
+
 **Real state — a template button.** For a toggle that can't drift, let a template button hold the decision. It appears on the web page automatically, so it works exactly like any other button:
 
 ```yaml
@@ -1986,6 +1992,37 @@ infrared:
 ```
 
 Both share the hardware with the keyboard: what the receiver hears goes to Home Assistant and to a learn alike. ESPHome marks the proxy experimental, and it needs the `api:` component.
+
+---
+
+## PC Helper
+
+Bluetooth only goes one way: the keyboard can't see where a PC's cursor really is, what its volume is set to, or which app is in front. `docs/pc_helper.bat` runs on a Windows PC as a tray icon and tells it, over Wi-Fi:
+
+- **The cursor and the monitors.** `mouse_goto` checks where the cursor really landed and corrects itself, so it is exact without hand calibration, and it learns the PC's scale as it goes. `mouse_abs_save` and `mouse_abs_restore` save and restore the real cursor, even after a physical mouse has moved it. The [Position Finder](#calibrating-with-the-position-finder) draws the PC's real monitors, numbered as your `monitors:` list numbers them, and follows the cursor with a dot and its coordinates. Its `mouse_goto` value takes each spot the cursor stops at outside the Finder, so point at a spot, hold it there a moment, then **Copy** it for a button or macro.
+- **The volume and mute.** `pc_volume` (`34%`) and `pc_mute` (`on`/`off`) are values for [LCD panels](#lcd-panels) and `lit:`, and a pot follows the real level with `["pot",{"level":"pc_volume","inc":2}]` (Windows moves 2% a press).
+- **The app in front.** `pc_app` is its process name, such as `chrome` or `vlc`, for a panel, and `if:` branches on it: `if:pc_app=vlc,mpc-hc64: play_pause || combo:0x00:0x3E` plays or pauses in a player and refreshes elsewhere. Window titles are never sent.
+
+A reading counts only while its PC is the active host and has been heard in the last 10 seconds; otherwise everything works as it does without the PC Helper.
+
+```yaml
+espidf_ble_keyboard:
+  id: my_keyboard
+  pc_helper:
+    key: !secret pc_helper_key   # the same key goes in pc_helper.bat
+```
+
+**The key** is yours to make, 16–64 characters with no spaces or quotes, and only for this: it sits in plain text in the .bat on each PC. This PowerShell line makes a random one of 44 characters; put it in `secrets.yaml` as `pc_helper_key: "<the key>"`:
+
+```powershell
+$b = [byte[]]::new(32); [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
+```
+
+**On the PC.** Copy [`docs/pc_helper.bat`](docs/pc_helper.bat) somewhere and open it in Notepad. At the top, set `$Keyboard` to the keyboard's address (its IP, or `name.local`), `$Key` to the same key, and `$Slot` to this PC's host slot, counting from 0 as `hosts:` does. Double-click it: a dot appears in the tray, green once the keyboard answers, orange while it doesn't, grey when paused. Its menu pauses it, opens the keyboard's page, or exits. To start it with Windows, put a shortcut to it in the Startup folder (Win+R, `shell:startup`). Each PC runs its own copy with its own slot, up to four.
+
+**When the dot stays orange,** the address, key or port is wrong, or the keyboard was built without `pc_helper:`. **Host Actions → PC Helper** on the keyboard's page lists every PC Helper it has heard, and a wrong key is named in the keyboard's log. So is a PC whose clock was put back: its readings are ignored until the clock passes where it was, or the keyboard restarts. To see what the PC Helper sends, run it from a command prompt after `set BLEKB_CONSOLE=1`.
+
+It sends small UDP datagrams, signed with the key: up to 20 a second while the cursor moves, otherwise one every 2 seconds. It needs nothing installed, and its PowerShell is there to read before you run it.
 
 ---
 
@@ -2194,8 +2231,8 @@ Web/REST: `curl -X POST "http://<device-ip>/api/ble_keyboard/mouse_abs?x=50&y=50
 **never tells the device where the real cursor is** (the only host→device data is
 the keyboard LED lock state). So restore is exact only when the ESP32 is the sole
 thing moving the pointer; if you move a physical mouse in between, the device
-still restores to *its* last value, not the true cursor. True capture of the OS
-cursor would require a helper app on the host (`GetCursorPos`/`SetCursorPos`).
+still restores to *its* last value, not the true cursor. The [PC Helper](#pc-helper)
+fixes that on Windows: with it running, both use the real cursor.
 
 ### Multi-monitor
 
@@ -2285,6 +2322,11 @@ change the scale); click **Edit** to use it:
      `SetProcessDPIAware` so the numbers match the Finder).
 3. Fine-tune with the **goto scale ±** buttons (0.0001 steps, 4-dp), or **Reset**
    to the YAML default.
+
+With the [PC Helper](#pc-helper) running, none of this is needed: `mouse_goto` reads where the
+cursor really landed, corrects itself, and learns the scale. The Finder hides its calibration rows for
+that host and shows the cursor's coordinates as it moves. In place of `cursorpos.bat`, its value takes
+each spot the cursor stops at outside the Finder: point at the spot, hold it there a moment, then Copy.
 
 Each **host slot keeps its own** X/Y scale in NVS, so a 4K/scaled host and a 1080p
 host each remember their own calibration. It **survives firmware updates** (NVS is
@@ -2656,6 +2698,7 @@ The web control page uses these local HTTP endpoints (useful for custom integrat
 | `/api/ble_keyboard/screen` | GET | — | Desktop geometry (size, origin, monitors, goto scales) for the Position Finder |
 | `/api/ble_keyboard/goto_scale` | POST | `v` / `vx` / `vy` (scale), `save=1`, `reset=1` | Set `mouse_goto` calibration live (persist per host with `save`) |
 | `/api/ble_keyboard/goto_last` | GET | — | Last `mouse_goto` target (Windows coords) |
+| `/api/ble_keyboard/pc` | GET | — | Each [PC Helper](#pc-helper) heard since boot: slot, age, IP, cursor, monitors, volume, mute and app. Only on a keyboard with `pc_helper:` |
 | `/api/ble_keyboard/status` | GET | — | Returns `{"connected":bool,"paired":bool,"device_name":"...",…}`. Its `edits` count goes up whenever Host Actions, an on-connect action, typing settings or the macros are saved, by anyone — the page reads those lists again when it moves. `timers` lists [timers](#running-an-action-later) still to fire as `[name, seconds left, slot]`, soonest first |
 | `/api/ble_keyboard/state` | GET | — | `/hosts`, `/status` and the drawn host's `/hidden`, `/repeat` and `/hold` replies in one object, and the macros as `[name, hash]` pairs (FNV-1a of the action, 8 hex digits) — what a [linked keyboard](#linking-a-second-keyboard) reads |
 | `/api/ble_keyboard/peers` | GET | — | Each linked keyboard's last `/state`, with `ok` and its `age` in seconds. Only on a keyboard with `peers:` |

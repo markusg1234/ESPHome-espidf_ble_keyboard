@@ -1,6 +1,6 @@
 # espidf_ble_keyboard with every feature switched on, for five hosts. Delete what you don't need.
 # Commented-out blocks need hardware or a second device: linked keyboards, battery, GPIO keys,
-# Wake-on-LAN, an IR LED and receiver, and an IR blaster. Macros, remote styles, on-connect
+# Wake-on-LAN, an IR LED and receiver, an IR blaster and the PC Helper. Macros, remote styles, on-connect
 # actions, screen keyboards, IR codes and the IRK settings are set on the web page, not here —
 # see the README.
 
@@ -156,6 +156,9 @@ espidf_ble_keyboard:
   # ir_transmitter: ir_tx        # the IR blocks at the end: send codes with ir:<name>
   # ir_receiver: ir_rx           # learn them from a remote on the web page
   # ir_carrier_frequency: 38kHz
+  # pc_helper:                   # the PC Helper, docs/pc_helper.bat on each Windows host
+  #   key: !secret pc_helper_key   # your own random key (README, PC Helper); the same in the .bat
+  #   port: 6123
   # battery_level: battery_pct   # the ADC sensor below
 
   on_rssi_above:
@@ -395,6 +398,10 @@ button:
   #   keyboard_id: my_keyboard
   #   name: "TV Power IR"
   #   action: "ir:tv_power"        # a code learned under that name
+  # - platform: espidf_ble_keyboard
+  #   keyboard_id: my_keyboard
+  #   name: "Play or Refresh"
+  #   action: "if:pc_app=vlc: play_pause || combo:0x00:0x3E"   # the PC Helper's app in front
 
   - platform: restart
     id: restart_button
