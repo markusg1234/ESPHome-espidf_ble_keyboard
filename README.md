@@ -675,6 +675,7 @@ espidf_ble_keyboard:
 | `"mouse_abs_save"` | Remember the current absolute position (the one this device last set). |
 | `"mouse_abs_restore"` | Jump back to the last `mouse_abs_save` position. |
 | `"mouse_goto:<x>:<y>"` | Move to a **Windows virtual-desktop pixel** across **all monitors** (homes the absolute pointer to the desktop origin, then steps relatively). X/Y are Windows coordinates (primary monitor top-left = 0,0; screens left of it are negative). Use this when the absolute pointer is confined to the primary monitor. Needs "Enhance pointer precision" **off** and a fixed pointer-speed slider position (the per-axis calibration is tied to it) for pixel accuracy. |
+| `"pc_click:<x>:<y>"` | Have the PC's [PC Helper](#clicking-without-moving-the-cursor) click at that desktop pixel by window message, as AutoHotkey's ControlClick does: no mouse event, no host switch. `pc_click:<x>:<y>:look` only says which window it would click, and an app's name, `pc_click:<x>:<y>:vlc`, clicks that app even under another window. Needs `$Clicks = $true` in its .bat. |
 | `"switch_host:N"` | Switch to host slot N (0–9). Reconnects to stored host or advertises for new pairing. Already connected to that host, it keeps the link. |
 | `"switch_host:next"` / `"switch_host:prev"` | Step to the next or previous host slot, wrapping around at the ends. Cycles through every configured slot, so an unpaired one is reached too (and advertises for pairing). Does nothing when only one slot is configured. |
 | `"switch_host:back"` | Return to the host slot that was active before the last switch, however that switch was made. Pressed again, it goes back again. |
@@ -1698,6 +1699,7 @@ The panel is a deliberate 16 characters wide, so it sits inside the 280px body a
 | `"advertise:N:on"` / `":off"` / `":toggle"` | Turn host slot N's Bluetooth on or off, as the Host Actions tick does; without N, the active host's. Off on the active host disconnects it. See [A Slot That Never Advertises](#a-slot-that-never-advertises). |
 | `"press_button:<object_id>"` | Press another ESPHome button — e.g. `press_button:samsung_43_m70f_wol`. See [Pressing other ESPHome buttons](#pressing-other-esphome-buttons). |
 | `"ir:<name>"` | Send a learned or pasted [IR code](#ir-codes). `ir:<name>:3` sends it three times, 40 ms apart, and `ir:<name>:3:100` sets the gap, 0–1000 ms. |
+| `"pc_click:<x>:<y>"` | Click at a spot on a PC's screen through its [PC Helper](#clicking-without-moving-the-cursor), as AutoHotkey's ControlClick does: the cursor stays put and no host needs to be active. Add `:look` to see which window it would click, a slot to pick the PC, or an app's name to click that app even when it is covered. |
 | `"alternate:<a> \|\| <b> \|\| …"` | Run **one branch** per press, advancing each time. Branches split on `\|\|`; a single `\|` still means "next step", so a branch can be a whole sequence. See [Toggling one button between two actions](#toggling-one-button-between-two-actions). |
 | `"macro:<name>"` | Run a stored [web macro](#web-macros) by name — a live reference, so editing the macro updates everything pointing at it. Macros may call each other (nesting is capped). |
 | `"if:<source>: <when on> \|\| <when off>"` | Branch on something the device actually knows, instead of `alternate:`'s blind counter. Branches split on `\|\|` and each may be a whole sequence. Nothing runs until the source has a state. See [Branching on real state](#branching-on-real-state). |
@@ -2004,6 +2006,7 @@ Bluetooth only goes one way: the keyboard can't see where a PC's cursor really i
 - **The cursor and the monitors.** `mouse_goto` goes straight there from where the cursor really is, not by the desktop's corner, then asks the PC where it landed and corrects itself, so it is exact without hand calibration and quick, a fraction of a second; it learns the PC's scale as it goes. `mouse_abs_save` and `mouse_abs_restore` save and restore the real cursor, even after a physical mouse has moved it. The [Position Finder](#calibrating-with-the-position-finder) draws the PC's real monitors, numbered as your `monitors:` list numbers them, and follows the cursor with a dot and its coordinates. Its `mouse_goto` value takes each spot the cursor stops at outside the Finder, so point at a spot, hold it there a moment, then **Copy** it for a button or macro.
 - **The volume and mute.** `pc_volume` (`34%`) and `pc_mute` (`on`/`off`) are values for [LCD panels](#lcd-panels) and `lit:`, and a pot follows the real level with `["pot",{"level":"pc_volume","inc":2}]` (Windows moves 2% a press).
 - **The app in front.** `pc_app` is its process name, such as `chrome` or `vlc`, for a panel, and `if:` branches on it: `if:pc_app=vlc,mpc-hc64: play_pause || combo:0x00:0x3E` plays or pauses in a player and refreshes elsewhere. Window titles are never sent.
+- **A click without moving the cursor,** if you turn it on: `pc_click` has the PC Helper click at a spot. See [Clicking without moving the cursor](#clicking-without-moving-the-cursor).
 
 A reading counts only while its PC is the active host and has been heard in the last 10 seconds; otherwise everything works as it does without the PC Helper.
 
@@ -2025,6 +2028,22 @@ $b = [byte[]]::new(32); [Security.Cryptography.RandomNumberGenerator]::Create().
 **When the dot stays orange,** the address, key or port is wrong, or the keyboard was built without `pc_helper:`. **Host Actions → PC Helper** on the keyboard's page lists every PC Helper it has heard, and a wrong key is named in the keyboard's log. So is a PC whose clock was put back: its readings are ignored until the clock passes where it was, or the keyboard restarts. To see what the PC Helper sends, run it from a command prompt after `set BLEKB_CONSOLE=1`.
 
 It sends small UDP datagrams, signed with the key: up to about 60 a second while the cursor moves, otherwise one every 2 seconds, and it answers the keyboard's question of where a moved cursor stopped. A copy of the .bat from before that question still works, with a goto waiting a little longer to see the cursor land. It needs nothing installed, and its PowerShell is there to read before you run it.
+
+### Clicking without moving the cursor
+
+`pc_click:<x>:<y>` has the PC Helper click at that spot by posting the click straight to the window there, as AutoHotkey's ControlClick does. There is no mouse event, so the cursor stays where it is and the window isn't brought forward. The click goes over Wi-Fi, so no host has to be active: a macro run while you're on the TV clicks on the PC without switching to it.
+
+```
+pc_click:4394:42 | again:30s
+```
+
+- **Turn it on in the .bat:** `$Clicks = $true`. It is off by default because, once on, anyone with the key can click on that PC, so keep the key as private as the rest of `secrets.yaml`. Every click is signed and can't be played back. The tray then says *clicks on*.
+- **The numbers** are the Position Finder's, the same as `mouse_goto`'s: point at the spot, hold the cursor there a moment, **Copy**, and change `mouse_goto` to `pc_click`.
+- **Which window:** the one on top at the spot. Name an app, by the process name `pc_app` shows, and it clicks that app's window even when another covers it: `pc_click:4394:42:vlc`. A minimized window can't be clicked.
+- **Try a spot with `look`:** `pc_click:4394:42:look` clicks nothing and says which window it would click. The keyboard's log, and the PC Helper list under Host Actions on its page, show each answer: `clicked vlc Qt5QWindowIcon`, `would click …`, `nothing to click: no vlc window there`.
+- **What takes it:** most apps take it as an ordinary click. Some ignore clicks that don't come from the mouse, games among them, and Windows doesn't let it click a window run as administrator. Windows doesn't count it as you using the PC, so it won't keep the screen awake.
+- **Which PC:** the active host's PC Helper, else the only one heard. With several, add the slot: `pc_click:4394:42:0`.
+- **It waits** up to 3 seconds for the answer, so the steps after it come after the click.
 
 ---
 
@@ -2057,6 +2076,8 @@ alternate: lcd:Sleep 30 | after:sleep:30m:remote_power || lcd:Sleep 60 | after:s
 ```
 switch_host:0 | wait:connected | mouse_abs_save | mouse_goto:4394:42 | left_click | mouse_abs_restore | switch_host:back | again:30s
 ```
+
+With the [PC Helper](#clicking-without-moving-the-cursor) clicking instead, `pc_click:4394:42 | again:30s` does the same without switching hosts or moving the cursor.
 
 - **Like a press, not like `after:`.** It runs on the host active at that moment, not the one it was set on, so a macro that needs one host switches there itself, as this one does.
 - **Anywhere in the macro.** It takes only its own step. Put it last for 30 seconds between runs, or first for runs that start 30 seconds apart.
@@ -2714,7 +2735,7 @@ The web control page uses these local HTTP endpoints (useful for custom integrat
 | `/api/ble_keyboard/screen` | GET | — | Desktop geometry (size, origin, monitors, goto scales) for the Position Finder |
 | `/api/ble_keyboard/goto_scale` | POST | `v` / `vx` / `vy` (scale), `save=1`, `reset=1` | Set `mouse_goto` calibration live (persist per host with `save`) |
 | `/api/ble_keyboard/goto_last` | GET | — | Last `mouse_goto` target (Windows coords) |
-| `/api/ble_keyboard/pc` | GET | — | Each [PC Helper](#pc-helper) heard since boot: slot, age, IP, cursor, monitors, volume, mute and app. Only on a keyboard with `pc_helper:` |
+| `/api/ble_keyboard/pc` | GET | — | Each [PC Helper](#pc-helper) heard since boot: slot, age, IP, cursor, monitors, volume, mute and app, whether it takes clicks, and the last `pc_click` answer. Only on a keyboard with `pc_helper:` |
 | `/api/ble_keyboard/status` | GET | — | Returns `{"connected":bool,"paired":bool,"device_name":"...",…}`. Its `edits` count goes up whenever Host Actions, an on-connect action, typing settings or the macros are saved, by anyone — the page reads those lists again when it moves. `timers` lists [timers](#running-an-action-later) still to fire as `[name, seconds left, slot]`, soonest first |
 | `/api/ble_keyboard/state` | GET | — | `/hosts`, `/status` and the drawn host's `/hidden`, `/repeat` and `/hold` replies in one object, and the macros as `[name, hash]` pairs (FNV-1a of the action, 8 hex digits) — what a [linked keyboard](#linking-a-second-keyboard) reads |
 | `/api/ble_keyboard/peers` | GET | — | Each linked keyboard's last `/state`, with `ok` and its `age` in seconds. Only on a keyboard with `peers:` |

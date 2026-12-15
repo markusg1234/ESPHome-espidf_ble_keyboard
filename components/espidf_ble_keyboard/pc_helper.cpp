@@ -133,6 +133,15 @@ void EspidfBleKeyboard::pc_helper_take_(const char *buf, size_t len, const socka
         c->monitors = m.monitors;
         memcpy(c->mon, m.mon, sizeof(c->mon));
     }
+    // Said in every full datagram, so a helper whose clicks go off says so too.
+    if (m.has_monitors) c->presses = m.presses == 1;
+    // The answer to the last pc_click, logged once.
+    if (m.press != 0 && m.press == pc_press_seq_ && (int8_t) m.slot == pc_press_slot_ && pc_press_done_ != m.press) {
+        pc_press_done_ = m.press;
+        pc_helper_press_text(pc_press_text_, sizeof(pc_press_text_), m.did[0] ? m.did : "none", m.what);
+        ESP_LOGI(TAG, "PC Helper on slot %u: %s at (%d,%d)", (unsigned) m.slot, pc_press_text_, (int) pc_press_x_,
+                 (int) pc_press_y_);
+    }
     if (m.volume >= 0 && m.volume != c->volume) {
         c->volume = m.volume;
         readings = true;
@@ -417,6 +426,110 @@ bool EspidfBleKeyboard::pc_helper_restore_cursor_() {
     return true;
 }
 
+// pc_click:<x>:<y>[:look][:<slot>][:<app>] — the PC's helper posts a click to the
+// window at that spot, as AutoHotkey's ControlClick does: the window on top there,
+// or the named app's even when another covers it. No mouse report, so the cursor
+// stays where it is, and no host needs to be active, as the click goes over the
+// LAN. The helper is the given slot's, else the active host's, else the only one
+// heard. Waits up to 3 s for its answer, so the steps after it follow the click.
+void EspidfBleKeyboard::run_pc_click_(const std::string &args) {
+    int32_t x = 0, y = 0;
+    bool look = false;
+    int want = -1;
+    char app[PC_HELPER_APP_LEN + 1];
+    if (!pc_helper_press_args(args.c_str(), x, y, look, want, app, sizeof(app))) {
+        ESP_LOGW(TAG, "pc_click:%s: pc_click:<x>:<y>, then look, a host slot or an app's name if you like",
+                 args.c_str());
+        return;
+    }
+    const mbedtls_md_info_t *md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+    if (pc_helper_fd_ < 0 || pc_helper_mutex_ == nullptr || md == nullptr) {
+        ESP_LOGW(TAG, "pc_click: the PC Helper's UDP port is not open; see the log at boot");
+        return;
+    }
+    if (xSemaphoreTake(pc_helper_mutex_, pdMS_TO_TICKS(100)) != pdTRUE) {
+        ESP_LOGW(TAG, "pc_click: the PC Helpers are busy; not clicked");
+        return;
+    }
+    const uint32_t now = millis();
+    int pick = -1, heard = 0, only = -1;
+    for (int i = 0; i < MAX_PC_HELPERS; i++) {
+        const PcHelper &e = pc_helpers_[i];
+        if (e.slot < 0 || now - e.heard_ms >= PC_HELPER_STALE_MS) continue;
+        heard++;
+        only = i;
+        if (e.slot == (want >= 0 ? want : (int) active_slot_)) pick = i;
+    }
+    if (pick < 0 && want < 0 && heard == 1) pick = only;
+    bool off = false, sent = false;
+    uint8_t slot = 0;
+    uint32_t press = 0;
+    if (pick >= 0 && !pc_helpers_[pick].presses) {
+        off = true;
+        slot = (uint8_t) pc_helpers_[pick].slot;
+    } else if (pick >= 0) {
+        const PcHelper &c = pc_helpers_[pick];
+        slot = (uint8_t) c.slot;
+        if (++pc_press_seq_ == 0) ++pc_press_seq_;
+        press = pc_press_seq_;
+        pc_press_slot_ = c.slot;
+        pc_press_x_ = x;
+        pc_press_y_ = y;
+        // Signed as the helper's datagrams are, and echoing its latest counter:
+        // a recorded click is turned away once the helper has sent anything newer.
+        char msg[160];
+        size_t len = pc_helper_press_body(msg, sizeof(msg) - 40, pc_helper_last_n_[slot], press, x, y, look, app);
+        uint8_t mac[32];
+        if (len != 0 && mbedtls_md_hmac(md, (const unsigned char *) pc_helper_key_.data(), pc_helper_key_.size(),
+                                        (const unsigned char *) msg, len, mac) == 0) {
+            static const char HEX[] = "0123456789abcdef";
+            memcpy(msg + len, ";h=", 3);
+            len += 3;
+            for (int i = 0; i < 16; i++) {
+                msg[len++] = HEX[mac[i] >> 4];
+                msg[len++] = HEX[mac[i] & 15];
+            }
+            sockaddr_in to{};
+            to.sin_family = AF_INET;
+            to.sin_port = c.port;
+            to.sin_addr.s_addr = c.ip;
+            sent = lwip_sendto(pc_helper_fd_, msg, len, 0, (const sockaddr *) &to, sizeof(to)) == (int) len;
+        }
+    }
+    xSemaphoreGive(pc_helper_mutex_);
+    if (pick < 0) {
+        if (want >= 0)
+            ESP_LOGW(TAG, "pc_click: no PC Helper heard for host slot %d in the last 10 s", want);
+        else if (heard == 0)
+            ESP_LOGW(TAG, "pc_click: no PC Helper heard in the last 10 s");
+        else
+            ESP_LOGW(TAG, "pc_click: %d PC Helpers heard, none for the active host; add the slot, pc_click:%d:%d:<slot>",
+                     heard, (int) x, (int) y);
+        return;
+    }
+    if (off) {
+        ESP_LOGW(TAG, "pc_click: the PC Helper on slot %u doesn't take clicks; set $Clicks = $true in its "
+                      "pc_helper.bat (one from this version on)", (unsigned) slot);
+        return;
+    }
+    if (!sent) {
+        ESP_LOGW(TAG, "pc_click: could not send the click to the PC Helper on slot %u", (unsigned) slot);
+        return;
+    }
+    const uint32_t start = millis();
+    while (millis() - start < 3000) {
+        sleep_ms_(10);
+        pc_helper_poll_();
+        bool done = false;
+        if (xSemaphoreTake(pc_helper_mutex_, pdMS_TO_TICKS(20)) == pdTRUE) {
+            done = pc_press_done_ == press;
+            xSemaphoreGive(pc_helper_mutex_);
+        }
+        if (done) return;
+    }
+    ESP_LOGW(TAG, "pc_click: no answer from the PC Helper on slot %u within 3 s", (unsigned) slot);
+}
+
 // /pc: every helper heard since boot, for the page. Built from the table under
 // the lock rather than from a copy: this runs on the web task, whose stack has
 // no room for four of them.
@@ -455,7 +568,15 @@ void EspidfBleKeyboard::append_pc_helper_json(std::string &json) {
         if (c.mute >= 0) json += c.mute ? ",\"mute\":true" : ",\"mute\":false";
         json += ",\"app\":\"";
         json += c.app;  // a-z, 0-9, . _ - by the time it is stored
-        json += "\"}";
+        json += "\"";
+        json += c.presses ? ",\"presses\":true" : ",\"presses\":false";
+        if (c.slot == pc_press_slot_ && pc_press_text_[0]) {
+            // Words and the what= characters only: nothing a JSON string must escape.
+            json += ",\"press\":\"";
+            json += pc_press_text_;
+            json += "\",\"press_at\":[" + std::to_string(pc_press_x_) + "," + std::to_string(pc_press_y_) + "]";
+        }
+        json += "}";
     }
     xSemaphoreGive(pc_helper_mutex_);
     json += "]}";
@@ -465,3 +586,18 @@ void EspidfBleKeyboard::append_pc_helper_json(std::string &json) {
 }  // namespace esphome
 
 #endif  // USE_BLE_KB_PC_HELPER
+
+#ifndef USE_BLE_KB_PC_HELPER
+#include "esphome/core/log.h"
+
+namespace esphome {
+namespace espidf_ble_keyboard {
+
+// Without pc_helper: the step still ends here, so it is never typed into a host.
+void EspidfBleKeyboard::run_pc_click_(const std::string &args) {
+    ESP_LOGW("espidf_ble_keyboard.pc", "pc_click:%s needs pc_helper: in the YAML", args.c_str());
+}
+
+}  // namespace espidf_ble_keyboard
+}  // namespace esphome
+#endif  // !USE_BLE_KB_PC_HELPER

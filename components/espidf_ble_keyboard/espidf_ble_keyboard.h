@@ -1659,6 +1659,9 @@ class EspidfBleKeyboard : public Component
   /// The `ir:` action, "<name>[:<times>[:<gap ms>]]" (ir_codes.cpp). In a build
   /// without IR it only says so, so the step is never typed to the host.
   void run_ir_(const std::string &rest);
+  /// `pc_click:<x>:<y>[:look][:<slot>][:<app>]`: a PC Helper clicks at that spot
+  /// with window messages (pc_helper.cpp). Without pc_helper: it only says so, as run_ir_ does.
+  void run_pc_click_(const std::string &args);
 #ifdef USE_BLE_KB_PC_HELPER
   // One helper per host slot, up to four PCs. Written by pc_helper_poll_ under
   // the mutex, read under it from the loop, the action task and the web task.
@@ -1676,6 +1679,7 @@ class EspidfBleKeyboard : public Component
     int16_t volume{-1};
     int8_t mute{-1};
     char app[PC_HELPER_APP_LEN + 1]{};
+    bool presses{false};   // its pc_helper.bat has $Clicks on (pr=1)
     // Its answer to the last mark: where the cursor was and how long it had been still.
     uint32_t mark{0};
     uint32_t mark_quiet{0};
@@ -1696,6 +1700,12 @@ class EspidfBleKeyboard : public Component
   uint32_t pc_helper_mark_{0};  // the last mark asked for
   int32_t saved_pc_x_{0}, saved_pc_y_{0};  // mouse_abs_save's real cursor
   int8_t saved_pc_slot_{-1};
+  // The last pc_click: which press it was, where, and the helper's answer to it.
+  uint32_t pc_press_seq_{0};
+  uint32_t pc_press_done_{0};
+  int8_t pc_press_slot_{-1};
+  int32_t pc_press_x_{0}, pc_press_y_{0};
+  char pc_press_text_[72]{};
   void pc_helper_setup_();
   void pc_helper_poll_();
   void pc_helper_take_(const char *buf, size_t len, const sockaddr_in &from);

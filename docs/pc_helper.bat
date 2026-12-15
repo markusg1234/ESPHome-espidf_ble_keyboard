@@ -1,6 +1,6 @@
 @echo off
 rem pc_helper.bat - tells an espidf_ble_keyboard what Bluetooth can't: where the cursor
-rem really is, the monitor layout, the volume and the app in front. Set the four values
+rem really is, the monitor layout, the volume and the app in front. Set the values
 rem under Settings, then double-click it: it runs as a tray icon. To start it with
 rem Windows, put a shortcut to it in the Startup folder (Win+R, shell:startup).
 rem Troubleshooting: "set BLEKB_CONSOLE=1" first, then run it in a console to see what
@@ -16,6 +16,7 @@ $Keyboard = '192.168.1.35'                                     # the keyboard's 
 $Port     = 6123                                               # pc_helper: port: in its YAML
 $Key      = 'paste-the-key-from-the-yaml'                      # pc_helper: key: in its YAML
 $Slot     = 0                                                  # this PC's host slot, counting from 0 as hosts: does
+$Clicks   = $false                                             # $true lets pc_click: click on this PC; so could anyone with the key
 # ------------------------------------------------------------------------------
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -86,6 +87,120 @@ public static class BlekbAudio {
 try { $dpiOk = [BlekbPc]::SetProcessDpiAwarenessContext([IntPtr](-4)) } catch { $dpiOk = $false }
 if (-not $dpiOk) { [void][BlekbPc]::SetProcessDPIAware() }   # Windows 10 before 1703
 
+# pc_click: a click posted to the window at a spot as window messages, the way
+# AutoHotkey's ControlClick does it: no mouse event, so the cursor stays put, and
+# the window stays where it is in the stack. Only with $Clicks on.
+if ($Clicks) {
+  Add-Type @"
+using System;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+public static class BlekbClick {
+  [StructLayout(LayoutKind.Sequential)] struct POINT { public int X; public int Y; }
+  [StructLayout(LayoutKind.Sequential)] struct RECT { public int L; public int T; public int R; public int B; }
+  delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
+  [DllImport("user32.dll")] static extern IntPtr ChildWindowFromPointEx(IntPtr h, POINT p, uint f);
+  [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr h, ref POINT p);
+  [DllImport("user32.dll", SetLastError = true)] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern IntPtr GetWindowDpiAwarenessContext(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+  [DllImport("user32.dll")] static extern bool PhysicalToLogicalPointForPerMonitorDPI(IntPtr h, ref POINT p);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int n);
+
+  // "<click>|<did>|<what>" for each click done, for Step to answer.
+  public static readonly ConcurrentQueue<string> Done = new ConcurrentQueue<string>();
+  public static void Start(long click, int x, int y, string app, bool look) {
+    Thread t = new Thread(() => {
+      string r;
+      try { r = Run(x, y, app, look); } catch { r = "failed|"; }
+      Done.Enqueue(click + "|" + r);
+    });
+    t.IsBackground = true;
+    t.Start();
+  }
+  static string App(IntPtr h) {
+    uint pid;
+    GetWindowThreadProcessId(h, out pid);
+    try { return Process.GetProcessById((int) pid).ProcessName.ToLowerInvariant(); } catch { return ""; }
+  }
+  // "vlc Qt5QWindowIcon": the app and the window's class, never its title, in
+  // the characters the keyboard takes, at most 48.
+  static string Describe(IntPtr h) {
+    StringBuilder c = new StringBuilder(128);
+    GetClassName(h, c, 128);
+    StringBuilder b = new StringBuilder();
+    foreach (char ch in App(h) + " " + c) {
+      if (b.Length >= 48) break;
+      if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') ||
+          ch == ' ' || ch == '.' || ch == '_' || ch == '-') b.Append(ch);
+    }
+    return b.ToString().Trim();
+  }
+  // The window a click at the spot reaches: the one on top there, or with an app
+  // named, that app's top window there even when another covers it, then its
+  // deepest child at the spot.
+  static IntPtr Target(int x, int y, string app) {
+    POINT p; p.X = x; p.Y = y;
+    if (app.Length == 0) return WindowFromPoint(p);
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((h, l) => {
+      RECT r; int cloaked;
+      if (!IsWindowVisible(h) || IsIconic(h) || !GetWindowRect(h, out r)) return true;
+      if (x < r.L || x >= r.R || y < r.T || y >= r.B) return true;
+      if (DwmGetWindowAttribute(h, 14, out cloaked, 4) == 0 && cloaked != 0) return true;   // on another desktop
+      if (App(h) != app) return true;
+      found = h;
+      return false;
+    }, IntPtr.Zero);
+    for (int i = 0; found != IntPtr.Zero && i < 16; i++) {
+      POINT c = p;
+      ScreenToClient(found, ref c);
+      IntPtr k = ChildWindowFromPointEx(found, c, 7);   // skip invisible, disabled, transparent
+      if (k == IntPtr.Zero || k == found) break;
+      found = k;
+    }
+    return found;
+  }
+  static string Run(int x, int y, string app, bool look) {
+    IntPtr h = Target(x, y, app);
+    if (h == IntPtr.Zero) return "none|" + (app.Length == 0 ? "" : "no " + app + " window there");
+    string what = Describe(h);
+    if (look) return "can-click|" + what;
+    // The spot as the window itself counts it: its client area, in its own DPI.
+    POINT c; c.X = x; c.Y = y;
+    IntPtr old = IntPtr.Zero;
+    bool dpi = false;
+    try {
+      PhysicalToLogicalPointForPerMonitorDPI(h, ref c);
+      old = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(h));
+      dpi = true;
+    } catch { }   // before Windows 10 1607: as it is
+    ScreenToClient(h, ref c);
+    if (dpi) SetThreadDpiAwarenessContext(old);
+    IntPtr at = (IntPtr) ((c.Y << 16) | (c.X & 0xFFFF));
+    // A window run as administrator turns this away: the click would be lost.
+    if (!PostMessage(h, 0x200, IntPtr.Zero, at)) return "failed|" + what;   // WM_MOUSEMOVE
+    Thread.Sleep(10);
+    PostMessage(h, 0x201, (IntPtr) 1, at);   // WM_LBUTTONDOWN, MK_LBUTTON
+    Thread.Sleep(30);
+    PostMessage(h, 0x202, IntPtr.Zero, at);  // WM_LBUTTONUP
+    return "clicked|" + what;
+  }
+}
+"@
+}
+
 # -- What is sent --
 $hmac = New-Object System.Security.Cryptography.HMACSHA256 (, [Text.Encoding]::ASCII.GetBytes($Key))
 $script:n = [long]0
@@ -118,8 +233,29 @@ function Get-Body([int[]]$cur, [bool]$full, [string]$mon, [int[]]$audio, [string
     $b += ";m=$mon"
     if ($audio[0] -ge 0) { $b += ";vol=$($audio[0]);mute=$($audio[1])" }
     if ($app) { $b += ";app=$app" }
+    if ($Clicks) { $b += ';pr=1' }
   }
   return $b
+}
+# A click from the keyboard (pc_click:): signed with the key, echoing one of this
+# helper's own counters from the last 15 s, and newer than the last click taken,
+# so a recorded one can't be played back. It arrives on the socket connected to
+# the keyboard, as everything else the helper hears does.
+$script:pressN = [long]0; $script:pressR = [long]0
+function Take-Press([string]$got) {
+  if (-not $Clicks -or $script:paused) { return }
+  if ($got -notmatch '^(p=1;n=(\d{1,18});r=(\d{1,10});x=(-?\d{1,5});y=(-?\d{1,5});w=(click|look)(?:;a=([a-z0-9._-]{1,32}))?);h=([0-9a-f]{32})$') { return }
+  $body = $Matches[1]; $n = [long]$Matches[2]; $r = [long]$Matches[3]; $x = [int]$Matches[4]; $y = [int]$Matches[5]
+  $look = $Matches[6] -eq 'look'; $app = [string]$Matches[7]; $h = $Matches[8]
+  $mac = $hmac.ComputeHash([Text.Encoding]::ASCII.GetBytes($body))
+  $d = 0
+  for ($i = 0; $i -lt 16; $i++) { $d = $d -bor ($mac[$i] -bxor [Convert]::ToByte($h.Substring($i * 2, 2), 16)) }
+  if ($d -ne 0) { return }   # every byte compared, so how long it took says nothing
+  if ($n -gt $script:n -or $n -lt $script:n - 15000) { return }
+  if ($n -lt $script:pressN -or ($n -eq $script:pressN -and $r -le $script:pressR)) { return }
+  $script:pressN = $n; $script:pressR = $r
+  if ($console) { Write-Host "Click $r at $x,$y$(if ($app) { " in $app" })$(if ($look) { ', a look only' })" -ForegroundColor Cyan }
+  [BlekbClick]::Start($r, $x, $y, $app, $look)
 }
 if ($env:BLEKB_NO_RUN) { return }   # the tests load the functions above and stop here
 if ($Key -eq 'paste-the-key-from-the-yaml') {   # the placeholder: a key everyone has
@@ -175,6 +311,14 @@ function Step {
       $script:cur = $c; $script:curSentAt = $t
       Send-Body (Get-Body $c $false '' @(-1, -1) '' ($t - $script:movedAt) $Matches[1])
     }
+    elseif ($got.StartsWith('p=1;')) { Take-Press $got }
+  }
+  # What each click did, answered as it finishes: r= names the click.
+  $done = $null
+  while ($Clicks -and [BlekbClick]::Done.TryDequeue([ref]$done)) {
+    $p = $done.Split([char]'|', 3)
+    $c = Read-Cursor $t
+    Send-Body ((Get-Body $c $false '' @(-1, -1) '' ($t - $script:movedAt)) + ";r=$($p[0]);did=$($p[1]);what=$($p[2])")
   }
   # Every reading first, so a datagram they change carries all of them.
   $full = $false
@@ -195,7 +339,7 @@ function Step {
 }
 
 if ($console) {
-  Write-Host "Sending to ${Keyboard}:$Port as host slot $Slot. Ctrl+C to stop." -ForegroundColor Cyan
+  Write-Host "Sending to ${Keyboard}:$Port as host slot $Slot$(if ($Clicks) { ', clicks on' }). Ctrl+C to stop." -ForegroundColor Cyan
   while ($limit -le 0 -or $sw.Elapsed.TotalSeconds -lt $limit) { Step; Start-Sleep -Milliseconds (Tick-Ms) }
   exit
 }
@@ -237,7 +381,7 @@ $timer.add_Tick({
     $tray.Icon = $icons[$state]
     $statusItem.Text = switch ($state) {
       'paused' { 'Paused' }
-      'ok'     { "Keyboard answering, host slot $Slot" }
+      'ok'     { "Keyboard answering, host slot $Slot$(if ($Clicks) { ', clicks on' })" }
       default  { "No answer from ${Keyboard}: check address, key and port" }
     }
     $tip = 'BLE keyboard PC Helper: ' + $statusItem.Text

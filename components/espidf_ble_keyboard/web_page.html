@@ -961,7 +961,7 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 <button id="gy-up" style="flex:0 0 auto;min-width:32px;padding:5px 8px;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--fg);font-size:16px;font-weight:700;cursor:pointer">+</button>
 <span style="font-size:11px;color:var(--muted)">moves the cursor &amp; updates the value (1&nbsp;px steps)</span>
 </div>
-<!--feature:pc_helper--><div id="finder-pc-note" style="display:none;font-size:12px;color:var(--muted);margin-top:10px">The PC Helper corrects <code>mouse_goto</code> and keeps this host's scale, so there is nothing to calibrate.</div><!--/feature:pc_helper-->
+<!--feature:pc_helper--><div id="finder-pc-note" style="display:none;font-size:12px;color:var(--muted);margin-top:10px">The PC Helper corrects <code>mouse_goto</code> and keeps this host's scale, so there is nothing to calibrate. With <code>$Clicks</code> on in its .bat, <code>pc_click</code> and the same numbers click there without moving the cursor.</div><!--/feature:pc_helper-->
 <div id="finder-scale-row" style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap">
 <label style="font-size:12px;color:var(--muted)">goto scale (live)</label>
 <label style="font-size:12px;color:var(--muted)">X</label>
@@ -1099,6 +1099,7 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 <option value="mouse_abs_px:960:540">Cursor to px (edit x:y)</option>
 <option value="mouse_abs_mon:0:50:50">Cursor in Monitor (edit)</option>
 <option value="mouse_goto:0:0">Goto desktop px — all monitors (edit x:y)</option>
+<!--feature:pc_helper--><option value="pc_click:0:0">Click at a PC Spot (edit x:y)</option><!--/feature:pc_helper-->
 <option value="mouse_abs_save">Save Cursor Pos</option>
 <option value="mouse_abs_restore">Restore Cursor Pos</option>
 </optgroup>
@@ -1353,7 +1354,7 @@ A button is its action name, or <code>["spare1","Netflix"]</code> to label it &m
 <div class="hid-panel" id="pc-panel">
 <button class="hid-toggle" id="pc-toggle">PC Helper &#9662;</button>
 <div class="hid-body" id="pc-body">
-<div style="font-size:12px;color:var(--muted);margin:6px 0">What Bluetooth can't tell the keyboard &mdash; where a Windows PC's cursor really is, its monitors, its volume and the app in front &mdash; from <code>docs/pc_helper.bat</code>, which runs on the PC as a tray icon. With it, <code>mouse_goto</code> lands exactly and learns the PC's scale, and LCD panels, pots and <code>if:</code> can use <code>pc_volume</code>, <code>pc_mute</code> and <code>pc_app</code>. The keyboard needs <code>pc_helper:</code> with a <code>key:</code> in its YAML &mdash; see the README.</div>
+<div style="font-size:12px;color:var(--muted);margin:6px 0">What Bluetooth can't tell the keyboard &mdash; where a Windows PC's cursor really is, its monitors, its volume and the app in front &mdash; from <code>docs/pc_helper.bat</code>, which runs on the PC as a tray icon. With it, <code>mouse_goto</code> lands exactly and learns the PC's scale, and LCD panels, pots and <code>if:</code> can use <code>pc_volume</code>, <code>pc_mute</code> and <code>pc_app</code>; <code>pc_click</code> clicks on its screen without moving the cursor. The keyboard needs <code>pc_helper:</code> with a <code>key:</code> in its YAML &mdash; see the README.</div>
 <!--feature:pc_helper-->
 <div id="pc-list"></div>
 <!--/feature:pc_helper-->
@@ -8405,6 +8406,8 @@ function insertStep(el,val){
       if(it.volume!=null)parts.push('volume '+it.volume+'%'+(it.mute?', muted':''));
       if(it.cursor)parts.push('cursor '+it.cursor[0]+','+it.cursor[1]);
       if(it.monitors&&it.monitors.length)parts.push(it.monitors.length+' monitor'+(it.monitors.length>1?'s':''));
+      if(it.presses)parts.push('clicks on');
+      if(it.press)parts.push('last click: '+it.press+(it.press_at?' at '+it.press_at.join(','):''));
       a.textContent=parts.join(' · ');
       row.style.opacity=it.fresh?'':'0.6';
       row.appendChild(n);row.appendChild(a);

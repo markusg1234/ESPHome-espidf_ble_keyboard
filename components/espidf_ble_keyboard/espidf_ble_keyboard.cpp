@@ -6671,6 +6671,11 @@ void EspidfBleKeyboard::execute_action(const std::string &action) {
     else if (action.find("ir:") == 0) {
         run_ir_(action.substr(3));
     }
+    // A PC Helper clicking at a spot: here in a build without one too,
+    // for the reason ir: gives.
+    else if (action.rfind("pc_click:", 0) == 0) {
+        run_pc_click_(action.substr(9));
+    }
     // A step run only when it is due. One step, after the '|' split, so the
     // steps after it in a macro always run.
     else if (action.find("once:") == 0) {

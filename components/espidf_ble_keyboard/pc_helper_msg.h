@@ -11,9 +11,16 @@
 // the helper sends all of them every 2 s anyway. q is how long the cursor had been
 // still when it was read, and k answers the keyboard's "m <mark>": a reading taken
 // after the keyboard asked, which is how a goto knows the cursor has landed.
+//
+// pr=1 says its $Clicks is on. A datagram answering the keyboard's pc_click adds
+// r=<the click>;did=<what it did>;what=<the window>. The click itself goes the
+// other way, signed the same way, and starts p=1 so it never reads as one of these:
+//
+//   p=1;n=<the helper's counter, echoed>;r=<click>;x=<x>;y=<y>;w=click|look[;a=<app>];h=<32 hex>
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -22,6 +29,8 @@ namespace espidf_ble_keyboard {
 
 static const uint8_t PC_HELPER_MAX_MONITORS = 6;
 static const size_t PC_HELPER_APP_LEN = 32;
+static const size_t PC_HELPER_DID_LEN = 15;
+static const size_t PC_HELPER_WHAT_LEN = 48;
 
 struct PcHelperMonitor {
   int16_t x, y, w, h;  // Windows virtual-desktop pixels, the primary's top-left at 0,0
@@ -43,6 +52,10 @@ struct PcHelperMsg {
   bool has_quiet{false};
   uint32_t quiet{0};  // ms the cursor had been still when read
   uint32_t mark{0};   // the keyboard's mark this reading answers, 0 for none
+  int8_t presses{-1};  // pr=: 1 when it takes pc_click, 0 when not, -1 unsaid
+  uint32_t press{0};   // r=: the keyboard's pc_click this answers, 0 for none
+  char did[PC_HELPER_DID_LEN + 1]{};    // a-z and -: clicked, none, can-click, …
+  char what[PC_HELPER_WHAT_LEN + 1]{};  // the window: its app and class
 };
 
 // Splits off the signature: `signed_len` is how much of `msg` it covers, `mac`
@@ -150,6 +163,33 @@ inline bool pc_helper_parse(const char *msg, size_t len, PcHelperMsg &out) {
     } else if (klen == 1 && *p == 'k') {
       if (!pc_helper_int(v, stop, n[0]) || n[0] < 1 || n[0] > 4294967295LL) return false;
       out.mark = (uint32_t) n[0];
+    } else if (klen == 2 && memcmp(p, "pr", 2) == 0) {
+      if (!pc_helper_int(v, stop, n[0]) || (n[0] != 0 && n[0] != 1)) return false;
+      out.presses = (int8_t) n[0];
+    } else if (klen == 1 && *p == 'r') {
+      if (!pc_helper_int(v, stop, n[0]) || n[0] < 1 || n[0] > 4294967295LL) return false;
+      out.press = (uint32_t) n[0];
+    } else if (klen == 3 && memcmp(p, "did", 3) == 0) {
+      const size_t dlen = stop - v;
+      if (dlen == 0 || dlen > PC_HELPER_DID_LEN) return false;
+      for (size_t i = 0; i < dlen; i++) {
+        if (!((v[i] >= 'a' && v[i] <= 'z') || v[i] == '-')) return false;
+        out.did[i] = v[i];
+      }
+      out.did[dlen] = '\0';
+    } else if (klen == 4 && memcmp(p, "what", 4) == 0) {
+      // Shown on the page and in the log as it is, so nothing that could end a
+      // field, a JSON string or an HTML attribute.
+      const size_t wlen = stop - v;
+      if (wlen > PC_HELPER_WHAT_LEN) return false;
+      for (size_t i = 0; i < wlen; i++) {
+        const char c = v[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '.' ||
+              c == '_' || c == '\'' || c == '-'))
+          return false;
+        out.what[i] = c;
+      }
+      out.what[wlen] = '\0';
     } else if (klen == 3 && memcmp(p, "vol", 3) == 0) {
       if (!pc_helper_int(v, stop, n[0]) || n[0] < 0 || n[0] > 100) return false;
       out.volume = (int16_t) n[0];
@@ -197,6 +237,89 @@ inline bool pc_helper_app_matches(const char *app, const char *list) {
     p = comma + 1;
   }
   return false;
+}
+
+// ── pc_click ──
+
+// What follows "pc_click:": <x>:<y>, then any of look, a host slot 0-9 and an
+// app's process name (as pc_app has it: a-z, 0-9, . _ -, at most 32, any case,
+// returned in lower case into `app`), in any order. False for anything else.
+inline bool pc_helper_press_args(const char *s, int32_t &x, int32_t &y, bool &look, int &slot, char *app,
+                                 size_t app_size) {
+  look = false;
+  slot = -1;
+  if (app_size == 0) return false;
+  app[0] = '\0';
+  int64_t v[2];
+  const char *p = s;
+  for (int i = 0; i < 2; i++) {
+    while (*p == ' ') p++;
+    const char *colon = strchr(p, ':');
+    const char *stop = colon ? colon : p + strlen(p);
+    const char *e = stop;
+    while (e > p && e[-1] == ' ') e--;
+    if (!pc_helper_int(p, e, v[i]) || v[i] < -32768 || v[i] > 32767) return false;
+    if (i == 1 && !colon) {
+      p = stop;
+      break;
+    }
+    if (!colon) return false;
+    p = colon + 1;
+  }
+  x = (int32_t) v[0];
+  y = (int32_t) v[1];
+  while (*p) {
+    while (*p == ' ') p++;
+    const char *colon = strchr(p, ':');
+    const char *stop = colon ? colon : p + strlen(p);
+    const char *e = stop;
+    while (e > p && e[-1] == ' ') e--;
+    const size_t len = (size_t) (e - p);
+    bool digits = len > 0;
+    for (const char *q = p; q < e; q++) digits = digits && *q >= '0' && *q <= '9';
+    int64_t n;
+    if (len == 4 && memcmp(p, "look", 4) == 0) {
+      if (look) return false;
+      look = true;
+    } else if (digits) {
+      if (slot >= 0 || !pc_helper_int(p, e, n) || n > 9) return false;
+      slot = (int) n;
+    } else {
+      if (app[0] || len == 0 || len > PC_HELPER_APP_LEN || len + 1 > app_size) return false;
+      for (size_t k = 0; k < len; k++) {
+        char c = p[k];
+        if (c >= 'A' && c <= 'Z') c = (char) (c - 'A' + 'a');
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-')) return false;
+        app[k] = c;
+      }
+      app[len] = '\0';
+    }
+    if (!colon) break;
+    p = colon + 1;
+  }
+  return true;
+}
+
+// The click's text before its signature. Its length, or 0 when it doesn't fit.
+inline size_t pc_helper_press_body(char *buf, size_t size, uint64_t echo, uint32_t press, int32_t x, int32_t y,
+                                   bool look, const char *app) {
+  const int k = snprintf(buf, size, "p=1;n=%llu;r=%u;x=%d;y=%d;w=%s%s%s", (unsigned long long) echo,
+                         (unsigned) press, (int) x, (int) y, look ? "look" : "click", app[0] ? ";a=" : "", app);
+  return k > 0 && (size_t) k < size ? (size_t) k : 0;
+}
+
+// The answer in words, for the log and the page: "clicked vlc Qt5QWindowIcon",
+// "would click …", "nothing to click: no vlc window there".
+inline void pc_helper_press_text(char *out, size_t size, const char *did, const char *what) {
+  const char *sep = what[0] ? " " : "";
+  if (strcmp(did, "none") == 0)
+    snprintf(out, size, "nothing to click%s%s", what[0] ? ": " : "", what);
+  else if (strcmp(did, "failed") == 0)
+    snprintf(out, size, "could not click%s%s", sep, what);
+  else if (strncmp(did, "can-", 4) == 0)
+    snprintf(out, size, "would %s%s%s", did + 4, sep, what);
+  else
+    snprintf(out, size, "%s%s%s", did, sep, what);
 }
 
 // ── A goto's route ──
