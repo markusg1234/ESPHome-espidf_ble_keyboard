@@ -1688,6 +1688,7 @@ class EspidfBleKeyboard : public Component
     int8_t mute{-1};
     char app[PC_HELPER_APP_LEN + 1]{};
     bool presses{false};   // its pc_helper.bat has $Clicks on (pr=1)
+    uint32_t acked_ms{0};  // when it was last told ok
     // Its answer to the last mark: where the cursor was and how long it had been still.
     uint32_t mark{0};
     uint32_t mark_quiet{0};

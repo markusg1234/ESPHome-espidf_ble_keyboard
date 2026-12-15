@@ -284,9 +284,10 @@ function Read-Cursor([long]$t) {
   if ($c[0] -ne $script:seen[0] -or $c[1] -ne $script:seen[1]) { $script:seen = $c; $script:movedAt = $t }
   return $c
 }
-# Ticks every 15 ms while the cursor moves, so a goto learns quickly where it
-# stopped, and every 50 ms once it has been still for a second.
-function Tick-Ms { if ($sw.ElapsedMilliseconds - $script:movedAt -lt 1000) { 15 } else { 50 } }
+# Ticks every 50 ms: up to 20 readings a second while the cursor moves, which
+# is all the Position Finder and a goto's correction need. Faster cost Wi-Fi
+# time the keyboard's Bluetooth shares the radio with.
+function Tick-Ms { 50 }
 
 function Send-Body([string]$body) {
   if ($script:paused -or -not $script:ready) { return }
@@ -331,7 +332,7 @@ function Step {
   if ($t - $script:fullAt -ge 2000) { $full = $true }
   $c = Read-Cursor $t
   $moved = $c[0] -ne $script:cur[0] -or $c[1] -ne $script:cur[1]
-  if ($full -or ($moved -and $t - $script:curSentAt -ge 10)) {
+  if ($full -or ($moved -and $t - $script:curSentAt -ge 50)) {
     $script:cur = $c; $script:curSentAt = $t
     if ($full) { $script:fullAt = $t }
     Send-Body (Get-Body $c $full $script:mon $script:audio $script:app ($t - $script:movedAt))

@@ -156,10 +156,16 @@ void EspidfBleKeyboard::pc_helper_take_(const char *buf, size_t len, const socka
     }
     if (readings && c->slot == (int8_t) active_slot_) pending_lcd_publish_.store(true);
 
-    // Answered, so the helper's tray can say the address and key are right.
-    char ack[32];
-    const int k = snprintf(ack, sizeof(ack), "ok %llu", (unsigned long long) m.counter);
-    lwip_sendto(pc_helper_fd_, ack, k, 0, (const sockaddr *) &from, sizeof(from));
+    // Answered, so the helper's tray can say the address and key are right; at
+    // most once a second, which is all the tray needs to stay green. An answer to
+    // every reading was half the helper's Wi-Fi traffic, and a host switch, when
+    // Bluetooth takes most of the shared radio, is when that traffic piles up.
+    if (c->acked_ms == 0 || now - c->acked_ms >= 1000) {
+        c->acked_ms = now | 1;
+        char ack[32];
+        const int k = snprintf(ack, sizeof(ack), "ok %llu", (unsigned long long) m.counter);
+        lwip_sendto(pc_helper_fd_, ack, k, 0, (const sockaddr *) &from, sizeof(from));
+    }
 }
 
 // From the loop every pass, and from a goto's wait on whichever task runs it. One

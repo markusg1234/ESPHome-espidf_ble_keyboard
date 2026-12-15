@@ -2029,7 +2029,7 @@ $b = [byte[]]::new(32); [Security.Cryptography.RandomNumberGenerator]::Create().
 
 **When the dot stays orange,** the address, key or port is wrong, or the keyboard was built without `pc_helper:`. **Host Actions → PC Helper** on the keyboard's page lists every PC Helper it has heard, and a wrong key is named in the keyboard's log. So is a PC whose clock was put back: its readings are ignored until the clock passes where it was, or the keyboard restarts. To see what the PC Helper sends, run it from a command prompt after `set BLEKB_CONSOLE=1`.
 
-It sends small UDP datagrams, signed with the key: up to about 60 a second while the cursor moves, otherwise one every 2 seconds, and it answers the keyboard's question of where a moved cursor stopped. A copy of the .bat from before that question still works, with a goto waiting a little longer to see the cursor land. It needs nothing installed, and its PowerShell is there to read before you run it.
+It sends small UDP datagrams, signed with the key: up to 20 a second while the cursor moves, otherwise one every 2 seconds, and it answers the keyboard's question of where a moved cursor stopped. The keyboard answers once a second. A copy of the .bat from before that question still works, with a goto waiting a little longer to see the cursor land. It needs nothing installed, and its PowerShell is there to read before you run it.
 
 ### Clicking without moving the cursor
 
