@@ -969,9 +969,11 @@ class BleKbWebHandler : public AsyncWebHandler {
     // refresh_peers_(). The page itself is marked in its own branch above.
     // `state` is another keyboard's own poll of this one: counting it would let
     // two keyboards that list each other keep pausing each other. `peer_read` is
-    // the page waiting on a read, which counting would hold off.
+    // the page waiting on a read, which counting would hold off. `pc` is the
+    // Position Finder's read of the PC Helper, every 0.5 to 1.2 s while it shows:
+    // counted, it held the linked keyboards' reads off for as long as it did.
     if (path != "status" && path != "hosts" && path != "peers" && path != "memory" && path != "state" &&
-        path != "goto_last" && path != "peer_read")
+        path != "goto_last" && path != "peer_read" && path != "pc")
       kb_->note_web_busy();
 #endif
 
