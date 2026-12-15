@@ -87,9 +87,9 @@ public static class BlekbAudio {
 try { $dpiOk = [BlekbPc]::SetProcessDpiAwarenessContext([IntPtr](-4)) } catch { $dpiOk = $false }
 if (-not $dpiOk) { [void][BlekbPc]::SetProcessDPIAware() }   # Windows 10 before 1703
 
-# pc_click: a click posted to the window at a spot as window messages, the way
-# AutoHotkey's ControlClick does it: no mouse event, so the cursor stays put, and
-# the window stays where it is in the stack. Only with $Clicks on.
+# pc_click: a click posted to the window at a spot as window messages. No mouse
+# event, so the cursor stays put, and the window stays where it is in the stack.
+# Only with $Clicks on.
 if ($Clicks) {
   Add-Type @"
 using System;

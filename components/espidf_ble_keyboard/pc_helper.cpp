@@ -427,8 +427,8 @@ bool EspidfBleKeyboard::pc_helper_restore_cursor_() {
 }
 
 // pc_click:<x>:<y>[:look][:<slot>][:<app>] — the PC's helper posts a click to the
-// window at that spot, as AutoHotkey's ControlClick does: the window on top there,
-// or the named app's even when another covers it. No mouse report, so the cursor
+// window at that spot, as window messages: the window on top there, or the named
+// app's even when another covers it. No mouse report, so the cursor
 // stays where it is, and no host needs to be active, as the click goes over the
 // LAN. The helper is the given slot's, else the active host's, else the only one
 // heard. Waits up to 3 s for its answer, so the steps after it follow the click.

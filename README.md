@@ -675,7 +675,7 @@ espidf_ble_keyboard:
 | `"mouse_abs_save"` | Remember the current absolute position (the one this device last set). |
 | `"mouse_abs_restore"` | Jump back to the last `mouse_abs_save` position. |
 | `"mouse_goto:<x>:<y>"` | Move to a **Windows virtual-desktop pixel** across **all monitors** (homes the absolute pointer to the desktop origin, then steps relatively). X/Y are Windows coordinates (primary monitor top-left = 0,0; screens left of it are negative). Use this when the absolute pointer is confined to the primary monitor. Needs "Enhance pointer precision" **off** and a fixed pointer-speed slider position (the per-axis calibration is tied to it) for pixel accuracy. |
-| `"pc_click:<x>:<y>"` | Have the PC's [PC Helper](#clicking-without-moving-the-cursor) click at that desktop pixel by window message, as AutoHotkey's ControlClick does: no mouse event, no host switch. `pc_click:<x>:<y>:look` only says which window it would click, and an app's name, `pc_click:<x>:<y>:vlc`, clicks that app even under another window. Needs `$Clicks = $true` in its .bat. |
+| `"pc_click:<x>:<y>"` | Have the PC's [PC Helper](#clicking-without-moving-the-cursor) click at that desktop pixel by window message: no mouse event, no host switch. `pc_click:<x>:<y>:look` only says which window it would click, and an app's name, `pc_click:<x>:<y>:vlc`, clicks that app even under another window. Needs `$Clicks = $true` in its .bat. |
 | `"switch_host:N"` | Switch to host slot N (0–9). Reconnects to stored host or advertises for new pairing. Already connected to that host, it keeps the link. |
 | `"switch_host:next"` / `"switch_host:prev"` | Step to the next or previous host slot, wrapping around at the ends. Cycles through every configured slot, so an unpaired one is reached too (and advertises for pairing). Does nothing when only one slot is configured. |
 | `"switch_host:back"` | Return to the host slot that was active before the last switch, however that switch was made. Pressed again, it goes back again. |
@@ -1699,7 +1699,7 @@ The panel is a deliberate 16 characters wide, so it sits inside the 280px body a
 | `"advertise:N:on"` / `":off"` / `":toggle"` | Turn host slot N's Bluetooth on or off, as the Host Actions tick does; without N, the active host's. Off on the active host disconnects it. See [A Slot That Never Advertises](#a-slot-that-never-advertises). |
 | `"press_button:<object_id>"` | Press another ESPHome button — e.g. `press_button:samsung_43_m70f_wol`. See [Pressing other ESPHome buttons](#pressing-other-esphome-buttons). |
 | `"ir:<name>"` | Send a learned or pasted [IR code](#ir-codes). `ir:<name>:3` sends it three times, 40 ms apart, and `ir:<name>:3:100` sets the gap, 0–1000 ms. |
-| `"pc_click:<x>:<y>"` | Click at a spot on a PC's screen through its [PC Helper](#clicking-without-moving-the-cursor), as AutoHotkey's ControlClick does: the cursor stays put and no host needs to be active. Add `:look` to see which window it would click, a slot to pick the PC, or an app's name to click that app even when it is covered. |
+| `"pc_click:<x>:<y>"` | Click at a spot on a PC's screen through its [PC Helper](#clicking-without-moving-the-cursor), sent straight to the window there: the cursor stays put and no host needs to be active. Add `:look` to see which window it would click, a slot to pick the PC, or an app's name to click that app even when it is covered. |
 | `"alternate:<a> \|\| <b> \|\| …"` | Run **one branch** per press, advancing each time. Branches split on `\|\|`; a single `\|` still means "next step", so a branch can be a whole sequence. See [Toggling one button between two actions](#toggling-one-button-between-two-actions). |
 | `"macro:<name>"` | Run a stored [web macro](#web-macros) by name — a live reference, so editing the macro updates everything pointing at it. Macros may call each other (nesting is capped). |
 | `"if:<source>: <when on> \|\| <when off>"` | Branch on something the device actually knows, instead of `alternate:`'s blind counter. Branches split on `\|\|` and each may be a whole sequence. Nothing runs until the source has a state. See [Branching on real state](#branching-on-real-state). |
@@ -2031,7 +2031,7 @@ It sends small UDP datagrams, signed with the key: up to about 60 a second while
 
 ### Clicking without moving the cursor
 
-`pc_click:<x>:<y>` has the PC Helper click at that spot by posting the click straight to the window there, as AutoHotkey's ControlClick does. There is no mouse event, so the cursor stays where it is and the window isn't brought forward. The click goes over Wi-Fi, so no host has to be active: a macro run while you're on the TV clicks on the PC without switching to it.
+`pc_click:<x>:<y>` has the PC Helper click at that spot by posting the click straight to the window there. There is no mouse event, so the cursor stays where it is and the window isn't brought forward. The click goes over Wi-Fi, so no host has to be active: a macro run while you're on the TV clicks on the PC without switching to it.
 
 ```
 pc_click:4394:42 | again:30s

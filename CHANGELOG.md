@@ -19,8 +19,9 @@ web control page shows the matching version badge.
   goes straight there and lands on it without calibrating, the Position Finder follows the real
   cursor, and panels, pots and `if:` can use the PC's volume and app.
 - **Clicks on the PC without moving the cursor.** With clicks turned on in its PC Helper,
-  `pc_click` clicks at a spot on the screen the way AutoHotkey's ControlClick does: the cursor
-  stays put, no host switch is needed, and a named app is clicked even under another window.
+  `pc_click` clicks at a spot on the screen by sending the click straight to the window there:
+  the cursor stays put, no host switch is needed, and a named app is clicked even under another
+  window.
 - **A macro that repeats itself.** `again:30s` in a macro runs it again 30 seconds later, as
   if pressed then, so one press keeps it going until its timer is cancelled.
 
