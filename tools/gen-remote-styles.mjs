@@ -77,6 +77,8 @@ const PARTS = [
   ['const RMT_SIDE_GAP=', () => oneLine('const RMT_SIDE_GAP=')],
   ['const RMT_GROUP_NAME=', () => oneLine('const RMT_GROUP_NAME=')],
   ['const RMT_GROUP_MAX=', () => oneLine('const RMT_GROUP_MAX=')],
+  ['const RMT_GROUP_HOSTS=', () => oneLine('const RMT_GROUP_HOSTS=')],
+  ['const RMT_PAGE_KEYS=', () => oneLine('const RMT_PAGE_KEYS=')],
   ['const KNOB_SET=', () => oneLine('const KNOB_SET=')],
   ['const RMT_LCD_OPTS=', () => oneLine('const RMT_LCD_OPTS=')],
   ['const RMT_LCD_COLOURS=', () => oneLine('const RMT_LCD_COLOURS=')],
@@ -96,6 +98,7 @@ const PARTS = [
   ['function iconBad(', () => balanced('function iconBad(')],
   ['function useIcons(', () => balanced('function useIcons(')],
   ['function groupOf(', () => balanced('function groupOf(')],
+  ['function groupHook(', () => balanced('function groupHook(')],
   ['function tplGroups(', () => balanced('function tplGroups(')],
   ['function iconNames(', () => balanced('function iconNames(')],
   ['function icon(', () => balanced('function icon(')],
@@ -407,6 +410,8 @@ if (!sideProbe[0].startsWith('<div class="rmt-section"><div class="rmt-side"><di
 // the whole remote (full), a group key with its tooltip and the default icon, the walkers reaching into groups, and the refusals — an unknown
 // group, a group's key inside another, a group key turned by a pot, a bad name
 // and a stay that is not a boolean — beside a pot's middle, which may be one.
+// Then a host, open and close: carried only when they are a slot number and keys
+// the device runs, refused otherwise.
 const groupProbe = new Function(`${js}
 const t={id:'g',name:'G',sections:[['row',['group:apps','Apps'],'group:num']],
   groups:{apps:{sections:[['row',['spare1','Netflix','icon:logo']]]},num:{stay:true,sections:[['grid',{cols:3},'num1','num2']]},
@@ -420,7 +425,14 @@ return [groupsHtml(t), sectionHtml(t.sections[0]), validateTpl(t),
   validateTpl({id:'g',name:'G',sections:[['row','mute']],groups:{a:{stay:1,sections:[['row','mute']]}}}),
   iconNames(t).join(), lcdLabel(t,'spare1'), groupOf('group:apps'), groupOf('group:__proto__'),
   validateTpl(one([['pot','volume_up','volume_down','group:a']])), validateTpl(one([['slider',{set:'spare1'},'group:a']])),
-  validateTpl({id:'g',name:'G',sections:[['row','mute']],groups:{a:{full:'yes',sections:[['row','mute']]}}})];`)();
+  validateTpl({id:'g',name:'G',sections:[['row','mute']],groups:{a:{full:'yes',sections:[['row','mute']]}}}),
+  groupsHtml({sections:[],groups:{v:{host:0,open:'spare12',close:'spare13',sections:[['row','mute']]},w:{host:'2',open:'keyboard',close:'nope',sections:[['row','mute']]}}}),
+  validateTpl({id:'g',name:'G',sections:[['row','mute']],groups:{a:{host:9,sections:[['row','mute']]}}}),
+  validateTpl({id:'g',name:'G',sections:[['row','mute']],groups:{a:{host:10,sections:[['row','mute']]}}}),
+  validateTpl({id:'g',name:'G',sections:[['row','mute']],groups:{a:{host:'2',sections:[['row','mute']]}}}),
+  validateTpl({id:'g',name:'G',sections:[['row','mute']],groups:{a:{open:'spare12',close:'last_host',sections:[['row','mute']]}}}),
+  validateTpl({id:'g',name:'G',sections:[['row','mute']],groups:{a:{open:'typing',sections:[['row','mute']]}}}),
+  validateTpl({id:'g',name:'G',sections:[['row','mute']],groups:{a:{close:'group:a',sections:[['row','mute']]}}})];`)();
 if (!groupProbe[0].startsWith('<div class="rmt-pop" data-group="apps" role="dialog" aria-label="apps" hidden><div class="rmt-pop-in">') ||
     !groupProbe[0].includes('<div class="rmt-pop" data-group="num" data-stay="1" role="dialog" aria-label="num" hidden><button type="button" class="rmt-pop-x"') ||
     !groupProbe[0].includes('<div class="rmt-pop full" data-group="page" role="dialog" aria-label="page" hidden><button type="button" class="rmt-pop-x"') ||
@@ -431,7 +443,12 @@ if (!groupProbe[0].startsWith('<div class="rmt-pop" data-group="apps" role="dial
     !/cannot turn by a group key/.test(groupProbe[5]) || !/Group names/.test(groupProbe[6]) ||
     !/true or false/.test(groupProbe[7]) || groupProbe[8] !== 'logo' || groupProbe[9] !== 'Netflix' ||
     groupProbe[10] !== 'apps' || groupProbe[11] !== '' || groupProbe[12] !== '' || !/cannot carry a group key/.test(groupProbe[13]) ||
-    !/group "full" is true or false/.test(groupProbe[14])) {
+    !/group "full" is true or false/.test(groupProbe[14]) ||
+    !groupProbe[15].includes('data-group="w" role') ||
+    groupProbe[16] !== '' || !/group "host" is the host slot/.test(groupProbe[17]) || !/group "host"/.test(groupProbe[18]) ||
+    !groupProbe[15].includes('data-host="0" data-open="spare12" data-close="spare13" role') ||
+    /data-open|data-close/.test(groupProbe[15].slice(groupProbe[15].indexOf('data-group="w"'))) ||
+    groupProbe[19] !== '' || !/group "open" names a key/.test(groupProbe[20]) || !/group "close" names a key/.test(groupProbe[21])) {
   throw new Error(`groups render or validate incorrectly:\n${groupProbe.join('\n')}`);
 }
 const builtins = new Function(`${js}\nreturn RMT_BUILTIN.map(t=>t.id);`)();

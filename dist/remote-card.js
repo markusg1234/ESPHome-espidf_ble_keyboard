@@ -1590,6 +1590,9 @@ class BleRemoteCard extends HTMLElement {
   }
 
   _goToHost(c) {
+    // A host picked by hand ends a group's visit: shutting it no longer goes back.
+    if (this._grp) this._grp.forget();
+    this._visit = null;
     this._target = { peer: c.peer, slot: c.slot, entry: c.entry, name: c.name };
     this._activeSlot = c.slot;
     this._switchHost(c.slot);
@@ -1614,6 +1617,8 @@ class BleRemoteCard extends HTMLElement {
   _followHost(peer, slot) {
     const c = this._hostChain().find(x => x.peer === peer && x.slot === slot);
     if (!c) return;
+    if (this._grp) this._grp.forget();
+    this._visit = null;
     this._target = { peer: c.peer, slot: c.slot, entry: c.entry, name: c.name };
     this._activeSlot = c.slot;
     this._updateHostDisplay();
@@ -1898,8 +1903,10 @@ class BleRemoteCard extends HTMLElement {
       sentEl = el;
     };
     // The style's groups, opened over the remote by its group keys, with the
-    // device page's own code. A window around the remote grows for a tall one.
-    this._grp = groupWire(card, shadow.getElementById('rmt-body'), () => this._fitKbd());
+    // device page's own code. A window around the remote grows for a tall one,
+    // and one with a host visits it while open (_groupTurn).
+    this._grp = groupWire(card, shadow.getElementById('rmt-body'), () => this._fitKbd(),
+      (n, on) => this._groupTurn(n, on));
     // A remote drawn narrower can leave a lone key no room beside its rocker, as on
     // the device page: refitted a frame after its width changes, since moving the
     // key changes the height this observes too.
@@ -2230,6 +2237,12 @@ class BleRemoteCard extends HTMLElement {
     // the box should say so.
     const paste = pastedStylesOf(cfg.remote_style_json || '');
     if (paste.error) return { style: null, error: paste.error };
+    // A group visiting another host keeps the style it opened in (_groupTurn).
+    if (this._visitHeld()) {
+      const v = this._visit.id;
+      return { style: this._pastedById(v) || RMT_BUILTIN.find(t => t.id === v) ||
+               RMT_BUILTIN.find(t => t.id === 'default'), error: null };
+    }
 
     let id = cfg.remote_style;
     // A host on a linked keyboard draws the style its entry names, and 'auto'
@@ -2285,6 +2298,62 @@ class BleRemoteCard extends HTMLElement {
 
   _pastedById(id) {
     return this._pastedStyles().find(t => t.id === id) || null;
+  }
+
+  // A group with a host visits it while open, as on the device page:
+  // switch_host:N and wait:connected as one action, so keys pressed during the
+  // reconnect wait for it on the device rather than being lost, and
+  // switch_host:back once it shuts — only to a slot this card knows the keyboard
+  // has, as a switch the device refused would leave the back to take it to some
+  // earlier host. Its open key runs first and its close key last, back home, as
+  // the host it opened on (host_action:): after a switch the active host is
+  // another, with Host Actions of its own. Meanwhile the remote keeps the style
+  // it was drawn in (_visit): the style sensor and the active-host sensor both
+  // move with a switch, and the redraw would shut the group.
+  _groupTurn(p, on) {
+    if (on) {
+      const d = p.dataset, peer = this._peerName();
+      const o = peer ? this._target.slot : this._activeSlot;
+      const h = d.host === undefined ? -1 : +d.host;
+      const n = h >= 0 && (peer ? this._hostChain().some(c => c.peer === peer && c.slot === h)
+        : (this._hostSlots || []).some(s => s.slot === h) || (this._config.host_list || []).includes(h)) ? h : -1;
+      const steps = (d.open ? [`host_action:${o}:${d.open}`] : [])
+        .concat(n >= 0 ? [`switch_host:${n}`, 'wait:connected'] : []);
+      if (!steps.length && !d.close) return false;
+      const { style } = this._resolveStyle();
+      this._visit = { id: style ? style.id : 'default', slot: this._activeSlot, left: false, until: 0,
+                      n, close: d.close ? `host_action:${o}:${d.close}` : '' };
+      if (steps.length) this._runSteps(steps);
+      return true;
+    }
+    const v = this._visit;
+    if (!v || v.until) return;
+    const steps = (v.n >= 0 ? ['switch_host:back'].concat(v.close ? ['wait:connected'] : []) : [])
+      .concat(v.close ? [v.close] : []);
+    if (steps.length) this._runSteps(steps);
+    v.until = Date.now() + 15000;
+  }
+
+  // Steps as one action, each wrapped for a linked keyboard: _runAction puts
+  // peer: in front of the first, and a chain splits before peer: is read.
+  _runSteps(steps) {
+    const peer = this._peerName();
+    return this._runAction(steps.join(peer ? `|peer:${peer}:` : '|'));
+  }
+
+  // Whether the visit still holds the style: while the group is open, and once it
+  // has shut until the active host is back where it opened — or 15 s, for a back
+  // that never came — so an update from before the back has run does not flash
+  // the other host's style.
+  _visitHeld() {
+    const v = this._visit;
+    if (!v) return false;
+    if (this._activeSlot !== v.slot) v.left = true;
+    if (v.until && ((v.left && this._activeSlot === v.slot) || Date.now() > v.until)) {
+      this._visit = null;
+      return false;
+    }
+    return true;
   }
 
   // The per-host style id from the /hosts poll, when that fetch works at all.

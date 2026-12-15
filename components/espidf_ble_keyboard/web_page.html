@@ -1325,7 +1325,7 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 <dt><code>["slider",…]</code></dt><dd>A track to press or drag to a value, as an analogue pot is turned to one: <code>["slider",{"set":"spare12","label":"Lamp"}]</code> sends <code>spare12=&lt;value&gt;</code> once when let go, and <code>{"level":"tv_volume"}</code> sends the presses of <code>"volume_up","volume_down"</code> (or two actions you list) from that reading. Upright unless <code>"horizontal":true</code> (or <code>"vertical":false</code>); <code>length</code> 30&ndash;480 pixels and <code>width</code> 10&ndash;120 (how thick), <code>thumb</code> 8&ndash;120 (its size, apart from the width), <code>"thumb_shape":"line"</code> for a fader cap, <code>min</code> <code>max</code> <code>inc</code>, <code>show</code>, <code>label</code>, <code>label_at</code> and <code>marks</code> as on a pot. A pot&rsquo;s settings and actions carry over, so changing <code>"pot"</code> to <code>"slider"</code> is all a swap takes: <code>size</code> is the length, and a third action is pressed by a tap on the thumb, as a pot&rsquo;s middle key is.</dd>
 <dt><code>["side",…]</code></dt><dd>Sections side by side instead of one under another: <code>["side",["strip",["Vol","volume_up","volume_down"]],["pot",{"size":100}],["strip",["Ch","channel_up","channel_down"]]]</code> puts a knob between two columns. <code>["side",{"gap":24},…]</code> sets the room between them, 0&ndash;200 pixels (12 unless set).</dd>
 <dt><code>["-"]</code></dt><dd>A divider.</dd>
-<dt><code>"groups"</code></dt><dd>Keys kept off the remote until a key opens them over it: <code>"groups":{"apps":{"sections":[["grid",{"cols":3},["spare1","Netflix"],["spare2","Plex"],["spare3","Kodi"]]]}}</code>, opened by a key written <code>"group:apps"</code> or <code>["group:apps","Apps"]</code>, which goes anywhere a key does. A group takes any section the remote does, but not another group&rsquo;s key. It opens as a panel over the key that opens it, its keys on top of the remote&rsquo;s own where they are the same size, the rest of the remote dimmed &mdash; or over the whole remote with <code>"full":true</code> &mdash; and shuts once one of its keys is pressed, or with a tap on the dimmed remote, or Esc. <code>"stay":true</code> keeps it up for a run of presses, such as a channel number; a panel that stays dims nothing, so the rest of the remote goes on working while it is up. A group that stays, or covers the whole remote, has a &times; too.</dd>
+<dt><code>"groups"</code></dt><dd>Keys kept off the remote until a key opens them over it: <code>"groups":{"apps":{"sections":[["grid",{"cols":3},["spare1","Netflix"],["spare2","Plex"],["spare3","Kodi"]]]}}</code>, opened by a key written <code>"group:apps"</code> or <code>["group:apps","Apps"]</code>, which goes anywhere a key does. A group takes any section the remote does, but not another group&rsquo;s key. It opens as a panel over the key that opens it, its keys on top of the remote&rsquo;s own where they are the same size, the rest of the remote dimmed &mdash; or over the whole remote with <code>"full":true</code> &mdash; and shuts once one of its keys is pressed, or with a tap on the dimmed remote, or Esc. <code>"stay":true</code> keeps it up for a run of presses, such as a channel number; a panel that stays dims nothing, so the rest of the remote goes on working while it is up. A group that stays, or covers the whole remote, has a &times; too. <code>"host":2</code> switches the keyboard to that host (numbered as <code>switch_host:</code> takes it) while the group is open, and back when it shuts; keys pressed while it reconnects wait for it. <code>"open":"spare12"</code> and <code>"close":"spare13"</code> run those keys&rsquo; Host Actions as the group opens and as it shuts, as the host it opened on &mdash; a spare can hold anything.</dd>
 <dt><code>"keyboard"</code></dt><dd>The layout of the keys its <code>keyboard</code> key opens: <code>"us"</code>, <code>"uk"</code>, <code>"de"</code> or <code>"be"</code>. Left out, the keyboard&rsquo;s own here, and the card&rsquo;s <code>keyboard_layout</code> in Home Assistant.</dd>
 <dt><code>"theme"</code></dt><dd>Size and colour, e.g. <code>"maxw": "250px", "zoom": "1.25",</code> &mdash; <code>maxw</code> is how wide the remote may draw, <code>zoom</code> scales all of it at once: buttons, their icons and labels, the gaps, the d&#8209;pad and the rockers. <code>maxw</code> is measured before the zoom, so it grows too &mdash; halve one to hold the width while the buttons get bigger.</dd>
 </dl>
@@ -2235,6 +2235,9 @@ const RMT_SIDE_GAP=[0,200];
 // __proto__, and a style holds this many at most.
 const RMT_GROUP_NAME=/^[a-z0-9][a-z0-9_]{0,14}$/;
 const RMT_GROUP_MAX=16;
+// A group's "host": the slot it switches to while open, numbered as switch_host:
+// takes it — 0 up to one short of this, the firmware's most host slots.
+const RMT_GROUP_HOSTS=10;
 // The same two things for an lcd line: what a line may carry, and the values
 // this firmware can resolve on its own. A built-in is spelled with a leading @
 // so the two namespaces cannot collide — a key naming a `sources:` entry
@@ -2305,6 +2308,12 @@ function useIcons(map){
 // The group a key opens — group:apps opens "apps" — or '' for any other key.
 function groupOf(a){
   return typeof a==='string'&&a.indexOf('group:')===0&&RMT_GROUP_NAME.test(a.slice(6))?a.slice(6):'';
+}
+// A group's "open" or "close": a key the device runs, as the host the group
+// opened on — its Host Action, so a style names keys and never actions — or ''.
+// Not one the page acts on itself, and not a group key.
+function groupHook(a){
+  return typeof a==='string'&&Object.prototype.hasOwnProperty.call(RMT_BTNS,a)&&RMT_PAGE_KEYS.indexOf(a)<0?a:'';
 }
 // A style's groups that can be drawn, as [name, group] pairs in their order: own
 // properties only, each holding a list of sections.
@@ -2837,18 +2846,22 @@ function rockerFit(root){
 // than the remote grows it. One open at a time.
 // The page and the Home Assistant card both wire their remote with this, so a
 // group behaves the same on both; fit() is told whenever the remote changes
-// size, for a window sized around it.
-function groupWire(root,body,fit){
-  let open=null,from=null;
+// size, for a window sized around it. A group with a host or a key to run as it
+// opens or shuts (data-host, data-open, data-close) calls turn(group,true) once it
+// is open, which acts on them unless it returns false, and turn(group,false)
+// whenever a group that did shuts, however it shuts.
+function groupWire(root,body,fit,turn){
+  let open=null,from=null,away=null;
   // Focus lives in the shadow root on the card, where document only sees the card.
   const focused=()=>body.getRootNode().activeElement;
   function shut(){
-    const was=open,back=from;
-    open=null;from=null;
+    const was=open,back=from,went=away;
+    open=null;from=null;away=null;
     if(!was)return null;
     was.hidden=true;
     body.classList.remove('rmt-popping','rmt-popfull','rmt-poppin');
     body.style.minHeight=body.style.minWidth='';
+    if(went)turn(went,false);
     return {was,back};
   }
   function close(){
@@ -2937,6 +2950,8 @@ function groupWire(root,body,fit){
       place(p,el);
     }
     open=p;from=el||null;
+    const d=p.dataset;
+    if(turn&&(d.host!==undefined||d.open||d.close)&&turn(p,true)!==false)away=p;
     // Into the group, for whoever opened it from the keyboard.
     const first=[...p.querySelectorAll('.rmt-btn')].find(b=>b.style.visibility!=='hidden');
     if(had&&first)first.focus({preventScroll:true});
@@ -2961,6 +2976,8 @@ function groupWire(root,body,fit){
     close,
     // Quietly, for a redraw that replaces what the body holds anyway.
     reset:shut,
+    // The host was picked by hand: the open group runs nothing when it shuts.
+    forget(){away=null},
     // A key's press is over: the group it is in shuts, unless that one stays up.
     done(el){if(open&&el&&open.contains(el)&&!open.hasAttribute('data-stay'))close()},
     // A group key goes with the last key in its group — opened, it would show
@@ -3317,7 +3334,23 @@ function loadCustomTpls(){
 // except while an action that switched host is still running on the device — a
 // macro that visits another host and comes back leaves the remote alone. The
 // host bar keeps using d.active, which is where keys are actually going.
-function styleSlot(d){return typeof d.style_slot==='number'?d.style_slot:d.active}
+// A group with a host holds it the same way while it is open (RMT_VISIT): the
+// slot this tab's remote was drawn for when the group switched away, and the
+// linked keyboard it was on, null for this one. Once the group shuts (until)
+// the hold lasts until that keyboard's hosts say it is back on the slot, so an
+// answer read before its switch_host:back has run doesn't flash the other
+// host's style — or 15 s, for a back that never came.
+let RMT_VISIT=null;
+function visitHeld(d,peer){
+  const v=RMT_VISIT;
+  if(!v||v.peer!==peer)return false;
+  if(d.active!==v.slot)v.left=true;
+  if(v.until&&((v.left&&d.active===v.slot)||Date.now()>v.until)){RMT_VISIT=null;return false}
+  return true;
+}
+function styleSlot(d){
+  if(visitHeld(d,null))return RMT_VISIT.slot;
+  return typeof d.style_slot==='number'?d.style_slot:d.active}
 // A tab can stay on one style whatever host is active: ?style=<id> in its
 // address, typed or set from Remote Style's This tab row. Per tab on purpose —
 // one tab can hold a style while another beside it follows the host — which is
@@ -4025,6 +4058,8 @@ function hostBtn(s,active,kb){
   // the host already active; a key arriving from a linked keyboard only moves the
   // tab back when that host is the active one, rather than dropping its link.
   function pickLocal(s,always){
+    // A host picked by hand ends a group's visit: shutting it no longer goes back.
+    if(window.visitEnd)window.visitEnd();
     // Back from a linked keyboard: this tab follows this one's host again. The
     // memo is dropped so the answer re-applies this keyboard's lists even when
     // its hosts have not changed since they were last read.
@@ -4082,8 +4117,13 @@ function hostBtn(s,active,kb){
   const styleOf=(st,slot)=>{const s=((st.hosts&&st.hosts.slots)||[]).find(x=>x.slot===slot);return (s&&s.tpl)||'default'};
   const pending=name=>PEER_PENDING&&PEER_PENDING.name===name&&Date.now()<PEER_PENDING.until;
   // The host whose style the remote shows: the one just tapped, until the
-  // other keyboard's state catches up with it.
-  const drawnSlot=(name,st)=>pending(name)?PEER_PENDING.slot:styleSlot(st.hosts);
+  // other keyboard's state catches up with it — or, while a group visits another
+  // of its hosts, the one the group opened on.
+  const drawnSlot=(name,st)=>pending(name)?PEER_PENDING.slot:
+    visitHeld(st.hosts,name)?RMT_VISIT.slot:styleSlot(st.hosts);
+  // That slot and the keyboard's hosts, for a group about to switch on it.
+  window.peerDrawn=name=>{const p=PEERS[name],st=p&&p.state;
+    return st&&st.hosts?{slot:drawnSlot(name,st),slots:st.hosts.slots||[]}:null};
   function soon(){setTimeout(loadPeers,1200);setTimeout(loadPeers,3000)}
   function render(){
     wrap.innerHTML='';
@@ -4120,6 +4160,7 @@ function hostBtn(s,active,kb){
     });
   }
   function pick(name,s,st){
+    if(window.visitEnd)window.visitEnd();
     if(RMT_PEER!==name){
       setTabLock('peer',name);
       if(window.onStyleLock)window.onStyleLock('peer',name);
@@ -5909,14 +5950,14 @@ function insertStep(el,val){
     ss.forEach((s,i)=>out.push(tplSectionText(s)+(i<ss.length-1?',':'')));
     let end='  ]';   // what closes the block above
     // A group's sections one to a line as the style's are, a step further in,
-    // with its stay and full ahead of them.
+    // with its stay, full, host, open and close ahead of them.
     const gk=p.groups&&typeof p.groups==='object'&&!Array.isArray(p.groups)?Object.keys(p.groups):[];
     if(gk.length){
       out.push(end+',','  "groups": {');
       gk.forEach((n,i)=>{
         const g=p.groups[n]&&typeof p.groups[n]==='object'?p.groups[n]:{};
         const gs=Array.isArray(g.sections)?g.sections:[];
-        out.push('    '+JSON.stringify(n)+': {'+['stay','full'].filter(k=>g[k]!==undefined)
+        out.push('    '+JSON.stringify(n)+': {'+['stay','full','host','open','close'].filter(k=>g[k]!==undefined)
           .map(k=>JSON.stringify(k)+': '+JSON.stringify(g[k])+', ').join('')+'"sections": [');
         gs.forEach((s,j)=>out.push(tplSectionText(s).replace(/^/gm,'  ')+(j<gs.length-1?',':'')));
         out.push('    ]}'+(i<gk.length-1?',':''));
@@ -6168,7 +6209,9 @@ function insertStep(el,val){
     // Groups: keys kept off the remote until a group key opens them. Each is
     // {"sections":[…]}, checked below as the remote's own are; "stay" keeps one
     // up after a key in it is pressed, and "full" opens it over the whole remote
-    // rather than as a panel by its key.
+    // rather than as a panel by its key. "host" switches to that host slot while
+    // it is open, and back when it shuts; "open" and "close" name keys whose Host
+    // Actions run as it opens and as it shuts.
     let groupNames=[];
     if(t.groups!==undefined){
       if(!t.groups||typeof t.groups!=='object'||Array.isArray(t.groups))
@@ -6180,9 +6223,14 @@ function insertStep(el,val){
           return 'Group names are 1-15 characters of a-z, 0-9 or _, starting with a letter or digit — "'+n+'"';
         const g=t.groups[n];
         if(!g||typeof g!=='object'||Array.isArray(g))return 'Group "'+n+'" is an object: {"sections": […]}';
-        for(const k in g)if(k!=='sections'&&k!=='stay'&&k!=='full')
-          return 'A group takes sections, stay and full — "'+k+'" is none of them';
+        for(const k in g)if(['sections','stay','full','host','open','close'].indexOf(k)<0)
+          return 'A group takes sections, stay, full, host, open and close — "'+k+'" is none of them';
         for(const k of ['stay','full'])if(g[k]!==undefined&&typeof g[k]!=='boolean')return 'group "'+k+'" is true or false';
+        if(g.host!==undefined&&!(Number.isInteger(g.host)&&g.host>=0&&g.host<RMT_GROUP_HOSTS))
+          return 'group "host" is the host slot it switches to, as switch_host: numbers it: 0-'+(RMT_GROUP_HOSTS-1);
+        for(const k of ['open','close'])if(g[k]!==undefined&&!groupHook(g[k]))
+          return 'group "'+k+'" names a key whose Host Action runs as the group '+(k==='open'?'opens':'shuts')+
+                 ', such as "spare12" — not a group key, nor one the page keeps to itself';
         if(!Array.isArray(g.sections)||!g.sections.length)
           return 'Group "'+n+'" needs sections, as a style has: {"sections": [["row","mute"]]}';
       }
@@ -7313,10 +7361,21 @@ function insertStep(el,val){
       })),
       sbCheck('Whole remote','g-full',g.full===true,on=>sbDo(x=>{
         if(on)x.groups[from].full=true;else delete x.groups[from].full;
-      }))]));
+      })),
+      // This device's hosts by name, and a slot it lacks as it is, so a style
+      // made on another keyboard shows what it asks for.
+      sbSelect('Switches to','g-host',Number.isInteger(g.host)?g.host:'',[['','No host switch']].concat(
+        Object.keys(slotNames).map(n=>[n,slotNames[n]]),
+        Number.isInteger(g.host)&&!(g.host in slotNames)?[[String(g.host),'Slot '+g.host+' (not on this device)']]:[]),
+        v=>sbDo(x=>{if(v==='')delete x.groups[from].host;else x.groups[from].host=Number(v)}))]));
+    // A key each, whose Host Action runs as the group opens and as it shuts.
+    sbInsp.appendChild(sbEl('div',{class:'sb-row'},['open','close'].map(k=>sbEl('label',null,[
+      k==='open'?'On open':'On shut',sbActSel('g-'+k,g[k],v=>sbDo(x=>{if(v)x.groups[from][k]=v;else delete x.groups[from][k]}),'nothing')]))));
     sbInsp.appendChild(sbEl('div',{class:'sb-hint'},['A key whose action is this group opens it: by that key, over the '+
       'dimmed remote, or over the whole remote with Whole remote. It shuts again once one of its keys is pressed — '+
-      'unless it stays open, when a panel leaves the rest of the remote working. Add section adds to it.']));
+      'unless it stays open, when a panel leaves the rest of the remote working. Add section adds to it. '+
+      'Switches to moves the keyboard to that host while the group is open, and back when it shuts. On open and '+
+      'On shut run a key’s Host Action, as the host the group opened on — a spare can hold anything.']));
   }
   // Suggestions for the fields that name a value or an icon: the @ values and this
   // device's sources: keys as its last /status reported them, and every icon this
@@ -7361,7 +7420,11 @@ function insertStep(el,val){
     const draw=list=>window.rmtSectionHtml?list.map(s=>window.rmtSectionHtml(s)).join(''):'';
     sbCanvas.innerHTML=draw(t.sections)+tplGroups(t).map(([n,g])=>'<div class="sb-group" data-g="'+n+'">'+
       '<div class="sb-ghead" title="Select the group: its name, how it opens, Delete">Group “'+n+'”'+
-      (g.full===true?' · whole remote':'')+(g.stay===true?' · stays open':'')+'</div><div class="sb-glist">'+
+      (g.full===true?' · whole remote':'')+(g.stay===true?' · stays open':'')+
+      // A host's name is the user's own text, and this is markup.
+      (Number.isInteger(g.host)?' · switches to '+String(slotNames[g.host]||'slot '+g.host)
+        .replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';'):'')+
+      (groupHook(g.open)?' · on open '+g.open:'')+(groupHook(g.close)?' · on shut '+g.close:'')+'</div><div class="sb-glist">'+
       draw(g.sections)+'</div></div>').join('');
     rockerFit(sbCanvas);
     wantIcons(t);
@@ -9765,7 +9828,42 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
   knobWire(card,knobSend);
   // The style's groups, opened by its group keys over the remote. A window sized
   // around the remote follows a group taller than it, as it does the keyboard.
-  const grp=groupWire(card,body,kbdFit);
+  // One with a host visits it: switch_host:N and wait:connected as one press, so
+  // keys pressed while it reconnects wait behind it on the device rather than
+  // being lost, and switch_host:back once it shuts — only to a slot the keyboard
+  // has, as a switch the device refused would leave the back to take it to some
+  // earlier host. Its open key runs first and its close key last, back home, as
+  // the host it opened on (host_action:): after a switch the active host is
+  // another, with Host Actions of its own. Everything goes as one press each way,
+  // each step wrapped as a key is, so a linked keyboard's tab acts on that
+  // keyboard and the macro recorder hears it all. Meanwhile the remote keeps the
+  // style it opened in (RMT_VISIT), or a new host's would redraw the body and the
+  // group with it.
+  let going=null;
+  function groupTurn(p,on){
+    const peer=peerLock(),wrap=a=>(peer!==null?'peer:'+peer+':':'')+a;
+    if(on){
+      const d=p.dataset,h=hostLock();
+      const at=peer!==null?(window.peerDrawn&&window.peerDrawn(peer)):
+        LOCAL_HOSTS&&{slot:h!==null?h:styleSlot(LOCAL_HOSTS),slots:LOCAL_HOSTS.slots||[]};
+      const n=d.host!==undefined&&at&&at.slots.some(s=>s.slot===+d.host)?+d.host:-1;
+      const home=a=>wrap(at?'host_action:'+at.slot+':'+a:a);
+      const steps=(d.open?[home(d.open)]:[]).concat(n>=0?['switch_host:'+n,'wait:connected'].map(onPage):[]);
+      if(!steps.length&&!d.close)return false;
+      going={n,close:d.close?home(d.close):''};
+      if(at&&h===null)RMT_VISIT={peer,slot:at.slot};
+      if(steps.length)api('press',{action:steps.join('|')});
+      return true;
+    }
+    const g=going;going=null;
+    if(!g)return;
+    const steps=(g.n>=0?['switch_host:back'].concat(g.close?['wait:connected']:[]).map(onPage):[])
+      .concat(g.close?[g.close]:[]);
+    if(steps.length)api('press',{action:steps.join('|')});
+    if(RMT_VISIT)RMT_VISIT.until=Date.now()+15000;
+  }
+  const grp=groupWire(card,body,kbdFit,groupTurn);
+  window.visitEnd=()=>{grp.forget();going=null;RMT_VISIT=null};
   // A remote drawn narrower can leave a lone key no room beside its rocker. Next
   // frame, as moving the key changes the remote's height, which this observes too.
   let rkW=0;
@@ -10611,11 +10709,15 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
   // group nothing else shuts — one that stays up, or one that covers the whole
   // remote and so may leave no dimmed part to tap. They go ahead of the remote's
   // sections, so the last of those stays the body's last child, which is what
-  // takes its bottom margin away.
+  // takes its bottom margin away. A group with a host, or a key to run as it
+  // opens or shuts, carries them for groupWire — only a slot number in range and
+  // a key this firmware has, as they go into the markup.
   function groupsHtml(t){
     return tplGroups(t).map(([n,g])=>{
       const stay=g.stay===true,full=g.full===true;
-      return '<div class="rmt-pop'+(full?' full':'')+'" data-group="'+n+'"'+(stay?' data-stay="1"':'')+
+      const host=(Number.isInteger(g.host)&&g.host>=0&&g.host<RMT_GROUP_HOSTS?' data-host="'+g.host+'"':'')+
+        (groupHook(g.open)?' data-open="'+g.open+'"':'')+(groupHook(g.close)?' data-close="'+g.close+'"':'');
+      return '<div class="rmt-pop'+(full?' full':'')+'" data-group="'+n+'"'+(stay?' data-stay="1"':'')+host+
         ' role="dialog" aria-label="'+n+'" hidden>'+
         (stay||full?'<button type="button" class="rmt-pop-x" title="Close" aria-label="Close">&times;</button>':'')+
         '<div class="rmt-pop-in">'+

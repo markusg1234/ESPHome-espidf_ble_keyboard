@@ -291,6 +291,10 @@ const RMT_GROUP_NAME=/^[a-z0-9][a-z0-9_]{0,14}$/;
 
 const RMT_GROUP_MAX=16;
 
+const RMT_GROUP_HOSTS=10;
+
+const RMT_PAGE_KEYS=['next_keyboard','prev_host_all','next_host_all','keyboard','typing','touchpad'];
+
 const KNOB_SET={};
 
 const RMT_LCD_OPTS=['sm','lg','xl','left','center','centre','right'];
@@ -353,6 +357,10 @@ function useIcons(map){
 
 function groupOf(a){
   return typeof a==='string'&&a.indexOf('group:')===0&&RMT_GROUP_NAME.test(a.slice(6))?a.slice(6):'';
+}
+
+function groupHook(a){
+  return typeof a==='string'&&Object.prototype.hasOwnProperty.call(RMT_BTNS,a)&&RMT_PAGE_KEYS.indexOf(a)<0?a:'';
 }
 
 function tplGroups(t){
@@ -820,17 +828,18 @@ function rockerFit(root){
   }
 }
 
-function groupWire(root,body,fit){
-  let open=null,from=null;
+function groupWire(root,body,fit,turn){
+  let open=null,from=null,away=null;
   // Focus lives in the shadow root on the card, where document only sees the card.
   const focused=()=>body.getRootNode().activeElement;
   function shut(){
-    const was=open,back=from;
-    open=null;from=null;
+    const was=open,back=from,went=away;
+    open=null;from=null;away=null;
     if(!was)return null;
     was.hidden=true;
     body.classList.remove('rmt-popping','rmt-popfull','rmt-poppin');
     body.style.minHeight=body.style.minWidth='';
+    if(went)turn(went,false);
     return {was,back};
   }
   function close(){
@@ -919,6 +928,8 @@ function groupWire(root,body,fit){
       place(p,el);
     }
     open=p;from=el||null;
+    const d=p.dataset;
+    if(turn&&(d.host!==undefined||d.open||d.close)&&turn(p,true)!==false)away=p;
     // Into the group, for whoever opened it from the keyboard.
     const first=[...p.querySelectorAll('.rmt-btn')].find(b=>b.style.visibility!=='hidden');
     if(had&&first)first.focus({preventScroll:true});
@@ -943,6 +954,8 @@ function groupWire(root,body,fit){
     close,
     // Quietly, for a redraw that replaces what the body holds anyway.
     reset:shut,
+    // The host was picked by hand: the open group runs nothing when it shuts.
+    forget(){away=null},
     // A key's press is over: the group it is in shuts, unless that one stays up.
     done(el){if(open&&el&&open.contains(el)&&!open.hasAttribute('data-stay'))close()},
     // A group key goes with the last key in its group — opened, it would show
@@ -1615,7 +1628,9 @@ function sectionHtml(s){
 function groupsHtml(t){
     return tplGroups(t).map(([n,g])=>{
       const stay=g.stay===true,full=g.full===true;
-      return '<div class="rmt-pop'+(full?' full':'')+'" data-group="'+n+'"'+(stay?' data-stay="1"':'')+
+      const host=(Number.isInteger(g.host)&&g.host>=0&&g.host<RMT_GROUP_HOSTS?' data-host="'+g.host+'"':'')+
+        (groupHook(g.open)?' data-open="'+g.open+'"':'')+(groupHook(g.close)?' data-close="'+g.close+'"':'');
+      return '<div class="rmt-pop'+(full?' full':'')+'" data-group="'+n+'"'+(stay?' data-stay="1"':'')+host+
         ' role="dialog" aria-label="'+n+'" hidden>'+
         (stay||full?'<button type="button" class="rmt-pop-x" title="Close" aria-label="Close">&times;</button>':'')+
         '<div class="rmt-pop-in">'+
@@ -1720,7 +1735,9 @@ function validateTpl(t){
     // Groups: keys kept off the remote until a group key opens them. Each is
     // {"sections":[…]}, checked below as the remote's own are; "stay" keeps one
     // up after a key in it is pressed, and "full" opens it over the whole remote
-    // rather than as a panel by its key.
+    // rather than as a panel by its key. "host" switches to that host slot while
+    // it is open, and back when it shuts; "open" and "close" name keys whose Host
+    // Actions run as it opens and as it shuts.
     let groupNames=[];
     if(t.groups!==undefined){
       if(!t.groups||typeof t.groups!=='object'||Array.isArray(t.groups))
@@ -1732,9 +1749,14 @@ function validateTpl(t){
           return 'Group names are 1-15 characters of a-z, 0-9 or _, starting with a letter or digit — "'+n+'"';
         const g=t.groups[n];
         if(!g||typeof g!=='object'||Array.isArray(g))return 'Group "'+n+'" is an object: {"sections": […]}';
-        for(const k in g)if(k!=='sections'&&k!=='stay'&&k!=='full')
-          return 'A group takes sections, stay and full — "'+k+'" is none of them';
+        for(const k in g)if(['sections','stay','full','host','open','close'].indexOf(k)<0)
+          return 'A group takes sections, stay, full, host, open and close — "'+k+'" is none of them';
         for(const k of ['stay','full'])if(g[k]!==undefined&&typeof g[k]!=='boolean')return 'group "'+k+'" is true or false';
+        if(g.host!==undefined&&!(Number.isInteger(g.host)&&g.host>=0&&g.host<RMT_GROUP_HOSTS))
+          return 'group "host" is the host slot it switches to, as switch_host: numbers it: 0-'+(RMT_GROUP_HOSTS-1);
+        for(const k of ['open','close'])if(g[k]!==undefined&&!groupHook(g[k]))
+          return 'group "'+k+'" names a key whose Host Action runs as the group '+(k==='open'?'opens':'shuts')+
+                 ', such as "spare12" — not a group key, nor one the page keeps to itself';
         if(!Array.isArray(g.sections)||!g.sections.length)
           return 'Group "'+n+'" needs sections, as a style has: {"sections": [["row","mute"]]}';
       }

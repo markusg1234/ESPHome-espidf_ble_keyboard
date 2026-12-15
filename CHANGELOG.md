@@ -27,6 +27,10 @@ web control page shows the matching version badge.
 - **Stopping a macro.** `stop:<macro name>` ends a macro that is running, waiting its turn or
   repeating, and `stop:all` stops everything that runs; a stop pressed while a macro runs no
   longer waits behind it. The web page has a Stop button while anything runs.
+- **Groups that visit another host, or run anything.** A group of keys can switch the keyboard
+  to another host while it is open and back when it shuts, with keys pressed during the reconnect
+  waiting for it, and can run a key of your choice as it opens and as it shuts. The remote keeps
+  its style meanwhile, and the style builder sets all of it.
 
 ## v1.23.0 — 2026-12-13
 
