@@ -1486,6 +1486,11 @@ class EspidfBleKeyboard : public Component
   // The host whose Host Action is running under host_action:N: — the page a key
   // was pressed on, when that is not the active host. -1 otherwise. Per task.
   static inline thread_local int8_t page_slot_ctx_{-1};
+  // What again: runs: the macro the step is in (its name, while it runs), else
+  // the press its chain started from. Per task, as page_slot_ctx_ is.
+  static inline thread_local const std::string *again_macro_{nullptr};
+  static inline thread_local const std::string *again_press_{nullptr};
+  void run_again_(const std::string &step);   // again:[<name>:]<time>
   void run_after_(const std::string &action);
   void drop_timer_(uint8_t i);
   void timers_loop_();

@@ -357,6 +357,10 @@ button:
     action: "once:20h:phone:(delay:750 | ok)"   # again after 20 h, or once the phone source turns on again
   - platform: espidf_ble_keyboard
     keyboard_id: my_keyboard
+    name: "Click Every 30 s"
+    action: "left_click | again:clicker:30s"   # runs again every 30 s, as if pressed; after:clicker:cancel stops it
+  - platform: espidf_ble_keyboard
+    keyboard_id: my_keyboard
     name: "Type Without Caps Lock"
     action: "caps_lock:off | string:Hello World"
   - platform: espidf_ble_keyboard

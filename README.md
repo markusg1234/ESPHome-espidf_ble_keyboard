@@ -691,6 +691,7 @@ espidf_ble_keyboard:
 | `"delay:N"` | Pause for N milliseconds (max 10000). Used between steps in multi-step macros. For longer, `after:`. |
 | `"after:<time>:<action>"` | Run `<action>` later, without holding up other keys — `after:30m:remote_power`. The time is seconds, or `90s`, `30m`, `2h`, `1h30m`, up to 24 days. Set again, it starts over. See [Running an action later](#running-an-action-later). |
 | `"after:<name>:<time>:<action>"` / `"after:<name>:cancel"` / `"after:cancel"` | A named timer, which the same name replaces; cancel that one, or every timer. |
+| `"again:<time>"` / `"again:<name>:<time>"` | Run the macro this step is in again after `<time>`, as if it were pressed then. Each run sets it again, so it repeats until `after:cancel`, or `after:<name>:cancel` for a named one. See [Running a macro again](#running-a-macro-again). |
 | `"repeat:N:<action>"` | Run `<action>` N times (max 1000). Put it at the start of a macro to repeat the whole sequence, e.g. `repeat:3:combo:0:40 \| delay:200`. |
 | `"send_custom_text"` | Send the first linked text entity's content. Requires `custom_text_id` in config. |
 | `"send_custom_text:N"` | Send the Nth linked text entity (0-based). E.g. `send_custom_text:1` for the second. |
@@ -1692,6 +1693,7 @@ The panel is a deliberate 16 characters wide, so it sits inside the 280px body a
 | `"to:<name>:<action>"` | Run an action on this keyboard with its keys sent to a [linked keyboard](#linking-a-second-keyboard) — `to:bedroom:macro:Netflix`. What a tab driving that keyboard sends for a macro. |
 | `"wait:connected"` | Hold a macro until the active host is ready for keys, up to 10 s (`wait:connected:N` for N ms). |
 | `"after:<time>:<action>"` | Run an action later without holding up other keys — `after:30m:remote_power`. Named, `after:sleep:30m:…` replaces the timer of that name and `after:sleep:cancel` cancels it. See [Running an action later](#running-an-action-later). |
+| `"again:<time>"` | Run the macro this step is in again after `<time>`, as a press then, so it repeats until cancelled — `again:30s`. See [Running a macro again](#running-a-macro-again). |
 | `"forget_host:N"` | Remove the bond for host slot N (0–9). Clears the stored address and removes the BLE bond from the ESP32. If the forgotten host is currently connected, it is disconnected. |
 | `"advertise:N:on"` / `":off"` / `":toggle"` | Turn host slot N's Bluetooth on or off, as the Host Actions tick does; without N, the active host's. Off on the active host disconnects it. See [A Slot That Never Advertises](#a-slot-that-never-advertises). |
 | `"press_button:<object_id>"` | Press another ESPHome button — e.g. `press_button:samsung_43_m70f_wol`. See [Pressing other ESPHome buttons](#pressing-other-esphome-buttons). |
@@ -2047,6 +2049,20 @@ A TV-style sleep key, a step further each press, as a Host Action:
 ```
 alternate: lcd:Sleep 30 | after:sleep:30m:remote_power || lcd:Sleep 60 | after:sleep:60m:remote_power || lcd:Sleep off | after:sleep:cancel
 ```
+
+## Running a Macro Again
+
+`again:` runs the macro it is in again after a while, as if you had pressed it then. Each run sets it again, so one press keeps it going. A macro that clicks a spot on the PC every 30 seconds, from whichever host you are on:
+
+```
+switch_host:0 | wait:connected | mouse_abs_save | mouse_goto:4394:42 | left_click | mouse_abs_restore | switch_host:back | again:30s
+```
+
+- **Like a press, not like `after:`.** It runs on the host active at that moment, not the one it was set on, so a macro that needs one host switches there itself, as this one does.
+- **Anywhere in the macro.** It takes only its own step. Put it last for 30 seconds between runs, or first for runs that start 30 seconds apart.
+- **Outside a macro** (a Host Action, a button), the whole press runs again.
+- **Stopping it:** `after:cancel`, a click on the timer next to the web page's connection badge, or a restart. Give it a name, `again:pc:30s`, to stop just that one with `after:pc:cancel`. A start/stop key: `alternate: macro:PC click || after:pc:cancel`.
+- **One round at a time.** Pressing the macro while it repeats starts the wait over rather than starting a second round. It uses one of the eight [timers](#running-an-action-later).
 
 ## Running a Step Once in a While
 

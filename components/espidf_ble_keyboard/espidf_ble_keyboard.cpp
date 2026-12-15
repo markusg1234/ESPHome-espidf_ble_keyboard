@@ -5873,6 +5873,63 @@ __attribute__((noinline)) void EspidfBleKeyboard::run_after_(const std::string &
              (unsigned) (ms / 1000), (int) slot);
 }
 
+// again:[<name>:]<time> — the macro this step is in, run again after <time> as if
+// it were pressed then: on whichever host is active, not the one it was set on,
+// as a macro that visits a host does its own switching. Outside a macro, the
+// press its chain started from. A step, not the rest of the string, so it can go
+// anywhere: first, and the runs start <time> apart; last, and <time> passes
+// between them. Each run sets it again, so it repeats until after:cancel,
+// after:<name>:cancel or a restart. A timer in after:'s table, for no host, and
+// replaced as after:'s are: by its name, or unnamed by the same action, so the
+// macro pressed while it repeats never starts a second round.
+__attribute__((noinline)) void EspidfBleKeyboard::run_again_(const std::string &step) {
+    if (timer_mutex_ == nullptr) return;
+    std::string name;
+    uint32_t ms = 0;
+    if (!split_again(step.substr(6), name, ms)) {
+        ESP_LOGW(TAG, "%s: again:<time> or again:<name>:<time>, with a time such as 30s, 5m or 1h", step.c_str());
+        return;
+    }
+    std::string todo;
+    if (again_macro_ != nullptr) {
+        todo = "macro:" + *again_macro_;
+#ifdef USE_BLE_KB_PEERS
+        // In a to: run, as after: sets it: its keys still go to the linked keyboard.
+        if (redirecting_()) todo = "to:" + peers_[out_peer_].name + ":" + todo;
+#endif
+    } else if (again_press_ != nullptr) {
+        todo = again_press_action(*again_press_, TIMER_JOB);
+    }
+    if (todo.empty()) {
+        ESP_LOGW(TAG, "%s: nothing to run again; put it in a macro with the steps it repeats", step.c_str());
+        return;
+    }
+    xSemaphoreTake(timer_mutex_, portMAX_DELAY);
+    int at = -1;
+    for (uint8_t i = 0; i < timer_count_ && at < 0; i++) {
+        if (name.empty() ? (timers_[i].name[0] == '\0' && timers_[i].slot == -1 && timers_[i].action == todo)
+                         : strcmp(timers_[i].name, name.c_str()) == 0)
+            at = i;
+    }
+    const bool replaced = at >= 0;
+    if (at < 0 && timer_count_ < MAX_TIMERS) at = timer_count_++;
+    if (at >= 0) {
+        Timer &t = timers_[at];
+        snprintf(t.name, sizeof(t.name), "%s", name.c_str());
+        t.due_ms = millis() + ms;
+        t.slot = -1;
+        t.action = todo;
+    }
+    xSemaphoreGive(timer_mutex_);
+    if (at < 0) {
+        ESP_LOGW(TAG, "Timers: all %u in use; not set: %s", (unsigned) MAX_TIMERS, step.c_str());
+        return;
+    }
+    timers_changed_.store(true);
+    ESP_LOGI(TAG, "Again%s%s %s: %s in %u s", name.empty() ? "" : " '", name.empty() ? "" : (name + "'").c_str(),
+             replaced ? "restarted" : "set", todo.c_str(), (unsigned) (ms / 1000));
+}
+
 // Under timer_mutex_: the table stays packed, its last entry taking the gap, and
 // the action's memory goes back to the heap.
 void EspidfBleKeyboard::drop_timer_(uint8_t i) {
@@ -6141,6 +6198,8 @@ void EspidfBleKeyboard::execute_action(const std::string &action) {
     // takes, and the task watchdog reboots the device after five seconds of that.
     // Every step feeds it, as do delay: and the waits.
     if (xTaskGetCurrentTaskHandle() == loop_task_) App.feed_wdt();
+    // The press this chain started from, for an again: step in it (run_again_).
+    if (action_depth_ == 1) again_press_ = &action;
 
     // A timer firing (timers_loop_): not a press, so never a panel's @last.
     if (!action.empty() && action[0] == TIMER_JOB) { run_timer_job_(action); return; }
@@ -6150,6 +6209,9 @@ void EspidfBleKeyboard::execute_action(const std::string &action) {
     // of the string is what runs then; and before anything a to: run gathers, so
     // the timer itself is what carries its keys to the linked keyboard.
     if (action.rfind("after:", 0) == 0) { run_after_(action); return; }
+    // This macro again later. With after:, so a to: run never gathers it for the
+    // linked keyboard; but one step only, as it never takes the rest of a string.
+    if (action.rfind("again:", 0) == 0 && action.find('|') == std::string::npos) { run_again_(action); return; }
 
     // Remember the outermost press, for the @last and @station panel values.
     // Depth 1 here because the guard above has already counted this call: any
@@ -6672,7 +6734,10 @@ bool EspidfBleKeyboard::run_macro_by_name_(const std::string &name) {
     for (const auto &m : macros_) {
         if (m.name != name) continue;
         macro_depth_++;
+        const std::string *outer_macro = again_macro_;   // what an again: step in it runs
+        again_macro_ = &name;
         execute_action(m.action);
+        again_macro_ = outer_macro;
         macro_depth_--;
         return true;
     }

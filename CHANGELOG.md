@@ -18,6 +18,8 @@ web control page shows the matching version badge.
   cursor really is, the monitor layout, the volume and the app in front. A move to an exact spot
   goes straight there and lands on it without calibrating, the Position Finder follows the real
   cursor, and panels, pots and `if:` can use the PC's volume and app.
+- **A macro that repeats itself.** `again:30s` in a macro runs it again 30 seconds later, as
+  if pressed then, so one press keeps it going until its timer is cancelled.
 
 ## v1.23.0 — 2026-12-13
 

@@ -1,5 +1,5 @@
-// The parts of the once: step, and the time format it shares with after:, that
-// need nothing from ESPHome: a test built for a PC includes this file as it is
+// The parts of the once: and again: steps, and the time format they share with
+// after:, that need nothing from ESPHome: a test built for a PC includes this file as it is
 // (local/once-host).
 #pragma once
 
@@ -55,6 +55,43 @@ inline std::string once_trim(const std::string &s) {
   if (b == std::string::npos)
     return std::string();
   return s.substr(b, s.find_last_not_of(" \t") - b + 1);
+}
+
+// again:[<name>:]<time>, given what follows "again:". The name is an after:
+// timer's: a letter, then letters, digits or _, at most 15, any case, returned
+// in lower case. False for anything else, a time after:'s rules refuse included.
+inline bool split_again(const std::string &body, std::string &name, uint32_t &ms) {
+  name.clear();
+  const size_t c = body.find(':');
+  if (c != std::string::npos) {
+    const std::string n = once_trim(body.substr(0, c));
+    if (n.empty() || n.size() > 15 || !((n[0] >= 'a' && n[0] <= 'z') || (n[0] >= 'A' && n[0] <= 'Z')))
+      return false;
+    for (char ch : n) {
+      if (ch >= 'A' && ch <= 'Z')
+        ch = (char) (ch - 'A' + 'a');
+      if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_'))
+        return false;
+      name += ch;
+    }
+  }
+  return parse_after_time(once_trim(c == std::string::npos ? body : body.substr(c + 1)), ms);
+}
+
+// What again: runs outside a macro: the press its chain started from. A fired
+// timer's press is "<job><slot>:<action>" on the action queue, and its action is
+// what was pressed. Empty when nothing is left, or when the press was the again:
+// step alone, which would only set itself again.
+inline std::string again_press_action(const std::string &press, char timer_job) {
+  std::string a = press;
+  if (!a.empty() && a[0] == timer_job) {
+    const size_t c = a.find(':');
+    a = c == std::string::npos ? std::string() : a.substr(c + 1);
+  }
+  a = once_trim(a);
+  if (a.rfind("again:", 0) == 0 && a.find('|') == std::string::npos)
+    return std::string();
+  return a;
 }
 
 // once:<time>:[<source>:]<action>, or once:<source>:<action> with no time,
