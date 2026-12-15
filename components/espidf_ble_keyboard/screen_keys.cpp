@@ -636,6 +636,8 @@ __attribute__((noinline)) void EspidfBleKeyboard::skb_spell_(const std::string &
   unsigned spelled = 0, skipped = 0;
   size_t i = 0;
   while (i < text.size()) {
+    if (stopping_())  // stop:all reached the spelling
+      break;
     const uint32_t cp = sk_utf8(text, i);
     if (cp == '\n' || cp == '\r' || cp == '\t')
       continue;

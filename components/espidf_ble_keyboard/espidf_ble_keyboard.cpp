@@ -3397,6 +3397,7 @@ void EspidfBleKeyboard::setup() {
     s_bond_list_lock = xSemaphoreCreateMutexStatic(&s_bond_list_lock_buf);
     type_mutex_ = xSemaphoreCreateMutex();
     timer_mutex_ = xSemaphoreCreateMutex();
+    stop_mutex_ = xSemaphoreCreateMutex();
     skb_mutex_ = xSemaphoreCreateMutex();
 #ifdef USE_BLE_KB_PRESENCE
     s_scan_lock = xSemaphoreCreateMutex();  // before anything can advertise
@@ -4202,6 +4203,7 @@ void EspidfBleKeyboard::wait_typed_() {
         } else {
             vTaskDelay(pdMS_TO_TICKS(20));
         }
+        if (stopping_()) return;   // stop: reached this chain, and dropped the rest
         left = typing_left();
     }
 }
@@ -5665,6 +5667,7 @@ bool EspidfBleKeyboard::wait_host_ready_(uint32_t timeout_ms) {
     while (millis() - start < timeout_ms) {
         vTaskDelay(pdMS_TO_TICKS(50));
         if (on_loop) App.feed_wdt();
+        if (stopping_()) return false;   // stop: reached the chain waiting here
         if (ready()) {
             // A host subscribes to its reports straight after encryption, and
             // keys sent in that gap are dropped.
@@ -5736,6 +5739,7 @@ void EspidfBleKeyboard::sleep_ms_(uint32_t ms) {
 __attribute__((noinline)) void EspidfBleKeyboard::run_steps_(const std::string &action) {
     size_t start = 0;
     while (start < action.size()) {
+        if (stopping_()) return;   // stop: reached this chain (run_stop_)
         // At the next '|' — or, for a once: step with its action in brackets,
         // the first '|' after the group (once_step_end).
         const size_t end = once_step_end(action, start);
@@ -5861,6 +5865,7 @@ __attribute__((noinline)) void EspidfBleKeyboard::run_after_(const std::string &
         t.due_ms = millis() + ms;
         t.slot = slot;
         t.action = todo;
+        t.again = false;
     }
     xSemaphoreGive(timer_mutex_);
     if (at < 0) {
@@ -5919,6 +5924,7 @@ __attribute__((noinline)) void EspidfBleKeyboard::run_again_(const std::string &
         t.due_ms = millis() + ms;
         t.slot = -1;
         t.action = todo;
+        t.again = true;   // a repeat, which stop: ends
     }
     xSemaphoreGive(timer_mutex_);
     if (at < 0) {
@@ -5928,6 +5934,190 @@ __attribute__((noinline)) void EspidfBleKeyboard::run_again_(const std::string &
     timers_changed_.store(true);
     ESP_LOGI(TAG, "Again%s%s %s: %s in %u s", name.empty() ? "" : " '", name.empty() ? "" : (name + "'").c_str(),
              replaced ? "restarted" : "set", todo.c_str(), (unsigned) (ms / 1000));
+}
+
+// ── stop: ────────────────────────────────────────────────────────
+// stop:<macro name> and stop:all. A stop is asked for once, in the book
+// (stop_book.h); each chain looks at it between its steps and in its waits
+// (stopping_), and ends the frames it reaches. Presses still queued and repeats
+// still to come are taken out here, by whoever asks.
+
+// A frame of this task's chain: the chain's own (no name, and the press it began
+// with, which may be a macro's text) or a macro's. Its number, for stop_pop_;
+// 0xFF when there is no room, which no stop then reaches.
+uint8_t EspidfBleKeyboard::stop_push_(const std::string *name, const std::string *press) {
+    StopTask &st = stop_task_();
+    if (st.depth >= MAX_STOP_FRAMES) return 0xFF;
+    if (st.depth == 0) {
+        st.cut = -1;
+        st.seen = stop_gen_.load();
+    }
+    st.frames[st.depth] = {name, press, stop_gen_.load()};
+    return st.depth++;
+}
+
+// The frame is done. If it was the one a stop reached, what called it carries on.
+void EspidfBleKeyboard::stop_pop_(uint8_t frame) {
+    StopTask &st = stop_task_();
+    if (frame == 0xFF || frame >= st.depth) return;
+    st.depth = frame;
+    if (st.cut >= (int8_t) frame) st.cut = -1;
+}
+
+bool EspidfBleKeyboard::stopping_() {
+    StopTask &st = stop_task_();
+    if (st.cut >= 0) return true;
+    const uint32_t g = stop_gen_.load();
+    if (g == st.seen) return false;   // nothing asked for since the last look
+    st.seen = g;
+    if (st.depth == 0 || stop_mutex_ == nullptr) return false;
+    int cut = -1;
+    std::string by;
+    xSemaphoreTake(stop_mutex_, portMAX_DELAY);
+    for (uint8_t i = 0; i < st.depth && cut < 0; i++) {
+        if (stop_book_.stopped(st.frames[i].name, st.frames[i].press, st.frames[i].gen, TIMER_JOB, &by)) cut = i;
+    }
+    xSemaphoreGive(stop_mutex_);
+    if (cut < 0) return false;
+    st.cut = (int8_t) cut;
+    if (by == "all") ESP_LOGI(TAG, "Stopped by stop:all");
+    else ESP_LOGI(TAG, "Stopped macro '%s'", by.c_str());
+    // Nothing it held stays held, and nothing it queued to type goes out.
+    release_held();
+    drop_typing_("stopped");
+    return true;
+}
+
+// delay:, as sleep_ms_ but woken by a stop: the action task sleeps on its
+// notification, which run_stop_ gives; the loop and the web task in slices.
+void EspidfBleKeyboard::stop_sleep_(uint32_t ms) {
+    const bool on_action = action_task_ != nullptr && xTaskGetCurrentTaskHandle() == action_task_;
+    const uint32_t start = millis();
+    while (!stopping_()) {
+        const uint32_t done = millis() - start;
+        if (done >= ms) return;
+        const uint32_t left = ms - done;
+        if (on_action) ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(left) > 0 ? pdMS_TO_TICKS(left) : 1);
+        else sleep_ms_(left > 100 ? 100 : left);
+    }
+}
+
+std::string EspidfBleKeyboard::stop_lead_(const std::string &action) {
+    if (action.empty()) return std::string();
+    if (action[0] == TIMER_JOB) {   // a fired timer: what it runs
+        const size_t c = action.find(':');
+        return c == std::string::npos ? std::string() : stop_lead_(action.substr(c + 1));
+    }
+    if ((unsigned char) action[0] < 0x20) return std::string();   // a job of another kind
+    return leading_stop(
+        action,
+        [this](const std::string &name, std::string &out) {
+            for (const auto &m : macros_) {
+                if (m.name != name) continue;
+                out = m.action;
+                return true;
+            }
+            return false;
+        },
+        [this](int slot, const std::string &name, std::string &out) {
+            const std::string *o = find_override_(slot < 0 ? active_slot_ : (uint8_t) slot, name);
+            if (o == nullptr) return false;
+            out = *o;
+            return true;
+        });
+}
+
+// stop:<macro name> or stop:all. In order: the queue, so a press picked up while
+// it is gone through still began before the stop and is caught by it; the
+// repeats; then the book, which every running chain looks at. The chain that
+// asked is never stopped by it, so stop:all | macro:<name> hands over.
+__attribute__((noinline)) void EspidfBleKeyboard::run_stop_(const std::string &step) {
+    StopTask &st = stop_task_();
+    if (st.skip) {   // run already, when its press was queued
+        st.skip = false;
+        return;
+    }
+    const std::string name = stop_name_after(step, 5);
+    if (name.empty()) {
+        ESP_LOGW(TAG, "stop: needs a macro's name, or all");
+        return;
+    }
+    const bool all = name == "all";
+    // Its text too: a macro pressed on the web page's macro buttons, or run by
+    // its number, runs as that rather than as macro:<name>.
+    std::string body;
+    if (!all) {
+        bool known = false;
+        for (const auto &m : macros_) {
+            if (m.name != name) continue;
+            known = true;
+            body = m.action;
+        }
+        if (!known) ESP_LOGW(TAG, "%s: no macro of that name; stopping what runs it anyway", step.c_str());
+    }
+    auto its_job = [&](const std::string &j) {
+        return job_runs_macro(j, name, TIMER_JOB) || press_is_body(j, body, TIMER_JOB);
+    };
+    unsigned dropped = 0, repeats = 0;
+    if (action_queue_ != nullptr) {
+        std::vector<std::string *> keep;
+        std::string *job = nullptr;
+        while (xQueueReceive(action_queue_, &job, 0) == pdTRUE) {
+            if (job == nullptr) continue;
+            const bool its = all || its_job(*job) ||
+                             (job->size() > 1 && (*job)[0] == STOP_DONE_JOB && its_job(job->substr(1)));
+            if (!its) {
+                keep.push_back(job);
+                continue;
+            }
+            if ((*job)[0] == SPELL_JOB) skb_job_.store(false);   // so the next text queues one again
+            delete job;
+            dropped++;
+        }
+        for (auto *k : keep) {
+            if (xQueueSend(action_queue_, &k, 0) != pdTRUE) delete k;   // never: their room was just made
+        }
+    }
+    if (timer_mutex_ != nullptr) {
+        xSemaphoreTake(timer_mutex_, portMAX_DELAY);
+        for (uint8_t i = 0; i < timer_count_;) {
+            if (timers_[i].again && (all || its_job(timers_[i].action))) {
+                drop_timer_(i);
+                repeats++;
+            } else {
+                i++;
+            }
+        }
+        xSemaphoreGive(timer_mutex_);
+        if (repeats > 0) timers_changed_.store(true);
+    }
+    if (stop_mutex_ == nullptr) return;
+    xSemaphoreTake(stop_mutex_, portMAX_DELAY);
+    const uint32_t g = all ? stop_book_.request_all() : stop_book_.request_named(name, press_hash(body, TIMER_JOB));
+    xSemaphoreGive(stop_mutex_);
+    stop_gen_.store(g);
+    for (uint8_t i = 0; i < st.depth; i++) st.frames[i].gen = g;   // not the chain that asked
+    st.seen = g;
+    // A chain in a delay: on the action task wakes to see it.
+    if (action_task_ != nullptr && xTaskGetCurrentTaskHandle() != action_task_) xTaskNotifyGive(action_task_);
+    if (all) {
+        drop_typing_("stop:all");
+        release_held();
+        if (skb_mutex_ != nullptr) {
+            xSemaphoreTake(skb_mutex_, portMAX_DELAY);
+            skb_text_.clear();
+            xSemaphoreGive(skb_mutex_);
+        }
+    }
+    ESP_LOGI(TAG, "%s: %u queued press%s dropped, %u repeat%s cancelled; anything running it ends at its next step",
+             step.c_str(), dropped, dropped == 1 ? "" : "es", repeats, repeats == 1 ? "" : "s");
+}
+
+uint32_t EspidfBleKeyboard::busy() const {
+    uint32_t n = chains_running_.load();
+    if (action_queue_ != nullptr) n += (uint32_t) uxQueueMessagesWaiting(action_queue_);
+    if (type_busy_.load()) n++;
+    return n;
 }
 
 // Under timer_mutex_: the table stays packed, its last entry taking the gap, and
@@ -6007,6 +6197,7 @@ void EspidfBleKeyboard::timers_loop_() {
             t.due_ms = now + 1000;
             t.slot = (int8_t) atoi(jobs[j].c_str() + 1);
             t.action = jobs[j].substr(sep + 1);
+            t.again = false;
             if (1000 < soonest) soonest = 1000;
         }
         xSemaphoreGive(timer_mutex_);
@@ -6098,6 +6289,11 @@ void EspidfBleKeyboard::action_task_entry_(void *arg) {
 #endif
     while (true) {
         if (xQueueReceive(self->action_queue_, &job, wait) == pdTRUE && job != nullptr) {
+            // Its first stop: ran when it was queued (queue_action).
+            if (!job->empty() && (*job)[0] == STOP_DONE_JOB) {
+                job->erase(0, 1);
+                self->stop_task_().skip = true;
+            }
 #ifdef USE_BLE_KB_PEERS
             // A keyboard or mouse request for a peer is not an action string at
             // all, and a merged run of one key goes straight to the peer too:
@@ -6109,6 +6305,7 @@ void EspidfBleKeyboard::action_task_entry_(void *arg) {
             else
 #endif
             self->execute_action(*job);
+            self->stop_task_().skip = false;   // for a job that ran no chain (a peer's)
             delete job;
             job = nullptr;
         }
@@ -6128,6 +6325,23 @@ void EspidfBleKeyboard::queue_macro_index_(int32_t index) {
 }
 
 bool EspidfBleKeyboard::queue_action(const std::string &action) {
+    // A press that starts with a stop: runs that stop now, on the task it came
+    // in on, never behind what it is meant to stop. The rest of it is queued
+    // marked, so the chain skips the stop it starts with (StopTask::skip).
+    if (!action.empty() && action[0] != STOP_DONE_JOB) {
+        const std::string stop = stop_lead_(action);
+        if (!stop.empty()) {
+            run_stop_(stop);
+            if (once_trim(action) == stop) return true;
+            if (action_queue_ == nullptr) {
+                stop_task_().skip = true;
+                execute_action(action);
+                stop_task_().skip = false;
+                return true;
+            }
+            return queue_action(std::string(1, STOP_DONE_JOB) + action);
+        }
+    }
     // No task means setup() could not create one; running inline is what this
     // did before, and a working button on a thin stack beats no button at all.
     if (action_queue_ == nullptr) {
@@ -6181,6 +6395,10 @@ void EspidfBleKeyboard::execute_action(const std::string &action) {
         // deeply the switch was nested — and only once no task is running one.
         ~DepthGuard() {
             if (--depth != 0) return;
+            EspidfBleKeyboard::StopTask &st = kb->stop_task_();   // the chain's stop frames
+            st.depth = 0;
+            st.cut = -1;
+            st.skip = false;
             kb->report_action_stack_();
             if (kb->chains_running_.fetch_sub(1) == 1) kb->release_style_hold_();
         }
@@ -6200,6 +6418,10 @@ void EspidfBleKeyboard::execute_action(const std::string &action) {
     if (xTaskGetCurrentTaskHandle() == loop_task_) App.feed_wdt();
     // The press this chain started from, for an again: step in it (run_again_).
     if (action_depth_ == 1) again_press_ = &action;
+    // stop: (run_stop_). The chain's own frame begins with it; inside a stopped
+    // frame nothing more runs, down to the frame that was stopped.
+    if (action_depth_ == 1) stop_push_(nullptr, &action);
+    else if (stopping_()) return;
 
     // A timer firing (timers_loop_): not a press, so never a panel's @last.
     if (!action.empty() && action[0] == TIMER_JOB) { run_timer_job_(action); return; }
@@ -6212,6 +6434,9 @@ void EspidfBleKeyboard::execute_action(const std::string &action) {
     // This macro again later. With after:, so a to: run never gathers it for the
     // linked keyboard; but one step only, as it never takes the rest of a string.
     if (action.rfind("again:", 0) == 0 && action.find('|') == std::string::npos) { run_again_(action); return; }
+    // Stop a macro, or every one. Here with again:, so a to: run keeps it on this
+    // keyboard. One step only, as again: is.
+    if (action.rfind("stop:", 0) == 0 && action.find('|') == std::string::npos) { run_stop_(action); return; }
 
     // Remember the outermost press, for the @last and @station panel values.
     // Depth 1 here because the guard above has already counted this call: any
@@ -6317,7 +6542,7 @@ void EspidfBleKeyboard::execute_action(const std::string &action) {
     if (action.find("delay:") == 0) {
         int ms = 0;
         if (sscanf(action.c_str(), "delay:%i", &ms) == 1 && ms > 0 && ms <= 10000)
-            sleep_ms_((uint32_t) ms);
+            stop_sleep_((uint32_t) ms);
         else if (ms > 10000)
             ESP_LOGW(TAG, "%s skipped: delay max 10000 ms; use after:<time>:<action>", action.c_str());
         return;
@@ -6741,7 +6966,9 @@ bool EspidfBleKeyboard::run_macro_by_name_(const std::string &name) {
         macro_depth_++;
         const std::string *outer_macro = again_macro_;   // what an again: step in it runs
         again_macro_ = &name;
+        const uint8_t stop_frame = stop_push_(&name);    // what a stop:<name> reaches
         execute_action(m.action);
+        stop_pop_(stop_frame);
         again_macro_ = outer_macro;
         macro_depth_--;
         return true;

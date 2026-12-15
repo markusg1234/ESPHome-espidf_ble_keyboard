@@ -42,6 +42,7 @@ struct sockaddr_in;
 #include "web_control.h"
 #endif
 #include "once_gate.h"
+#include "stop_book.h"
 
 #ifdef USE_BLE_KB_PEERS
 struct mdns_search_once_s;  // a linked keyboard's .local lookup, from mdns.h
@@ -1095,6 +1096,9 @@ class EspidfBleKeyboard : public Component
   /// Pending timers for /status, `[["name",seconds,slot],…]`, soonest first.
   void append_timers_json(std::string &out);
   uint8_t timer_count() const { return timer_count_; }
+  /// What a stop:all would stop, for /status: chains running, presses queued,
+  /// and 1 while text is still being typed.
+  uint32_t busy() const;
   /// Optional text sensor carrying the panel values to the Lovelace card, cut
   /// to what a Home Assistant state holds — the same reason the hidden, hold and
   /// repeat lists travel as sensors: a dashboard on https cannot fetch this
@@ -1472,6 +1476,7 @@ class EspidfBleKeyboard : public Component
     uint32_t due_ms;
     int8_t slot;    // the host it was set on; -1 for none, a to: run's
     std::string action;
+    bool again{false};  // set by again: — a macro's repeat, which stop: ends
   };
   static const uint8_t MAX_TIMERS = 8;
   Timer timers_[MAX_TIMERS]{};
@@ -1483,6 +1488,9 @@ class EspidfBleKeyboard : public Component
   // Fired timers ride the action queue as "\x1E<slot>:<action>" — a control
   // character no action string starts with, as PEER_JOB is.
   static const char TIMER_JOB = '\x1E';
+  // A press whose first step was a stop already run when it was queued
+  // (queue_action): the chain skips that one stop: step (StopTask::skip).
+  static const char STOP_DONE_JOB = '\x1C';
   // The host whose Host Action is running under host_action:N: — the page a key
   // was pressed on, when that is not the active host. -1 otherwise. Per task.
   static inline thread_local int8_t page_slot_ctx_{-1};
@@ -2002,6 +2010,49 @@ class EspidfBleKeyboard : public Component
   // task's stack is its own.
   static const uint8_t MAX_ACTION_DEPTH = 8;
   static inline thread_local uint8_t action_depth_{0};
+  // stop:<macro> and stop:all (run_stop_, stop_book.h). The book is shared, under
+  // stop_mutex_; stop_gen_ follows its count, so a chain's check is one load.
+  StopBook stop_book_;
+  SemaphoreHandle_t stop_mutex_{nullptr};
+  std::atomic<uint32_t> stop_gen_{0};
+  // Per task that runs chains: the running chain's frames — its own, and one for
+  // each macro inside it — each with the count it began at; the one being
+  // unwound once a stop has reached it; the stop step to skip once, run already
+  // when its press was queued; and the count it last looked at. Kept here, one
+  // set for the action task, one for the main loop and one for any other (the
+  // web task, only when the action task could not start), rather than
+  // thread_local: every task's stack carries the thread-locals, and these would
+  // take some 60 bytes from each.
+  struct StopFrame {
+    const std::string *name;   // nullptr: the chain's own frame
+    const std::string *press;  // the chain's own frame: what was pressed
+    uint32_t gen;
+  };
+  static const uint8_t MAX_STOP_FRAMES = MAX_MACRO_DEPTH + 2;
+  struct StopTask {
+    StopFrame frames[MAX_STOP_FRAMES]{};
+    uint8_t depth{0};
+    int8_t cut{-1};
+    bool skip{false};
+    uint32_t seen{0};
+  };
+  StopTask stop_tasks_[3];
+  StopTask &stop_task_() {
+    const TaskHandle_t t = xTaskGetCurrentTaskHandle();
+    return stop_tasks_[t == action_task_ ? 0 : t == loop_task_ ? 1 : 2];
+  }
+  /// True from when a stop reaches a frame of this task's chain until that frame
+  /// has unwound; lets go of held keys and drops untyped text as it does.
+  bool stopping_();
+  uint8_t stop_push_(const std::string *name, const std::string *press = nullptr);
+  void stop_pop_(uint8_t frame);
+  void run_stop_(const std::string &step);
+  /// The stop: step a press runs first, or "": leading_stop with this keyboard's
+  /// macros and Host Actions, a fired timer's action included.
+  std::string stop_lead_(const std::string &action);
+  /// delay:, woken by a stop: on a task notification on the action task, in
+  /// slices elsewhere.
+  void stop_sleep_(uint32_t ms);
 };
 
 class EspidfBleKeyboardButton : public button::Button, public Component {

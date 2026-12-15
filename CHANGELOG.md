@@ -24,6 +24,9 @@ web control page shows the matching version badge.
   window.
 - **A macro that repeats itself.** `again:30s` in a macro runs it again 30 seconds later, as
   if pressed then, so one press keeps it going until its timer is cancelled.
+- **Stopping a macro.** `stop:<macro name>` ends a macro that is running, waiting its turn or
+  repeating, and `stop:all` stops everything that runs; a stop pressed while a macro runs no
+  longer waits behind it. The web page has a Stop button while anything runs.
 
 ## v1.23.0 — 2026-12-13
 

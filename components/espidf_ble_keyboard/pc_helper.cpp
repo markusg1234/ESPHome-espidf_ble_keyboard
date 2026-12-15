@@ -519,6 +519,7 @@ void EspidfBleKeyboard::run_pc_click_(const std::string &args) {
     const uint32_t start = millis();
     while (millis() - start < 3000) {
         sleep_ms_(10);
+        if (stopping_()) return;   // stop: reached the chain waiting here
         pc_helper_poll_();
         bool done = false;
         if (xSemaphoreTake(pc_helper_mutex_, pdMS_TO_TICKS(20)) == pdTRUE) {

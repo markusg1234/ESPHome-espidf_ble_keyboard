@@ -361,6 +361,10 @@ button:
     action: "left_click | again:clicker:30s"   # runs again every 30 s, as if pressed; after:clicker:cancel stops it
   - platform: espidf_ble_keyboard
     keyboard_id: my_keyboard
+    name: "Stop All Macros"
+    action: "stop:all"   # or stop:<macro name> for one: running, waiting its turn or repeating
+  - platform: espidf_ble_keyboard
+    keyboard_id: my_keyboard
     name: "Look at a PC Spot"
     action: "pc_click:1200:40:look"   # which window the PC Helper would click there; needs pc_helper: and $Clicks in its .bat
   - platform: espidf_ble_keyboard

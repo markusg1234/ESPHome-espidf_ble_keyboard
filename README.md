@@ -693,6 +693,7 @@ espidf_ble_keyboard:
 | `"after:<time>:<action>"` | Run `<action>` later, without holding up other keys — `after:30m:remote_power`. The time is seconds, or `90s`, `30m`, `2h`, `1h30m`, up to 24 days. Set again, it starts over. See [Running an action later](#running-an-action-later). |
 | `"after:<name>:<time>:<action>"` / `"after:<name>:cancel"` / `"after:cancel"` | A named timer, which the same name replaces; cancel that one, or every timer. |
 | `"again:<time>"` / `"again:<name>:<time>"` | Run the macro this step is in again after `<time>`, as if it were pressed then. Each run sets it again, so it repeats until `after:cancel`, or `after:<name>:cancel` for a named one. See [Running a macro again](#running-a-macro-again). |
+| `"stop:<macro name>"` / `"stop:all"` | Stop a macro: it ends at its next step, even in a `delay:`, its presses still waiting are dropped and its `again:` repeat is cancelled. `stop:all` stops every running macro and all that waits behind it. A press that starts with one never waits its turn. See [Stopping a macro](#stopping-a-macro). |
 | `"repeat:N:<action>"` | Run `<action>` N times (max 1000). Put it at the start of a macro to repeat the whole sequence, e.g. `repeat:3:combo:0:40 \| delay:200`. |
 | `"send_custom_text"` | Send the first linked text entity's content. Requires `custom_text_id` in config. |
 | `"send_custom_text:N"` | Send the Nth linked text entity (0-based). E.g. `send_custom_text:1` for the second. |
@@ -1695,6 +1696,7 @@ The panel is a deliberate 16 characters wide, so it sits inside the 280px body a
 | `"wait:connected"` | Hold a macro until the active host is ready for keys, up to 10 s (`wait:connected:N` for N ms). |
 | `"after:<time>:<action>"` | Run an action later without holding up other keys — `after:30m:remote_power`. Named, `after:sleep:30m:…` replaces the timer of that name and `after:sleep:cancel` cancels it. See [Running an action later](#running-an-action-later). |
 | `"again:<time>"` | Run the macro this step is in again after `<time>`, as a press then, so it repeats until cancelled — `again:30s`. See [Running a macro again](#running-a-macro-again). |
+| `"stop:<macro name>"` / `"stop:all"` | Stop that macro wherever it is, running, waiting its turn or repeating, or with `stop:all` everything that runs. See [Stopping a macro](#stopping-a-macro). |
 | `"forget_host:N"` | Remove the bond for host slot N (0–9). Clears the stored address and removes the BLE bond from the ESP32. If the forgotten host is currently connected, it is disconnected. |
 | `"advertise:N:on"` / `":off"` / `":toggle"` | Turn host slot N's Bluetooth on or off, as the Host Actions tick does; without N, the active host's. Off on the active host disconnects it. See [A Slot That Never Advertises](#a-slot-that-never-advertises). |
 | `"press_button:<object_id>"` | Press another ESPHome button — e.g. `press_button:samsung_43_m70f_wol`. See [Pressing other ESPHome buttons](#pressing-other-esphome-buttons). |
@@ -2082,8 +2084,23 @@ With the [PC Helper](#clicking-without-moving-the-cursor) clicking instead, `pc_
 - **Like a press, not like `after:`.** It runs on the host active at that moment, not the one it was set on, so a macro that needs one host switches there itself, as this one does.
 - **Anywhere in the macro.** It takes only its own step. Put it last for 30 seconds between runs, or first for runs that start 30 seconds apart.
 - **Outside a macro** (a Host Action, a button), the whole press runs again.
-- **Stopping it:** `after:cancel`, a click on the timer next to the web page's connection badge, or a restart. Give it a name, `again:pc:30s`, to stop just that one with `after:pc:cancel`. A start/stop key: `alternate: macro:PC click || after:pc:cancel`.
+- **Stopping it:** [`stop:`](#stopping-a-macro) and the macro's name, `stop:PC click`, which also ends a run under way. Or `after:cancel`, a click on the timer next to the web page's connection badge, or a restart. A start/stop key: `alternate: macro:PC click || stop:PC click`.
 - **One round at a time.** Pressing the macro while it repeats starts the wait over rather than starting a second round. It uses one of the eight [timers](#running-an-action-later).
+
+## Stopping a Macro
+
+`stop:<macro name>` stops a macro, and `stop:all` stops every one:
+
+```
+stop:PC click
+```
+
+- **Running now,** it ends at its next step. A `delay:` or `wait:connected` it is waiting in ends at once. Called from another macro, it ends and the other carries on. Any key it was holding is let go, and text it was still typing is dropped. The steps after it don't run, so a macro stopped between `switch_host:` and `switch_host:back` stays on that host.
+- **Waiting its turn,** pressed while something else ran, it is taken out of the queue.
+- **Repeating with `again:`,** the repeat is cancelled. Timers set with `after:` stay; `after:<name>:cancel` cancels those.
+- **`stop:all`** does that to everything that runs, a Host Action or a plain press as well as a macro. It also stops text being typed or spelled on a screen keyboard. The web page shows **■ Stop** beside the connection badge while anything runs or waits its turn; a click on it is a `stop:all`.
+- **It never waits its turn.** Put the stop first in a key, a Host Action or a macro, and it runs the moment it's pressed, ahead of whatever it stops: `stop:all | macro:Movie night` stops everything, then starts the movie.
+- **The macro that stops is never stopped by it.** So `stop:PC click | macro:PC click` restarts a macro, and a macro can end its own repeat with `stop:` and its own name.
 
 ## Running a Step Once in a While
 

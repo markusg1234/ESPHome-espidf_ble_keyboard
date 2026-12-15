@@ -373,6 +373,9 @@ __attribute__((noinline)) static void append_status_json(std::string &json, Espi
   // after: timers still to fire, soonest first: [name, seconds left, host].
   json += ",\"timers\":";
   kb->append_timers_json(json);
+  // What a stop:all would stop: the page's Stop chip shows while it isn't 0.
+  json += ",\"busy\":";
+  json += std::to_string(kb->busy());
   // The screen keyboard typed text is being spelled on, while there is one: the
   // page marks its typing boxes with it. Its name is a-z, 0-9 and _.
   {

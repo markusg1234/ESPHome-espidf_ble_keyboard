@@ -892,6 +892,7 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 <span class="status-text" id="stxt">Disconnected</span>
 <span class="caps-pill" id="capsind" title="Caps Lock is on at the host" hidden>CAPS</span>
 <button class="caps-pill timer-pill" id="timerind" hidden></button>
+<button class="caps-pill timer-pill" id="stopind" hidden title="Something is running or waiting its turn: a macro, the presses behind it, or text being typed. Click to stop all of it (stop:all).">&#9632; Stop</button>
 <span class="dev-name" id="dname"></span>
 <!-- Carries the release tag, and `-dev` while main is ahead of the last one. Drop
      the suffix when tagging; append a letter (v1.7.0-dev-b) to tell two dev builds
@@ -1115,6 +1116,8 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 <option value="after:30m:">After 30 min (edit time)</option>
 <option value="after:cancel">Cancel Timers</option>
 <option value="again:30s">Run Again Every 30s (edit time)</option>
+<option value="stop:">Stop a Macro (edit name)</option>
+<option value="stop:all">Stop All Macros</option>
 <option value="once:20h:">Once Per 20h (edit)</option>
 <option value="switch_host:">Switch to Host (edit slot)</option>
 <option value="switch_host:next">Next Host</option>
@@ -1867,6 +1870,14 @@ timerInd.addEventListener('click',()=>{
   const p=peerLock();
   apiPost('press',{action:(p!==null?'peer:'+p+':':'')+'after:cancel'}).then(()=>{if(p===null)pollStatus()}).catch(()=>{});
 });
+// Stop, while anything runs or waits its turn on the keyboard (/status busy).
+const stopInd=document.getElementById('stopind');
+function showBusy(n){stopInd.hidden=!(n>0)}
+stopInd.addEventListener('click',()=>{
+  // On a tab driving a linked keyboard, it is that keyboard's work on the chip.
+  const p=peerLock();
+  apiPost('press',{action:(p!==null?'peer:'+p+':':'')+'stop:all'}).then(()=>{if(p===null)pollStatus()}).catch(()=>{});
+});
 // The badge, the name beside it and the panels — for this keyboard, or for the
 // linked one the remote drives, whose /status comes inside its cached /state.
 function showStatus(d){
@@ -1888,6 +1899,7 @@ function showStatus(d){
   capsInd.hidden=d.caps!==true;
   if(window.syncHostCaps)window.syncHostCaps(d.caps);
   showTimers(d.timers);
+  showBusy(d.busy);
   if(d.device_name){dname.textContent='('+d.device_name+')';document.title=d.device_name+(POPOUT?' — Remote':' — BLE Control')}
   // Whatever the style on screen asked for. Sent on every tick rather than
   // only when it changes: the map is a handful of short strings, and the
@@ -4389,6 +4401,11 @@ function macroRefs(action,out){
   if(a.indexOf('macro:')===0){
     const n=a.substring(6).trim();
     if(n&&out.indexOf(n)===-1)out.push(n);
+  }
+  // stop:<name> names a macro too; stop:all names none.
+  if(a.indexOf('stop:')===0){
+    const n=a.substring(5).trim();
+    if(n&&n!=='all'&&out.indexOf(n)===-1)out.push(n);
   }
   return out;
 }
