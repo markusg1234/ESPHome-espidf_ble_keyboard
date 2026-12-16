@@ -622,6 +622,36 @@ __attribute__((noinline)) static void append_hold_json(std::string &json, Espidf
   json += "]}";
 }
 
+#ifdef USE_BLE_KB_HOST_MONITORS
+// /screen for a host whose hosts: entry gives it a desktop of its own: the reply
+// the top-level values get, from that host's size and monitors.
+__attribute__((noinline)) static std::string host_screen_json(EspidfBleKeyboard *kb,
+                                                              const EspidfBleKeyboard::HostScreen &own) {
+  char gsx[16], gsy[16];
+  snprintf(gsx, sizeof(gsx), "%.4f", kb->mouse_goto_scale_x());
+  snprintf(gsy, sizeof(gsy), "%.4f", kb->mouse_goto_scale_y());
+  int32_t ox = 0, oy = 0;
+  for (const auto &m : own.mons) {
+    if (m.primary) {
+      ox = m.x;
+      oy = m.y;
+      break;
+    }
+  }
+  std::string json = "{\"w\":" + std::to_string(own.w) + ",\"h\":" + std::to_string(own.h) +
+                     ",\"ox\":" + std::to_string(ox) + ",\"oy\":" + std::to_string(oy) +
+                     ",\"gsx\":" + gsx + ",\"gsy\":" + gsy + ",\"mon\":[";
+  for (size_t i = 0; i < own.mons.size(); i++) {
+    const auto &m = own.mons[i];
+    if (i) json += ",";
+    json += "{\"x\":" + std::to_string(m.x) + ",\"y\":" + std::to_string(m.y) +
+            ",\"w\":" + std::to_string(m.width) + ",\"h\":" + std::to_string(m.height) +
+            ",\"p\":" + (m.primary ? "1" : "0") + "}";
+  }
+  json += "]}";
+  return json;
+}
+#endif
 // Each stored macro as [name, hash of its action]: what a linked keyboard's page
 // compares with its own macros before copying them here, and checks afterwards
 // to see they arrived. The hash rather than the text keeps /state small — it is
@@ -1143,6 +1173,13 @@ class BleKbWebHandler : public AsyncWebHandler {
     }
 
     if (path == "screen") {
+#ifdef USE_BLE_KB_HOST_MONITORS
+      // A host with a desktop of its own answers with that one.
+      if (const auto *own = kb_->active_host_screen()) {
+        send_response(200, "application/json", host_screen_json(kb_, *own));
+        return;
+      }
+#endif
       // Absolute-pointer geometry for the web Position Finder.
       char gsxbuf[16], gsybuf[16];
       snprintf(gsxbuf, sizeof(gsxbuf), "%.4f", kb_->mouse_goto_scale_x());

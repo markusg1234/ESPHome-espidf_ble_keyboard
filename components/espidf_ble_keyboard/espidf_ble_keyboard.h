@@ -413,6 +413,27 @@ class EspidfBleKeyboard : public Component
     for (const auto &m : monitors_) if (m.primary) return m.y;
     return 0;
   }
+#ifdef USE_BLE_KB_HOST_MONITORS
+  // A host's own desktop, from monitors / screen_width / screen_height in its
+  // hosts: entry. While that host is active the Position Finder, mouse_abs_px,
+  // mouse_abs_mon and mouse_goto's corner route use it in place of the values
+  // above; a host without one uses those, as before. Filled in from the YAML
+  // before setup() and never changed after, so any task may read it.
+  struct HostScreen { uint8_t slot; uint32_t w, h; std::vector<MonitorRect> mons; };
+  // A second hosts: entry for the same slot replaces the first, monitors and all.
+  void set_host_slot_screen(uint8_t slot, uint32_t w, uint32_t h) {
+    host_screen_for_(slot) = HostScreen{slot, w, h, {}};
+  }
+  void add_host_slot_monitor(uint8_t slot, int32_t x, int32_t y, uint32_t w, uint32_t h, bool primary) {
+    host_screen_for_(slot).mons.push_back({x, y, w, h, primary});
+  }
+  // The active host's own desktop; nullptr for a host that uses the top-level one.
+  const HostScreen *active_host_screen() const {
+    const uint8_t slot = active_slot_;
+    for (const auto &s : host_screens_) if (s.slot == slot) return &s;
+    return nullptr;
+  }
+#endif
   float mouse_sensitivity() const { return mouse_sensitivity_; }
   float mouse_accel() const { return mouse_accel_; }
   float mouse_max_speed() const { return mouse_max_speed_; }
@@ -1318,6 +1339,15 @@ class EspidfBleKeyboard : public Component
   // Absolute-pointer geometry + position tracking
   uint32_t screen_w_{1920}, screen_h_{1080};   // pixel space mapped to 0..32767
   std::vector<MonitorRect> monitors_;          // optional per-monitor regions
+#ifdef USE_BLE_KB_HOST_MONITORS
+  std::vector<HostScreen> host_screens_;       // the hosts with a desktop of their own
+  HostScreen &host_screen_for_(uint8_t slot) {
+    for (auto &s : host_screens_) if (s.slot == slot) return s;
+    host_screens_.push_back(HostScreen{slot, 0, 0, {}});
+    return host_screens_.back();
+  }
+  bool host_screen_move_(const std::string &action);
+#endif
   float goto_scale_x_{1.0f}, goto_scale_y_{1.0f};  // mouse_goto per-axis calibration
   float yaml_goto_scale_x_{1.0f}, yaml_goto_scale_y_{1.0f};  // YAML defaults (for Reset)
   int32_t last_goto_x_{0}, last_goto_y_{0};        // last mouse_goto target (Windows coords)

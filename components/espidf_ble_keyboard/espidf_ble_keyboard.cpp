@@ -5406,6 +5406,13 @@ void EspidfBleKeyboard::send_mouse_goto(int32_t x, int32_t y) {
     // the firmware; if relative is right but the cursor overshoots, it's host-side.
     ESP_LOGI(TAG, "Mouse goto: target=(%d,%d) scale=(%.4f,%.4f) relative=(%d,%d)",
              (int) x, (int) y, goto_scale_x_, goto_scale_y_, (int) dx, (int) dy);
+#ifdef USE_BLE_KB_HOST_MONITORS
+    // A host with a desktop of its own crosses at the middle of its own height.
+    // This hides the top-level screen_h_ from the line that uses it below, which
+    // is left as it was.
+    const HostScreen *own_screen = active_host_screen();
+    const uint32_t screen_h_ = own_screen != nullptr ? own_screen->h : this->screen_h_;
+#endif
     // Decoupled move that still crosses monitors. The cursor homes to the top-left
     // corner, so a straight X run travels along the top edge and sticks at a
     // monitor's top-right corner (can't change screens — the "3839" jam). So:
@@ -5447,6 +5454,41 @@ void EspidfBleKeyboard::send_mouse_goto(int32_t x, int32_t y) {
 #endif
 }
 
+#ifdef USE_BLE_KB_HOST_MONITORS
+// mouse_abs_px and mouse_abs_mon on a host whose hosts: entry gives it a desktop
+// of its own: execute_action's arithmetic on that host's size and monitors. True
+// when the action was one of the two for such a host, done or refused as there;
+// false sends it on to execute_action's own. Out of line for the reason
+// run_alternate_ gives.
+__attribute__((noinline)) bool EspidfBleKeyboard::host_screen_move_(const std::string &action) {
+    const HostScreen *own = active_host_screen();
+    if (own == nullptr) return false;
+    float fx = 0, fy = 0;
+    if (action.compare(0, 13, "mouse_abs_px:") == 0) {
+        float px = 0, py = 0;
+        if (sscanf(action.c_str(), "mouse_abs_px:%f:%f", &px, &py) != 2 || own->w == 0 || own->h == 0)
+            return true;
+        fx = px / (float) own->w;
+        fy = py / (float) own->h;
+    } else if (action.compare(0, 14, "mouse_abs_mon:") == 0) {
+        int idx = 0; float px = 0, py = 0;
+        if (sscanf(action.c_str(), "mouse_abs_mon:%i:%f:%f", &idx, &px, &py) != 3 ||
+            idx < 0 || idx >= (int) own->mons.size() || own->w == 0 || own->h == 0)
+            return true;
+        const auto &m = own->mons[idx];
+        px = px < 0 ? 0 : (px > 100 ? 100 : px);
+        py = py < 0 ? 0 : (py > 100 ? 100 : py);
+        fx = (m.x + px / 100.0f * m.width) / (float) own->w;
+        fy = (m.y + py / 100.0f * m.height) / (float) own->h;
+    } else {
+        return false;
+    }
+    fx = fx < 0 ? 0 : (fx > 1 ? 1 : fx);
+    fy = fy < 0 ? 0 : (fy > 1 ? 1 : fy);
+    send_mouse_move_abs((uint16_t)(fx * 32767.0f), (uint16_t)(fy * 32767.0f));
+    return true;
+}
+#endif
 // A command typed into Windows' Run dialog. Hibernate and restart go this way
 // because Windows acts on no HID usage for either (it ignores System Cold and
 // Warm Restart).
@@ -6631,6 +6673,11 @@ void EspidfBleKeyboard::execute_action(const std::string &action) {
         }
         return;
     }
+#ifdef USE_BLE_KB_HOST_MONITORS
+    // A host with a desktop of its own in its hosts: entry is placed on that one;
+    // every other host goes on to the two below, as before.
+    if (action.compare(0, 10, "mouse_abs_") == 0 && host_screen_move_(action)) return;
+#endif
     // Absolute pointer: pixels within the configured screen/virtual-desktop size.
     if (action.find("mouse_abs_px:") == 0) {
         float px = 0, py = 0;

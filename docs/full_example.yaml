@@ -104,6 +104,10 @@ espidf_ble_keyboard:
     - slot: 3                    # laptop
       name: "Laptop"
       layout: us
+      screen_width: 2560             # its own desktop, not the top-level one; default: where its monitors reach
+      screen_height: 1600
+      monitors:
+        - { name: screen, x: 0, y: 0, width: 2560, height: 1600, primary: true }
     - slot: 4                    # Galaxy Watch
       name: "Watch"
       layout: us

@@ -350,6 +350,12 @@ HOST_SCHEMA = cv.Schema({
     # Host Actions' tick and the advertise: verb override it; a reflash that
     # changes it drops that override.
     cv.Optional(CONF_ADVERTISE): cv.boolean,
+    # This host's own desktop, used in place of the top-level monitors and screen
+    # size while it is the active host: for a computer laid out unlike the rest.
+    # A size left out is where its monitors reach (_host_screen).
+    cv.Optional(CONF_MONITORS): cv.ensure_list(MONITOR_SCHEMA),
+    cv.Optional(CONF_SCREEN_WIDTH): cv.int_range(min=1, max=32767),
+    cv.Optional(CONF_SCREEN_HEIGHT): cv.int_range(min=1, max=32767),
     # Remap named actions for this host, e.g. record: "combo:0x0C:0x15" so a
     # Windows slot drives Game Bar while a TV slot keeps HID Record.
     cv.Optional(CONF_ACTIONS): cv.All(
@@ -362,6 +368,55 @@ HOST_SCHEMA = cv.Schema({
         ),
     ),
 })
+
+
+def _host_screen(host):
+    """A host's own desktop: monitors, screen_width and screen_height in its hosts:
+    entry. A size left out is where its monitors reach, so the monitors alone are
+    enough. They count from the top-left of the host's whole desktop, as the
+    Position Finder draws it, and primary: true marks where Windows' 0,0 is."""
+    if not any(key in host for key in (CONF_MONITORS, CONF_SCREEN_WIDTH, CONF_SCREEN_HEIGHT)):
+        return host
+    mons = host.get(CONF_MONITORS, [])
+    if sum(1 for mon in mons if mon[CONF_PRIMARY]) > 1:
+        raise cv.Invalid(
+            "Only one of a host's monitors can be primary: true, the one Windows has "
+            "as its main display",
+            path=[CONF_MONITORS],
+        )
+    shift = [
+        f"{-low} to every {axis}"
+        for axis, low in (
+            ("x", min((mon[CONF_X] for mon in mons), default=0)),
+            ("y", min((mon[CONF_Y] for mon in mons), default=0)),
+        )
+        if low < 0
+    ]
+    if shift:
+        raise cv.Invalid(
+            "A host's monitors count from the top-left of its whole desktop, so x and y "
+            f"can't be negative: add {' and '.join(shift)}. primary: true marks where "
+            "Windows' 0,0 is",
+            path=[CONF_MONITORS],
+        )
+    for key, reach, way in (
+        (CONF_SCREEN_WIDTH, max((mon[CONF_X] + mon[CONF_WIDTH] for mon in mons), default=0), "across"),
+        (CONF_SCREEN_HEIGHT, max((mon[CONF_Y] + mon[CONF_HEIGHT] for mon in mons), default=0), "down"),
+    ):
+        if key in host:
+            continue
+        if reach == 0:
+            raise cv.Invalid(
+                f"Give this host monitors:, or both {CONF_SCREEN_WIDTH} and {CONF_SCREEN_HEIGHT}"
+            )
+        if reach > 32767:
+            raise cv.Invalid(
+                f"This host's monitors reach {reach} pixels {way}, past the 32767 the "
+                "absolute pointer can address",
+                path=[CONF_MONITORS],
+            )
+        host[key] = reach
+    return host
 
 # ── LCD panel sources ────────────────────────────────────────────────────────
 # What an ["lcd",…] section in a remote style is allowed to show. Declared here
@@ -714,7 +769,7 @@ CONFIG_SCHEMA = cv.All(
         cv.Optional(CONF_EXPOSE_BUTTONS, default=True): cv.boolean,
         cv.Optional(CONF_HIDE_BUTTONS): cv.ensure_list(cv.use_id(button.Button)),
         cv.Optional(CONF_HOST_SLOTS, default=4): cv.int_range(min=1, max=10),
-        cv.Optional(CONF_HOSTS): cv.All(cv.ensure_list(HOST_SCHEMA)),
+        cv.Optional(CONF_HOSTS): cv.All(cv.ensure_list(cv.All(HOST_SCHEMA, _host_screen))),
         # The Home Assistant cards take host_names, and it gets copied here; say
         # where names go rather than leave ESPHome's bare "invalid option".
         cv.Optional("host_names"): cv.invalid(
@@ -902,6 +957,15 @@ async def to_code(config):
                 cg.add(var.set_host_slot_appearance(host[CONF_SLOT], host[CONF_APPEARANCE]))
             if CONF_ADVERTISE in host:
                 cg.add(var.set_host_slot_advertise(host[CONF_SLOT], host[CONF_ADVERTISE]))
+            # _host_screen gives both sizes to every host with a desktop of its own.
+            if CONF_SCREEN_WIDTH in host:
+                cg.add_define("USE_BLE_KB_HOST_MONITORS")
+                cg.add(var.set_host_slot_screen(
+                    host[CONF_SLOT], host[CONF_SCREEN_WIDTH], host[CONF_SCREEN_HEIGHT]))
+                for mon in host.get(CONF_MONITORS, []):
+                    cg.add(var.add_host_slot_monitor(
+                        host[CONF_SLOT], mon[CONF_X], mon[CONF_Y], mon[CONF_WIDTH], mon[CONF_HEIGHT],
+                        mon[CONF_PRIMARY]))
             if CONF_KEY_DELAY_MS in host or CONF_UNICODE_INPUT in host:
                 method = host.get(CONF_UNICODE_INPUT)
                 cg.add(var.set_host_slot_typing(

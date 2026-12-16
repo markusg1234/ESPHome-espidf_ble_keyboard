@@ -335,8 +335,8 @@ binary_sensor:
 * **mouse_acceleration** (Optional, float): Web mouse speed-based acceleration factor. Defaults to `0.15`. Range: 0.0–2.0.
 * **mouse_max_speed** (Optional, float): Web mouse maximum sensitivity cap. Defaults to `4.0`. Range: 0.5–20.0.
 * **scroll_sensitivity** (Optional, float): Web mouse scroll speed multiplier. Defaults to `2.0`. Range: 0.1–10.0.
-* **screen_width** / **screen_height** (Optional, int): The pixel space the host maps the absolute pointer's `0..32767` range onto, used by `mouse_abs_px` and `mouse_abs_mon`. For a single screen, set to its resolution; for a spanned multi-monitor setup, set to the whole **virtual desktop** size. Defaults to `1920` / `1080`. Range: 1–32767. See [Absolute mouse positioning](#absolute-mouse-positioning).
-* **monitors** (Optional, list): Per-monitor regions (in virtual-desktop pixels) for `mouse_abs_mon:<idx>:<x%>:<y%>`. Each entry has optional `name`, required `x`, `y`, `width`, `height`, and optional `primary` (mark the Windows primary monitor — its top-left is the Windows `0,0` origin that `mouse_goto` homes to, and the web Position Finder needs it to emit correct `mouse_goto` values). See [Absolute mouse positioning](#absolute-mouse-positioning).
+* **screen_width** / **screen_height** (Optional, int): The pixel space the host maps the absolute pointer's `0..32767` range onto, used by `mouse_abs_px` and `mouse_abs_mon`. For a single screen, set to its resolution; for a spanned multi-monitor setup, set to the whole **virtual desktop** size. Defaults to `1920` / `1080`. Range: 1–32767. A host can have its own. See [Absolute mouse positioning](#absolute-mouse-positioning).
+* **monitors** (Optional, list): Per-monitor regions (in virtual-desktop pixels) for `mouse_abs_mon:<idx>:<x%>:<y%>`. Each entry has optional `name`, required `x`, `y`, `width`, `height`, and optional `primary` (mark the Windows primary monitor — its top-left is the Windows `0,0` origin that `mouse_goto` homes to, and the web Position Finder needs it to emit correct `mouse_goto` values). A host can have its own. See [Absolute mouse positioning](#absolute-mouse-positioning).
 * **mouse_goto_scale** (Optional, float): Calibration multiplier for `mouse_goto`'s relative step, to compensate for the host's pointer-speed / DPI scaling — sets **both** axes. Defaults to `1.0`. If the cursor travels about **twice** as far as intended, set `0.5`; tune until a `mouse_goto` lands on target. (Requires "Enhance pointer precision" **off** — acceleration is non-linear and can't be calibrated out.) Range: 0.05–20.0.
 * **mouse_goto_scale_x** / **mouse_goto_scale_y** (Optional, float): Per-axis override of `mouse_goto_scale`. X and Y often need **different** values (a host can scale the axes differently), so calibrate each independently. Range: 0.05–20.0. Easiest to dial in live via the web Position Finder, which also saves the values per host. See [Absolute mouse positioning](#absolute-mouse-positioning).
 * **custom_text_id** (Optional, ID or list of IDs): Link one or more ESPHome `text` entities for custom text input. Automatically registers a "Send" button in the web UI for each. Use `send_custom_text` or `send_custom_text:N` action to trigger.
@@ -363,6 +363,7 @@ binary_sensor:
   * **layout** (Optional, string): This host's keyboard layout, instead of `keyboard_layout`. One picked for it on the web page wins. See [Setting the layout](#setting-the-layout).
   * **appearance** (Optional): What the slot shows up as to a host scanning for it: `keyboard` (default), `audio`, or any Bluetooth appearance number. `audio` lets a watch whose Bluetooth menu lists only audio devices find the slot; paired, it is still a keyboard, mouse and media keys. Only the slot's advertising changes. See [Pairing with a Galaxy Watch](#pairing-with-a-galaxy-watch).
   * **advertise** (Optional, bool): `false` makes the slot [one that never advertises](#a-slot-that-never-advertises). Defaults to `true`. The Host Actions tick and the `advertise:` action override it until set back to this value, or until a reflash changes it.
+  * **monitors**, **screen_width** / **screen_height** (Optional): This host's own desktop, used instead of the top-level ones while it is the active host. `monitors` takes the same entries, counted from the top-left of the whole desktop, so none is negative. A size left out is where the monitors reach. A host with none of the three uses the top-level ones. See [A different layout on each host](#a-different-layout-on-each-host).
 
 ### `button` (Platform: `espidf_ble_keyboard`)
 
@@ -2320,6 +2321,30 @@ virtual desktop**:
   [`docs/cursorpos.bat`](docs/cursorpos.bat)); for pixel accuracy turn "Enhance
   pointer precision" off and set the pointer-speed slider to a fixed position you then
   calibrate to (don't move it afterward — even one notch loses accuracy).
+
+### A different layout on each host
+
+The top-level `monitors`, `screen_width` and `screen_height` are for every host. A host whose
+computer is laid out differently can have its own in its `hosts:` entry, and while it is the
+active host `mouse_abs_px`, `mouse_abs_mon`, `mouse_goto` and the Position Finder use those. Its
+monitors count from the top-left of its whole desktop, and the size is where they reach unless
+you give it:
+
+```yaml
+espidf_ble_keyboard:
+  screen_width: 3840               # every other host: two 1080p monitors side by side
+  screen_height: 1080
+  monitors:
+    - { name: left,  x: 0,    y: 0, width: 1920, height: 1080, primary: true }
+    - { name: right, x: 1920, y: 0, width: 1920, height: 1080 }
+  hosts:
+    - slot: 2
+      name: "Office PC"
+      monitors:                    # its own desktop, 5760 x 3240 from where these reach
+        - { name: left, x: 0,    y: 1080, width: 1920, height: 1080 }
+        - { name: main, x: 1920, y: 1080, width: 3840, height: 2160, primary: true }
+        - { name: top,  x: 2880, y: 0,    width: 1920, height: 1080 }
+```
 
 ### Cross-monitor positioning with `mouse_goto`
 

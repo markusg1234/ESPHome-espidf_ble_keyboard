@@ -31,6 +31,9 @@ web control page shows the matching version badge.
   to another host while it is open and back when it shuts, with keys pressed during the reconnect
   waiting for it, and can run a key of your choice as it opens and as it shuts. The remote keeps
   its style meanwhile, and the style builder sets all of it.
+- **Monitors per host.** A host's own `monitors`, `screen_width` and `screen_height` in its
+  `hosts:` entry replace the top-level ones while it is active, so computers laid out
+  differently can share one keyboard. A host without them works as before.
 
 ### Fixed
 - **The Position Finder after a host switch** went on showing the previous host's goto scale, so
