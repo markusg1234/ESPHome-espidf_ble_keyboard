@@ -34,10 +34,16 @@ web control page shows the matching version badge.
 - **Monitors per host.** A host's own `monitors`, `screen_width` and `screen_height` in its
   `hosts:` entry replace the top-level ones while it is active, so computers laid out
   differently can share one keyboard. A host without them works as before.
+- **A key for each host on the remote.** A remote key can switch the keyboard to one host, as
+  tapping it in the host bar does, on the web page and the Home Assistant remote card. It shows
+  the host's name and lights up while that host is active. The style builder lists the hosts by
+  name.
 
 ### Fixed
 - **The Position Finder after a host switch** went on showing the previous host's goto scale, so
   calibrating there saved that host's scale onto the new one. It now reads the new host's.
+- **A tab kept on a host's page** briefly drew the other host's style when a host was picked in
+  the host bar.
 
 ## v1.23.0 — 2026-12-13
 

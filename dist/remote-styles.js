@@ -359,6 +359,21 @@ function groupOf(a){
   return typeof a==='string'&&a.indexOf('group:')===0&&RMT_GROUP_NAME.test(a.slice(6))?a.slice(6):'';
 }
 
+function hostKeyOf(a){
+  const m=typeof a==='string'&&/^host:(0|[1-9]\d?)$/.exec(a);
+  return m&&+m[1]<RMT_GROUP_HOSTS?+m[1]:-1;
+}
+
+function hostFaces(root,nameOf,active){
+  root.querySelectorAll('.rmt-btn[data-host]').forEach(b=>{
+    const n=+b.dataset.host,name=String(nameOf(n)||'Host '+(n+1));
+    const face=name.length>16?name.slice(0,15)+'…':name,tip='Switch to '+name;
+    if(b.hasAttribute('data-hname')&&b.textContent!==face)b.textContent=face;
+    if(b.title!==tip)b.title=tip;
+    if(!b.hasAttribute('data-lit'))b.classList.toggle('lit',n===active);
+  });
+}
+
 function groupHook(a){
   return typeof a==='string'&&Object.prototype.hasOwnProperty.call(RMT_BTNS,a)&&RMT_PAGE_KEYS.indexOf(a)<0?a:'';
 }
@@ -1184,12 +1199,16 @@ function btnHtml(item,inner){
     // A group key opens one of the style's groups (groupWire) and sends nothing.
     // Its name passed groupOf's pattern, so it can go into the markup as it is.
     const grp=groupOf(a);
+    // A host key switches to its host (hostKeyOf), and shows that host's name
+    // once it is known (hostFaces); until then, its number as the host bar has it.
+    const hk=hostKeyOf(a);
     // Own properties only, for the reason validateTpl gives. Repeated inline
     // rather than shared: that helper lives in the other IIFE, and hoisting one
     // across is its own job (see the note about esc()).
-    const b=grp?{t:'Opens group '+grp,i:'grp_show'}:Object.prototype.hasOwnProperty.call(RMT_BTNS,a)?RMT_BTNS[a]:null;
+    const b=grp?{t:'Opens group '+grp,i:'grp_show'}:hk>=0?{t:'Switch to host '+(hk+1),x:'Host '+(hk+1)}:
+      Object.prototype.hasOwnProperty.call(RMT_BTNS,a)?RMT_BTNS[a]:null;
     if(!b)return '';   // a style naming a button this firmware doesn't have
-    const tip=(lab!=null&&lab!=='')?esc(lab)+(grp?' — opens group '+grp:' — runs '+a):b.t;
+    const tip=(lab!=null&&lab!=='')?esc(lab)+(grp?' — opens group '+grp:hk>=0?' — switches host':' — runs '+a):b.t;
     let cls='',css='',lit='',ic='',hgt=0,ih=0,sz=0,ts=0;
     if(typeof opt==='string'){
       for(const tok of opt.split(/\s+/)){
@@ -1254,7 +1273,9 @@ function btnHtml(item,inner){
     const own=o=>Object.prototype.hasOwnProperty.call(o,ic);
     const pic=!ic?'':own(RI)?icon(ic):own(RMT_ICONS)?icon(RMT_ICONS[ic]):'';
     const face=inner!=null?inner:pic||((lab!=null&&lab!=='')?esc(lab):(b.i?icon(b.i):(b.x||'')));
-    return '<button class="rmt-btn'+(b.c?' '+b.c:'')+cls+'" data-action="'+a+'"'+
+    // A host key's slot, and whether its face is the name hostFaces fills in.
+    const hs=hk<0?'':' data-host="'+hk+'"'+(inner==null&&!pic&&(lab==null||lab==='')?' data-hname':'');
+    return '<button class="rmt-btn'+(b.c?' '+b.c:'')+cls+'" data-action="'+a+'"'+hs+
            (b.r?' data-repeat="1"':'')+(lit?' data-lit="'+esc(lit)+'"':'')+
            (css?' style="'+css+'"':'')+
            ' title="'+tip+'">'+face+'</button>';
@@ -1958,6 +1979,9 @@ function validateTpl(t){
         // the key in the middle and nothing else.
         if(!sets&&keys.slice(0,2).some(it=>groupOf(Array.isArray(it)?it[0]:it)))
           return 'A pot cannot turn by a group key — put it in the middle, or on a key of its own';
+        // Nor by a host key, which switches host rather than sending a step.
+        if(!sets&&keys.slice(0,2).some(it=>hostKeyOf(Array.isArray(it)?it[0]:it)>=0))
+          return 'A pot cannot turn by a host key — put it in the middle, or on a key of its own';
         items=keys;
       }else if(s[0]==='slider'){
         // Dragged to a value: sent to "set" once, or as presses of its two
@@ -2021,6 +2045,8 @@ function validateTpl(t){
         // Its thumb is pressed through its own path, which only sends.
         if(keys.some(it=>groupOf(Array.isArray(it)?it[0]:it)))
           return 'A slider cannot carry a group key — put it on a key of its own';
+        if(keys.some(it=>hostKeyOf(Array.isArray(it)?it[0]:it)>=0))
+          return 'A slider cannot carry a host key — put it on a key of its own';
         items=keys;
       }else if(s[0]==='lcd'){
         // Lines are ["Label","key"], label first — the way a strip or rocker
@@ -2143,6 +2169,10 @@ function validateTpl(t){
           if(groupNames.indexOf(g)<0)return 'No group "'+g+'" — add it under "groups", or check the spelling';
           continue;
         }
+        // host:<slot> switches to that host, as its button on the host bar does.
+        if(hostKeyOf(a)>=0)continue;
+        if(typeof a==='string'&&a.indexOf('host:')===0)
+          return 'A host key is host:0 to host:'+(RMT_GROUP_HOSTS-1)+', its host numbered as switch_host: takes it — "'+a+'"';
         // hasOwnProperty rather than a truthiness test: RMT_BTNS is an object
         // literal, so RMT_BTNS['constructor'] and ['__proto__'] are inherited and
         // truthy. ["row",["constructor","Hi"]] used to pass a check that claims
@@ -2431,4 +2461,4 @@ export const RMT_CSS = `
 .rmt-head .macro-edit-btn{margin-left:0}
 `;
 
-export { RI, RMT_BTNS, RMT_VARS, RMT_BUILTIN, RMT_KINDS, RMT_OPTS, RMT_KEY_H, RMT_LCD_OPTS, RMT_LCD_COLOURS, RMT_LCD_KEYS, RMT_LCD_LABELLED, lcdLabel, RMT_HEX, RMT_CLIP, RMT_FETCH, icon, esc, RMT_ICON_NAME, RMT_ICON_LEN, RMT_ICON_MAX, RMT_ICONS, iconBad, useIcons, iconNames, themeValueBad, btnHtml, sectionHtml, validateTpl, knobWire, knobLevel, typeWire, keysSquareWidth, RMT_GROUP_NAME, groupOf, tplGroups, groupsHtml, groupWire, rockerFit };
+export { RI, RMT_BTNS, RMT_VARS, RMT_BUILTIN, RMT_KINDS, RMT_OPTS, RMT_KEY_H, RMT_LCD_OPTS, RMT_LCD_COLOURS, RMT_LCD_KEYS, RMT_LCD_LABELLED, lcdLabel, RMT_HEX, RMT_CLIP, RMT_FETCH, icon, esc, RMT_ICON_NAME, RMT_ICON_LEN, RMT_ICON_MAX, RMT_ICONS, iconBad, useIcons, iconNames, themeValueBad, btnHtml, sectionHtml, validateTpl, knobWire, knobLevel, typeWire, keysSquareWidth, RMT_GROUP_NAME, groupOf, tplGroups, groupsHtml, groupWire, rockerFit, hostKeyOf, hostFaces };

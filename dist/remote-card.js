@@ -109,7 +109,7 @@
 import {
   RMT_BUILTIN, RMT_BTNS, RMT_VARS, RMT_CSS, RMT_VER, RMT_LCD_LABELLED, lcdLabel,
   sectionHtml, validateTpl, themeValueBad, useIcons, knobWire, knobLevel, typeWire, keysSquareWidth,
-  groupsHtml, groupWire, groupOf, rockerFit,
+  groupsHtml, groupWire, groupOf, rockerFit, hostKeyOf, hostFaces,
 } from './remote-styles.js?v=1.24.0-dev';
 
 // Which build of this file the browser actually loaded, read from the ?v= its
@@ -325,6 +325,7 @@ class BleRemoteCard extends HTMLElement {
     this._applyHidden();
     this._applyHoldAndRepeat();
     this._applyLcd();
+    this._paintHostKeys();
     this._syncPop();
     // The keyboard and the pad under the remote go through this same connection.
     if (this._kbdEl) this._kbdEl.hass = hass;
@@ -1626,6 +1627,43 @@ class BleRemoteCard extends HTMLElement {
     this._applyHidden(true);
     this._applyHoldAndRepeat();
     this._applyLcd(true);
+    this._paintHostKeys();
+  }
+
+  // A style's host:<slot> key: that host of the keyboard the card drives, gone to
+  // as the switcher goes to a host, so the switcher shows it too. Only where the
+  // card switches hosts at all — two or more of this keyboard's (host_slots), or a
+  // linked keyboard's — and only to a host it knows that keyboard has: a switch
+  // the device refused would leave the card believing it was there. The host the
+  // card is on already keeps its link.
+  _hostKey(slot) {
+    if (!this._hass) return;
+    // A window whose tab has lost Home Assistant: as for the switcher's arrows.
+    if (this._popLink && !this._linkUp()) { this._syncPop(); return; }
+    const peer = this._peerName();
+    if (!peer && this._config.host_list.length < 2) return;
+    const c = this._hostChain().find(x => x.peer === peer && x.slot === slot);
+    if (!c && (peer || !(this._hostSlots || []).some(s => s.slot === slot))) return;
+    if ((peer ? this._target.slot : this._activeSlot) === slot) return;
+    this._goToHost(c || { peer: null, slot, entry: null, name: undefined });
+  }
+
+  // What the style's host keys show: each host named as the switcher names it,
+  // and the key of the host the card is on lit — only where the card follows that
+  // host, as for _hostKey. Cheap when nothing changed, so it runs on every update.
+  _paintHostKeys() {
+    if (!this.shadowRoot) return;
+    const peer = this._peerName();
+    const nameOf = (slot) => {
+      if (peer) {
+        const c = this._hostChain().find(x => x.peer === peer && x.slot === slot);
+        return (c && c.name) || '';
+      }
+      const api = (this._hostSlots || []).find(s => s.slot === slot);
+      return this._configNameFor(slot) || (api && api.name) || '';
+    };
+    const active = peer ? this._target.slot : this._config.host_list.length > 1 ? this._activeSlot : -1;
+    hostFaces(this.shadowRoot, nameOf, typeof active === 'number' ? active : -1);
   }
 
   // Every name the switcher can show, so the field can be sized to the longest
@@ -1679,6 +1717,7 @@ class BleRemoteCard extends HTMLElement {
       this._hass.callService('esphome', `${slug}_switch_host`, { slot });
     }
     this._updateHostDisplay();
+    this._paintHostKeys();
   }
 
   // The host the switcher is showing: a linked keyboard's comes from the
@@ -1832,6 +1871,8 @@ class BleRemoteCard extends HTMLElement {
         // /hosts carries the per-host style id. It is the fallback route for
         // 'auto' — the sensor is the one that survives an https dashboard.
         this._renderStyle();
+        // And the hosts' names, for the style's host keys.
+        this._paintHostKeys();
       })
       .catch(() => this._updateHostDisplay());
   }
@@ -1936,10 +1977,11 @@ class BleRemoteCard extends HTMLElement {
       activeEl = el;
       this._press(el);
 
-      // The keyboard and group keys are this card's own and send nothing. They
-      // act on the release: the moment a phone will bring its keyboard up for the
-      // box, and after a drag has had its chance to call the press off.
-      if (LOCAL_KEYS.includes(action) || groupOf(action)) {
+      // The keyboard, group and host keys are this card's own and send nothing
+      // as they are. They act on the release: the moment a phone will bring its
+      // keyboard up for the box, and after a drag has had its chance to call the
+      // press off — a host switch included.
+      if (LOCAL_KEYS.includes(action) || groupOf(action) || hostKeyOf(action) >= 0) {
         kbdEl = el; sx = e.clientX; sy = e.clientY;
         return;
       }
@@ -1987,8 +2029,9 @@ class BleRemoteCard extends HTMLElement {
         else { this._runAction(action); sentEl = longEl; }
       }
       if (kbdEl) {
-        const g = groupOf(kbdEl.dataset.action);
+        const g = groupOf(kbdEl.dataset.action), h = hostKeyOf(kbdEl.dataset.action);
         if (g) this._grp.open(g, kbdEl);
+        else if (h >= 0) { this._hostKey(h); sentEl = kbdEl; }
         else { this._toggleKbd(kbdEl.dataset.action); sentEl = kbdEl; }
       }
       longEl = null; kbdEl = null;
@@ -2418,6 +2461,8 @@ class BleRemoteCard extends HTMLElement {
     useIcons(style.icons || {});
     // Its groups first, hidden until a group key opens one, as the page draws them.
     body.innerHTML = groupsHtml(style) + style.sections.map(sectionHtml).join('');
+    // Named before anything measures the keys: a host's name is wider than its number.
+    this._paintHostKeys();
     // Kept for _applyLcd: @last and @station arrive as an action, and this
     // is the only thing that knows the style calls it something.
     this._drawnStyle = style;

@@ -98,6 +98,10 @@ const PARTS = [
   ['function iconBad(', () => balanced('function iconBad(')],
   ['function useIcons(', () => balanced('function useIcons(')],
   ['function groupOf(', () => balanced('function groupOf(')],
+  // A host key's slot, and what such keys show once drawn: their host's name and
+  // whether it is the active one, which each surface knows in its own way.
+  ['function hostKeyOf(', () => balanced('function hostKeyOf(')],
+  ['function hostFaces(', () => balanced('function hostFaces(')],
   ['function groupHook(', () => balanced('function groupHook(')],
   ['function tplGroups(', () => balanced('function tplGroups(')],
   ['function iconNames(', () => balanced('function iconNames(')],
@@ -137,7 +141,7 @@ const EXPORTS = ['RI', 'RMT_BTNS', 'RMT_VARS', 'RMT_BUILTIN', 'RMT_KINDS', 'RMT_
   'RMT_LCD_OPTS', 'RMT_LCD_COLOURS', 'RMT_LCD_KEYS', 'RMT_LCD_LABELLED', 'lcdLabel', 'RMT_HEX', 'RMT_CLIP', 'RMT_FETCH', 'icon', 'esc',
   'RMT_ICON_NAME', 'RMT_ICON_LEN', 'RMT_ICON_MAX', 'RMT_ICONS', 'iconBad', 'useIcons', 'iconNames',
   'themeValueBad', 'btnHtml', 'sectionHtml', 'validateTpl', 'knobWire', 'knobLevel', 'typeWire', 'keysSquareWidth',
-  'RMT_GROUP_NAME', 'groupOf', 'tplGroups', 'groupsHtml', 'groupWire', 'rockerFit'];
+  'RMT_GROUP_NAME', 'groupOf', 'tplGroups', 'groupsHtml', 'groupWire', 'rockerFit', 'hostKeyOf', 'hostFaces'];
 const defined = new Set([...js.matchAll(/(?:^|\n)\s*(?:const|function)\s+([A-Za-z_$][\w$]*)/g)]
   .map(m => m[1]));
 for (const name of EXPORTS) {
@@ -450,6 +454,41 @@ if (!groupProbe[0].startsWith('<div class="rmt-pop" data-group="apps" role="dial
     /data-open|data-close/.test(groupProbe[15].slice(groupProbe[15].indexOf('data-group="w"'))) ||
     groupProbe[19] !== '' || !/group "open" names a key/.test(groupProbe[20]) || !/group "close" names a key/.test(groupProbe[21])) {
   throw new Error(`groups render or validate incorrectly:\n${groupProbe.join('\n')}`);
+}
+// Host keys: drawn with their slot, the number as a placeholder face that
+// hostFaces names, a label or an icon kept as the face; anywhere a key goes, a
+// group and a pot's middle included, but refused as a turn, on a slider or with a
+// slot past the firmware's ten. Then hostFaces on stand-in keys: the name on a
+// placeholder face only, cut to 16, the tooltip on every one, and the light on
+// the active host's key unless it lights from a source of its own.
+const hostProbe = new Function(`${js}
+const v=s=>validateTpl({id:'h',name:'H',sections:s});
+const key=(host,attrs)=>({dataset:{host:String(host)},textContent:'Host '+(host+1),title:'',on:false,
+  hasAttribute:n=>attrs.indexOf(n)>=0,classList:{toggle(c,on){if(c==='lit')this.k.on=!!on}}});
+const keys=[key(0,['data-hname']),key(1,['data-hname']),key(2,[]),key(3,['data-hname','data-lit']),key(4,['data-hname']),
+  key(5,['data-hname'])];
+keys.forEach(k=>{k.classList.k=k});
+hostFaces({querySelectorAll:()=>keys},n=>['Lounge','Study','IR','Den','','Living Room Television'][n],1);
+return [sectionHtml(['row','host:1',['host:0','TV'],['host:2','','icon:home lit:tv_on']]),
+  v([['row','host:0','host:9',['host:3','Den','wide']]]),
+  validateTpl({id:'h',name:'H',sections:[['row','group:hosts']],groups:{hosts:{sections:[['grid','host:0','host:1']]}}}),
+  v([['pot','volume_up','volume_down','host:1']]), v([['row','host:10']]), v([['row','host:x']]), v([['row','host:01']]),
+  v([['pot','host:1','volume_down']]), v([['slider',{set:'spare1'},'host:1']]),
+  hostKeyOf('host:7'), hostKeyOf('host:10'), hostKeyOf('host:'), hostKeyOf('host_action:1'),
+  keys.map(k=>[k.textContent,k.title,k.on])];`)();
+const hostWant = [['Lounge', 'Switch to Lounge', false], ['Study', 'Switch to Study', true], ['Host 3', 'Switch to IR', false],
+  ['Den', 'Switch to Den', false], ['Host 5', 'Switch to Host 5', false],
+  ['Living Room Tel…', 'Switch to Living Room Television', false]];
+if (!hostProbe[0].includes('<button class="rmt-btn" data-action="host:1" data-host="1" data-hname title="Switch to host 2">Host 2</button>') ||
+    !hostProbe[0].includes('<button class="rmt-btn" data-action="host:0" data-host="0" title="TV — switches host">TV</button>') ||
+    !/data-action="host:2" data-host="2" data-lit="tv_on" title="Switch to host 3"><svg/.test(hostProbe[0]) ||
+    hostProbe[1] !== '' || hostProbe[2] !== '' || hostProbe[3] !== '' ||
+    !/A host key is host:0 to host:9/.test(hostProbe[4]) || !/A host key is host:0 to host:9/.test(hostProbe[5]) ||
+    !/A host key is host:0 to host:9/.test(hostProbe[6]) || !/cannot turn by a host key/.test(hostProbe[7]) ||
+    !/cannot carry a host key/.test(hostProbe[8]) ||
+    hostProbe[9] !== 7 || hostProbe[10] !== -1 || hostProbe[11] !== -1 || hostProbe[12] !== -1 ||
+    JSON.stringify(hostProbe[13]) !== JSON.stringify(hostWant)) {
+  throw new Error(`host keys render, validate or paint incorrectly:\n${JSON.stringify(hostProbe, null, 1)}`);
 }
 const builtins = new Function(`${js}\nreturn RMT_BUILTIN.map(t=>t.id);`)();
 

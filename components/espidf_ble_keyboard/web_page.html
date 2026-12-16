@@ -1329,7 +1329,7 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 <dt><code>"keyboard"</code></dt><dd>The layout of the keys its <code>keyboard</code> key opens: <code>"us"</code>, <code>"uk"</code>, <code>"de"</code> or <code>"be"</code>. Left out, the keyboard&rsquo;s own here, and the card&rsquo;s <code>keyboard_layout</code> in Home Assistant.</dd>
 <dt><code>"theme"</code></dt><dd>Size and colour, e.g. <code>"maxw": "250px", "zoom": "1.25",</code> &mdash; <code>maxw</code> is how wide the remote may draw, <code>zoom</code> scales all of it at once: buttons, their icons and labels, the gaps, the d&#8209;pad and the rockers. <code>maxw</code> is measured before the zoom, so it grows too &mdash; halve one to hold the width while the buttons get bigger.</dd>
 </dl>
-A button is its action name, or <code>["spare1","Netflix"]</code> to label it &mdash; pair that with an override on the same host and the key both reads and does what you want &mdash; or <code>["spare1","Netflix","#e50914 wide"]</code> to colour and size it (<code>light sm md lg xl wide sq squircle</code>, <code>s:50</code> for a size in pixels instead of <code>sm</code>&ndash;<code>xl</code>, or <code>fill h:80</code> for rectangles that share their row's width, and <code>ts:18</code> for the label's text size). Add <code>icon:</code> and a name among those options to put an icon from <strong>Button Icons</strong> on the key &mdash; <code>["spare1","Netflix","icon:netflix lg sq"]</code>, with <code>ih:36</code> to draw it larger or smaller than the key's size gives it &mdash; and its label becomes the tooltip, and what the key shows if the icon is missing. <code>theme</code> is optional, its <code>bg</code> takes a gradient, and <code>label_size</code> sizes the captions over key columns, rockers, pots and sliders.</div>
+A button is its action name, or <code>["spare1","Netflix"]</code> to label it &mdash; pair that with an override on the same host and the key both reads and does what you want &mdash; or <code>["spare1","Netflix","#e50914 wide"]</code> to colour and size it (<code>light sm md lg xl wide sq squircle</code>, <code>s:50</code> for a size in pixels instead of <code>sm</code>&ndash;<code>xl</code>, or <code>fill h:80</code> for rectangles that share their row's width, and <code>ts:18</code> for the label's text size). Add <code>icon:</code> and a name among those options to put an icon from <strong>Button Icons</strong> on the key &mdash; <code>["spare1","Netflix","icon:netflix lg sq"]</code>, with <code>ih:36</code> to draw it larger or smaller than the key's size gives it &mdash; and its label becomes the tooltip, and what the key shows if the icon is missing. A key written <code>"host:1"</code> switches the keyboard to that host (numbered as <code>switch_host:</code> takes it), as its button in the host bar does: it shows the host&rsquo;s name unless it has a label, and lights up while that host is the active one. <code>theme</code> is optional, its <code>bg</code> takes a gradient, and <code>label_size</code> sizes the captions over key columns, rockers, pots and sliders.</div>
 </div>
 </div>
 <div class="hid-panel" id="ico-panel">
@@ -2236,7 +2236,8 @@ const RMT_SIDE_GAP=[0,200];
 const RMT_GROUP_NAME=/^[a-z0-9][a-z0-9_]{0,14}$/;
 const RMT_GROUP_MAX=16;
 // A group's "host": the slot it switches to while open, numbered as switch_host:
-// takes it — 0 up to one short of this, the firmware's most host slots.
+// takes it — 0 up to one short of this, the firmware's most host slots. A host
+// key's slot (host:<slot>) is numbered the same way.
 const RMT_GROUP_HOSTS=10;
 // The same two things for an lcd line: what a line may carry, and the values
 // this firmware can resolve on its own. A built-in is spelled with a leading @
@@ -2308,6 +2309,28 @@ function useIcons(map){
 // The group a key opens — group:apps opens "apps" — or '' for any other key.
 function groupOf(a){
   return typeof a==='string'&&a.indexOf('group:')===0&&RMT_GROUP_NAME.test(a.slice(6))?a.slice(6):'';
+}
+// The host a key switches to — host:2 is slot 2, numbered as switch_host: takes
+// it — or -1 for any other key. The remote acts on these itself, as a tap on that
+// host's button in the host bar, so one is never sent as it is.
+function hostKeyOf(a){
+  const m=typeof a==='string'&&/^host:(0|[1-9]\d?)$/.exec(a);
+  return m&&+m[1]<RMT_GROUP_HOSTS?+m[1]:-1;
+}
+// What the host keys a remote has drawn show: the host's name on a key with no
+// label or icon of its own, cut to a label's 16 characters, the name in every
+// one's tooltip, and the key lit while its host is the active one, unless it
+// lights from a source of its own (lit:). nameOf(slot) is the host's name, or ''
+// where it has none; active is the active slot, or -1 when that is not known.
+// Writes only what changed, so it can run on every update.
+function hostFaces(root,nameOf,active){
+  root.querySelectorAll('.rmt-btn[data-host]').forEach(b=>{
+    const n=+b.dataset.host,name=String(nameOf(n)||'Host '+(n+1));
+    const face=name.length>16?name.slice(0,15)+'…':name,tip='Switch to '+name;
+    if(b.hasAttribute('data-hname')&&b.textContent!==face)b.textContent=face;
+    if(b.title!==tip)b.title=tip;
+    if(!b.hasAttribute('data-lit'))b.classList.toggle('lit',n===active);
+  });
 }
 // A group's "open" or "close": a key the device runs, as the host the group
 // opened on — its Host Action, so a style names keys and never actions — or ''.
@@ -4014,6 +4037,8 @@ function hostBtn(s,active,kb){
       // And that a host's style may have been changed from somewhere else, so its
       // row doesn't go on naming the old one — which + and − would step from.
       if(window.onHostsChanged)window.onHostsChanged(d);
+      // The remote's host keys light up as the bar does, and take its names.
+      if(window.paintHostKeys)window.paintHostKeys();
       drawBar(d,linked);
     }).catch(()=>{
       // A request that didn't arrive says nothing about the hosts: they are all
@@ -4083,8 +4108,11 @@ function hostBtn(s,active,kb){
     // of a second from now when the device answers — and drawing it now is what
     // lets the popped-out window be resized to it, because that resize only
     // works inside a press and the answer arrives long after this one is over.
-    // If the switch fails, the next poll puts it back.
-    if(window.applyTemplate)window.applyTemplate(s.tpl||'default');
+    // If the switch fails, the next poll puts it back. A tab showing a host's
+    // page keeps that page's style whichever host is active (drawSlot), so it has
+    // nothing to draw: drawn, the new host's style showed until the answer.
+    if(window.applyTemplate&&!(LOCAL_HOSTS&&hostLock()!==null&&drawSlot(LOCAL_HOSTS)===hostLock()))
+      window.applyTemplate(s.tpl||'default');
     if(window.onRemoteFitNow)window.onRemoteFitNow();
     apiPost('switch_host',{slot:s.slot})
       .then(()=>loadHosts(true)).catch(()=>{});
@@ -4158,6 +4186,8 @@ function hostBtn(s,active,kb){
       }
       wrap.appendChild(bar);
     });
+    // A remote driving one of them shows its hosts on its host keys.
+    if(window.paintHostKeys)window.paintHostKeys();
   }
   function pick(name,s,st){
     if(window.visitEnd)window.visitEnd();
@@ -4235,6 +4265,22 @@ function hostBtn(s,active,kb){
     const i=Math.max(0,all.findIndex(e=>e.k===RMT_PEER&&e.s.slot===cur));
     const next=all[(i+(a==='prev_host_all'?-1:1)+all.length)%all.length];
     go(next.k,next.s);
+  };
+  // A style's host:<slot> key: that host of the keyboard this tab's remote drives,
+  // picked as a tap on its button in that keyboard's bar picks it — except that a
+  // host already active keeps its link, where the bar would reconnect it, and
+  // only a group's visit ends. A slot the keyboard hasn't got does nothing.
+  window.hostKey=function(slot){
+    if(RMT_PEER===null){
+      const s=LOCAL_HOSTS&&(LOCAL_HOSTS.slots||[]).find(x=>x.slot===slot);
+      if(s&&window.pickLocalHost)window.pickLocalHost(s,false);
+      return;
+    }
+    const st=PEERS[RMT_PEER]&&PEERS[RMT_PEER].state,s=st&&st.hosts&&(st.hosts.slots||[]).find(x=>x.slot===slot);
+    if(!s)return;
+    // Its active host, or the one just tapped there that its state hasn't caught up with.
+    if(slot===(pending(RMT_PEER)?PEER_PENDING.slot:st.hosts.active)){if(window.visitEnd)window.visitEnd();return}
+    pick(RMT_PEER,s,st);
   };
   // Presets for macros and Host Actions that drive a linked keyboard — one set
   // per peer, only on a keyboard that has some, renewed when the list changes.
@@ -6432,6 +6478,9 @@ function insertStep(el,val){
         // the key in the middle and nothing else.
         if(!sets&&keys.slice(0,2).some(it=>groupOf(Array.isArray(it)?it[0]:it)))
           return 'A pot cannot turn by a group key — put it in the middle, or on a key of its own';
+        // Nor by a host key, which switches host rather than sending a step.
+        if(!sets&&keys.slice(0,2).some(it=>hostKeyOf(Array.isArray(it)?it[0]:it)>=0))
+          return 'A pot cannot turn by a host key — put it in the middle, or on a key of its own';
         items=keys;
       }else if(s[0]==='slider'){
         // Dragged to a value: sent to "set" once, or as presses of its two
@@ -6495,6 +6544,8 @@ function insertStep(el,val){
         // Its thumb is pressed through its own path, which only sends.
         if(keys.some(it=>groupOf(Array.isArray(it)?it[0]:it)))
           return 'A slider cannot carry a group key — put it on a key of its own';
+        if(keys.some(it=>hostKeyOf(Array.isArray(it)?it[0]:it)>=0))
+          return 'A slider cannot carry a host key — put it on a key of its own';
         items=keys;
       }else if(s[0]==='lcd'){
         // Lines are ["Label","key"], label first — the way a strip or rocker
@@ -6617,6 +6668,10 @@ function insertStep(el,val){
           if(groupNames.indexOf(g)<0)return 'No group "'+g+'" — add it under "groups", or check the spelling';
           continue;
         }
+        // host:<slot> switches to that host, as its button on the host bar does.
+        if(hostKeyOf(a)>=0)continue;
+        if(typeof a==='string'&&a.indexOf('host:')===0)
+          return 'A host key is host:0 to host:'+(RMT_GROUP_HOSTS-1)+', its host numbered as switch_host: takes it — "'+a+'"';
         // hasOwnProperty rather than a truthiness test: RMT_BTNS is an object
         // literal, so RMT_BTNS['constructor'] and ['__proto__'] are inherited and
         // truthy. ["row",["constructor","Hi"]] used to pass a check that claims
@@ -6998,8 +7053,11 @@ function insertStep(el,val){
   // A grid's columns, by the renderer's rule.
   const sbCols=s=>{const c=sbCfg(s),n=c?c.cols|0:0;return n>=1&&n<=8?n:2};
   const sbHas=a=>typeof a==='string'&&Object.prototype.hasOwnProperty.call(RMT_BTNS,a);
-  // What btnHtml draws a key for: an action, or a key that opens a group.
-  const sbKnown=a=>sbHas(a)||!!groupOf(a);
+  // What btnHtml draws a key for: an action, a key that opens a group, or one
+  // that switches host.
+  const sbKnown=a=>sbHas(a)||!!groupOf(a)||hostKeyOf(a)>=0;
+  // A host by the name the host bar gives it, for a slot this keyboard may not have.
+  const sbHostName=n=>slotNames[n]||'Host '+(n+1);
   const sbClone=v=>JSON.parse(JSON.stringify(v));
   const sbGet=(v,path)=>path.reduce((x,k)=>x==null?x:x[k],v);
   function sbPut(v,path,val){for(let n=0;n<path.length-1;n++)v=v[path[n]];v[path[path.length-1]]=val}
@@ -7026,8 +7084,8 @@ function insertStep(el,val){
   }
   const sbKeyOut=k=>k.o?[k.a,k.l,k.o]:k.l?[k.a,k.l]:k.a;
   function sbKeyName(it){
-    const k=sbKey(it),g=groupOf(k.a);
-    return k.l||(g?'Group “'+g+'”':sbHas(k.a)?RMT_BTNS[k.a].t:String(k.a));
+    const k=sbKey(it),g=groupOf(k.a),h=hostKeyOf(k.a);
+    return k.l||(g?'Group “'+g+'”':h>=0?sbHostName(h):sbHas(k.a)?RMT_BTNS[k.a].t:String(k.a));
   }
   // The spares the style leaves unused, its groups included, so a new key does
   // not double up on one that already does something.
@@ -7306,8 +7364,11 @@ function insertStep(el,val){
   }
   // Every action the remote has, grouped as the Remote Buttons panel groups them.
   // With grps, the style's groups to open come first — and, with fresh, a new one,
-  // which puts '+group'.
-  function sbActSel(f,val,put,none,grps,fresh){
+  // which puts '+group'. With hosts, where a key is drawn, this keyboard's hosts by
+  // name follow the other host keys, each a host:<slot> key — and a slot it hasn't
+  // got, when that is the key's now, so a style made on another keyboard shows
+  // what it asks for.
+  function sbActSel(f,val,put,none,grps,fresh,hosts){
     const s=sbEl('select',{f:f});
     if(none!=null)s.appendChild(sbEl('option',{value:''},[none]));
     if(grps&&(grps.length||fresh)){
@@ -7322,6 +7383,12 @@ function insertStep(el,val){
       const og=sbEl('optgroup',{label:(GROUP_NAMES[g]||'').replace(/&amp;/g,'&')});
       groups[g].forEach(b=>og.appendChild(sbEl('option',{value:b.action},[b.label])));
       s.appendChild(og);
+      if(!hosts||+g!==RMT_BTNS.next_host.g)return;
+      const hg=sbEl('optgroup',{label:'Switch to a host'}),cur=hostKeyOf(val);
+      Object.keys(slotNames).map(Number).sort((x,y)=>x-y)
+        .forEach(n=>hg.appendChild(sbEl('option',{value:'host:'+n},[slotNames[n]])));
+      if(cur>=0&&!(cur in slotNames))hg.appendChild(sbEl('option',{value:'host:'+cur},['Slot '+cur+' (not on this device)']));
+      if(hg.children.length)s.appendChild(hg);
     });
     s.value=val||'';
     s.addEventListener('change',()=>put(s.value));
@@ -7426,6 +7493,9 @@ function insertStep(el,val){
         .replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';'):'')+
       (groupHook(g.open)?' · on open '+g.open:'')+(groupHook(g.close)?' · on shut '+g.close:'')+'</div><div class="sb-glist">'+
       draw(g.sections)+'</div></div>').join('');
+    // Host keys named as this keyboard's hosts are, none of them lit: the drawing
+    // is the style, not the host the keyboard is on.
+    hostFaces(sbCanvas,n=>slotNames[n]||'',-1);
     rockerFit(sbCanvas);
     wantIcons(t);
     const q=sbSel,L=sbList(t);
@@ -7621,7 +7691,7 @@ function insertStep(el,val){
       const row=sbEl('div',{class:'sb-chips'},[sbEl('span',null,['Keys:'])]);
       for(let j=o;j<s.length;j++)
         row.appendChild(sbBtn(s[j]==='|'?(k==='grid'?'empty cell':'gap'):sbKeyName(s[j]),'Select it','it'+j,pick({sec:p,item:[j]})));
-      row.appendChild(sbActSel('add-key','',a=>{if(a)sbDo(x=>{const S=sbSec(x,p);S.push(a);return {sec:p,item:[S.length-1]}})},'Add key…',sbGrpOffer(t)));
+      row.appendChild(sbActSel('add-key','',a=>{if(a)sbDo(x=>{const S=sbSec(x,p);S.push(a);return {sec:p,item:[S.length-1]}})},'Add key…',sbGrpOffer(t),false,true));
       if(k==='row'||k==='grid')row.appendChild(sbBtn(k==='row'?'+ gap':'+ empty cell',
         k==='row'?'A gap that pushes the keys either side of it apart':'A cell left empty','add-gap',
         ()=>sbDo(x=>{const S=sbSec(x,p);S.push('|');return {sec:p,item:[S.length-1]}})));
@@ -7641,7 +7711,7 @@ function insertStep(el,val){
         for(let j=1;j<G.length;j++)row.appendChild(sbBtn(sbKeyName(G[j]),'Select it','g'+g+'-'+j,pick({sec:p,item:[g,j]})));
         if(k==='strip'||G.length<3)row.appendChild(sbActSel('g'+g+'-a','',a=>{if(a)sbDo(x=>{
           const H=sbSec(x,p)[g];H.push(a);return {sec:p,item:[g,H.length-1]};
-        })},'Add key…',sbGrpOffer(t)));
+        })},'Add key…',sbGrpOffer(t),false,true));
         row.appendChild(sbBtn('▲','Move this group up','g'+g+'-u',()=>sbDo(x=>{const S=sbSec(x,p);[S[g-1],S[g]]=[S[g],S[g-1]]}),g===o));
         row.appendChild(sbBtn('▼','Move this group down','g'+g+'-d',()=>sbDo(x=>{const S=sbSec(x,p);[S[g+1],S[g]]=[S[g],S[g+1]]}),g===s.length-1));
         row.appendChild(sbBtn('✕','Remove this group','g'+g+'-x',()=>sbDo(x=>{sbSec(x,p).splice(g,1)})));
@@ -7693,7 +7763,7 @@ function insertStep(el,val){
       const cur=S[O+at]!==undefined?sbKey(S[O+at]):{a:'',l:'',o:''};
       cur.a=a;
       S[O+at]=sbKeyOut(cur);
-    }),'nothing',k==='pot'?sbGrpOffer(sbT):null)]));
+    }),'nothing',k==='pot'?sbGrpOffer(sbT):null,false,k==='pot')]));
     sbInsp.appendChild(row);
     // The middle of a pot is a key like any other, so it has a key's fields.
     if(k==='pot'&&mid!==undefined)sbInsp.appendChild(sbEl('div',{class:'sb-chips'},[sbBtn('Middle key’s look…',
@@ -7909,15 +7979,18 @@ function insertStep(el,val){
     })));
     sbInsp.appendChild(head);
     const row=sbEl('div',{class:'sb-row'},[
-      sbEl('label',null,['Action',sbActSel('k-act',K.a,a=>{if(a==='+group')newGroup();else if(a)put(c=>{c.a=a})},null,grps,true)]),
+      sbEl('label',null,['Action',sbActSel('k-act',K.a,a=>{if(a==='+group')newGroup();else if(a)put(c=>{c.a=a})},null,grps,true,true)]),
       sbText('Label','k-lab',K.l,v=>put(c=>{c.l=v}),{max:16,w:'100px',
-             ph:sbHas(K.a)&&RMT_BTNS[K.a].x?RMT_BTNS[K.a].x:'its icon'})]);
+             ph:hostKeyOf(K.a)>=0?sbHostName(hostKeyOf(K.a)):sbHas(K.a)&&RMT_BTNS[K.a].x?RMT_BTNS[K.a].x:'its icon'})]);
     if(!fixed&&!(rk&&list.length>2))row.appendChild(sbActSel('k-add','',a=>{if(a)sbDo(x=>{
       holder(x).splice(idx+1,0,a);return at(idx+1);
-    })},'Add a key after it…',grps));
+    })},'Add a key after it…',grps,false,true));
     sbInsp.appendChild(row);
     if(og)sbInsp.appendChild(sbEl('div',{class:'sb-hint'},
       ['Opens its group over the remote, which shuts again once one of its keys is pressed — unless the group stays open.']));
+    if(hostKeyOf(K.a)>=0)sbInsp.appendChild(sbEl('div',{class:'sb-hint'},
+      ['Switches the keyboard to this host, as its button in the host bar does, and lights up while that host is '+
+       'the active one. With no label it shows the host’s name.']));
     sbInsp.appendChild(sbEl('div',{class:'sb-row'},sbLook(sbOpts(K.o),fn=>put(c=>{
       const r=sbOpts(c.o);fn(r);c.o=sbOptsOut(r);
     }),'k-')));
@@ -9805,6 +9878,9 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
     // A group key opens its group over the remote, and is never sent either.
     const g=groupOf(a);
     if(g){grp.open(g,el);return}
+    // A host key picks its host, as a tap on that host in the host bar does.
+    const hk=hostKeyOf(a);
+    if(hk>=0){if(window.hostKey)window.hostKey(hk);return}
     // A key that moves this tab between keyboards, or opens the keyboard under
     // the remote, is acted on here and never sent.
     if(RMT_PAGE_KEYS.indexOf(a)>=0){
@@ -10261,12 +10337,16 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
     // A group key opens one of the style's groups (groupWire) and sends nothing.
     // Its name passed groupOf's pattern, so it can go into the markup as it is.
     const grp=groupOf(a);
+    // A host key switches to its host (hostKeyOf), and shows that host's name
+    // once it is known (hostFaces); until then, its number as the host bar has it.
+    const hk=hostKeyOf(a);
     // Own properties only, for the reason validateTpl gives. Repeated inline
     // rather than shared: that helper lives in the other IIFE, and hoisting one
     // across is its own job (see the note about esc()).
-    const b=grp?{t:'Opens group '+grp,i:'grp_show'}:Object.prototype.hasOwnProperty.call(RMT_BTNS,a)?RMT_BTNS[a]:null;
+    const b=grp?{t:'Opens group '+grp,i:'grp_show'}:hk>=0?{t:'Switch to host '+(hk+1),x:'Host '+(hk+1)}:
+      Object.prototype.hasOwnProperty.call(RMT_BTNS,a)?RMT_BTNS[a]:null;
     if(!b)return '';   // a style naming a button this firmware doesn't have
-    const tip=(lab!=null&&lab!=='')?esc(lab)+(grp?' — opens group '+grp:' — runs '+a):b.t;
+    const tip=(lab!=null&&lab!=='')?esc(lab)+(grp?' — opens group '+grp:hk>=0?' — switches host':' — runs '+a):b.t;
     let cls='',css='',lit='',ic='',hgt=0,ih=0,sz=0,ts=0;
     if(typeof opt==='string'){
       for(const tok of opt.split(/\s+/)){
@@ -10331,7 +10411,9 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
     const own=o=>Object.prototype.hasOwnProperty.call(o,ic);
     const pic=!ic?'':own(RI)?icon(ic):own(RMT_ICONS)?icon(RMT_ICONS[ic]):'';
     const face=inner!=null?inner:pic||((lab!=null&&lab!=='')?esc(lab):(b.i?icon(b.i):(b.x||'')));
-    return '<button class="rmt-btn'+(b.c?' '+b.c:'')+cls+'" data-action="'+a+'"'+
+    // A host key's slot, and whether its face is the name hostFaces fills in.
+    const hs=hk<0?'':' data-host="'+hk+'"'+(inner==null&&!pic&&(lab==null||lab==='')?' data-hname':'');
+    return '<button class="rmt-btn'+(b.c?' '+b.c:'')+cls+'" data-action="'+a+'"'+hs+
            (b.r?' data-repeat="1"':'')+(lit?' data-lit="'+esc(lit)+'"':'')+
            (css?' style="'+css+'"':'')+
            ' title="'+tip+'">'+face+'</button>';
@@ -10743,6 +10825,17 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
   // What is actually drawn, not just which style it came from. A style edited in
   // place keeps its id, so an id-only check would leave the old body on screen.
   const tplKey=t=>JSON.stringify([t.sections,t.theme||null,t.keyboard||null,t.groups||null]);
+  // The style's host keys, named and lit for the keyboard this tab's remote
+  // drives: this one, or the linked keyboard it is on, with a host just tapped
+  // there counted as its active one until its state catches up, as its bar does.
+  // After every draw, and whenever either keyboard's hosts change.
+  function paintHostKeys(){
+    const p=peerLock(),st=p!==null&&PEERS[p]&&PEERS[p].state,h=p===null?LOCAL_HOSTS:st&&st.hosts;
+    const slots=(h&&h.slots)||[],w=PEER_PENDING;
+    const act=!h?-1:p!==null&&w&&w.name===p&&Date.now()<w.until?w.slot:h.active;
+    hostFaces(card,n=>{const s=slots.find(x=>x.slot===n);return s?s.name||'':''},typeof act==='number'?act:-1);
+  }
+  window.paintHostKeys=paintHostKeys;
   // Draws a style object. Split out of applyTemplate so the style editor can
   // show what it is about to save while that style exists nowhere but the box.
   function drawTemplate(t){
@@ -10769,6 +10862,8 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
     // itself on top — a pasted style being previewed brings its own.
     useIcons(Object.assign({},ICON_CACHE,t.icons||{}));
     body.innerHTML=groupsHtml(t)+t.sections.map(sectionHtml).join('');
+    // Before anything measures the keys: a host's name is wider than its number.
+    paintHostKeys();
     lastDrawnTpl=t;
     kbdLayout(t.keyboard);
     wantIcons(t);

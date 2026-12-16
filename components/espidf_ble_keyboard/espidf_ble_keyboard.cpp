@@ -6901,6 +6901,11 @@ void EspidfBleKeyboard::execute_action(const std::string &action) {
              action == "keyboard" || action == "typing" || action == "touchpad" ||
              action.rfind("group:", 0) == 0)
         ESP_LOGI(TAG, "%s only does something on a remote's screen", action.c_str());
+    // A style's host:<slot> key, which a remote acts on as a tap on that host in
+    // its host bar. Consumed in every build, so it is never typed on the host;
+    // a macro switches host with switch_host:<slot>.
+    else if (action.rfind("host:", 0) == 0)
+        ESP_LOGI(TAG, "%s only does something on a remote's screen", action.c_str());
     else if (action == "left_click")   send_mouse_click(0x01);
     else if (action == "right_click")  send_mouse_click(0x02);
     else if (action == "middle_click") send_mouse_click(0x04);
