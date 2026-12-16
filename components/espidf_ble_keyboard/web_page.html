@@ -11986,6 +11986,15 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
   pollEvery(pollSent,1200);
   if(window.ResizeObserver){new ResizeObserver(()=>{if(map.clientWidth!==lastW)draw()}).observe(map)}
   else{window.addEventListener('resize',draw)}
+  // The goto scale is the active host's: re-read it when the host moves, or the
+  // boxes keep the last host's and a nudge or calibration saves that onto this one.
+  const prevSwitched=window.onHostSwitched;let shownSlot=null;
+  window.onHostSwitched=function(s){
+    if(prevSwitched)prevSwitched(s);
+    if(typeof s!=='number'||s===shownSlot)return;
+    const first=shownSlot===null;shownSlot=s;
+    if(!first)load();
+  };
   load();
 })();
 

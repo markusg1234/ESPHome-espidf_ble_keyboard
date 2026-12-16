@@ -32,6 +32,10 @@ web control page shows the matching version badge.
   waiting for it, and can run a key of your choice as it opens and as it shuts. The remote keeps
   its style meanwhile, and the style builder sets all of it.
 
+### Fixed
+- **The Position Finder after a host switch** went on showing the previous host's goto scale, so
+  calibrating there saved that host's scale onto the new one. It now reads the new host's.
+
 ## v1.23.0 — 2026-12-13
 
 ### Added
