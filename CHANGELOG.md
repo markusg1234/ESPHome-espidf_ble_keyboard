@@ -28,9 +28,10 @@ web control page shows the matching version badge.
   repeating, and `stop:all` stops everything that runs; a stop pressed while a macro runs no
   longer waits behind it. The web page has a Stop button while anything runs.
 - **Groups that visit another host, or run anything.** A group of keys can switch the keyboard
-  to another host while it is open and back when it shuts, with keys pressed during the reconnect
-  waiting for it, and can run a key of your choice as it opens and as it shuts. The remote keeps
-  its style meanwhile, and the style builder sets all of it.
+  to another host while it is open and back when it shuts, or when the page or window it is open
+  in closes, with keys pressed during the reconnect waiting for it, and can run a key of your
+  choice as it opens and as it shuts. The remote keeps its style meanwhile, and the style builder
+  sets all of it.
 - **Monitors per host.** A host's own `monitors`, `screen_width` and `screen_height` in its
   `hosts:` entry replace the top-level ones while it is active, so computers laid out
   differently can share one keyboard. A host without them works as before.

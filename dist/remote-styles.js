@@ -844,9 +844,20 @@ function rockerFit(root){
 }
 
 function groupWire(root,body,fit,turn){
-  let open=null,from=null,away=null;
+  let open=null,from=null,away=null,leaving=false;
   // Focus lives in the shadow root on the card, where document only sees the card.
   const focused=()=>body.getRootNode().activeElement;
+  // The page or its window going for good while a group is away on another host,
+  // or owes its close key: the close goes now, or nothing is left to send it and
+  // the keyboard stays where the group took it. Not when the page is only put
+  // by (persisted) — the back/forward cache, or a phone sending the tab to the
+  // background — as it comes back with the group still open. On this script's
+  // own window, so a picture-in-picture remote pinned back is no exit.
+  const onGo=e=>{
+    if(e.persisted||!away)return;
+    leaving=true;
+    try{shut()}finally{leaving=false}
+  };
   function shut(){
     const was=open,back=from,went=away;
     open=null;from=null;away=null;
@@ -854,7 +865,7 @@ function groupWire(root,body,fit,turn){
     was.hidden=true;
     body.classList.remove('rmt-popping','rmt-popfull','rmt-poppin');
     body.style.minHeight=body.style.minWidth='';
-    if(went)turn(went,false);
+    if(went){window.removeEventListener('pagehide',onGo);turn(went,false,leaving)}
     return {was,back};
   }
   function close(){
@@ -944,7 +955,10 @@ function groupWire(root,body,fit,turn){
     }
     open=p;from=el||null;
     const d=p.dataset;
-    if(turn&&(d.host!==undefined||d.open||d.close)&&turn(p,true)!==false)away=p;
+    if(turn&&(d.host!==undefined||d.open||d.close)&&turn(p,true)!==false){
+      away=p;
+      window.addEventListener('pagehide',onGo);
+    }
     // Into the group, for whoever opened it from the keyboard.
     const first=[...p.querySelectorAll('.rmt-btn')].find(b=>b.style.visibility!=='hidden');
     if(had&&first)first.focus({preventScroll:true});

@@ -2872,11 +2872,23 @@ function rockerFit(root){
 // size, for a window sized around it. A group with a host or a key to run as it
 // opens or shuts (data-host, data-open, data-close) calls turn(group,true) once it
 // is open, which acts on them unless it returns false, and turn(group,false)
-// whenever a group that did shuts, however it shuts.
+// whenever a group that did shuts, however it shuts — the page closing too, when
+// turn(group,false,true) is the last thing the page sends.
 function groupWire(root,body,fit,turn){
-  let open=null,from=null,away=null;
+  let open=null,from=null,away=null,leaving=false;
   // Focus lives in the shadow root on the card, where document only sees the card.
   const focused=()=>body.getRootNode().activeElement;
+  // The page or its window going for good while a group is away on another host,
+  // or owes its close key: the close goes now, or nothing is left to send it and
+  // the keyboard stays where the group took it. Not when the page is only put
+  // by (persisted) — the back/forward cache, or a phone sending the tab to the
+  // background — as it comes back with the group still open. On this script's
+  // own window, so a picture-in-picture remote pinned back is no exit.
+  const onGo=e=>{
+    if(e.persisted||!away)return;
+    leaving=true;
+    try{shut()}finally{leaving=false}
+  };
   function shut(){
     const was=open,back=from,went=away;
     open=null;from=null;away=null;
@@ -2884,7 +2896,7 @@ function groupWire(root,body,fit,turn){
     was.hidden=true;
     body.classList.remove('rmt-popping','rmt-popfull','rmt-poppin');
     body.style.minHeight=body.style.minWidth='';
-    if(went)turn(went,false);
+    if(went){window.removeEventListener('pagehide',onGo);turn(went,false,leaving)}
     return {was,back};
   }
   function close(){
@@ -2974,7 +2986,10 @@ function groupWire(root,body,fit,turn){
     }
     open=p;from=el||null;
     const d=p.dataset;
-    if(turn&&(d.host!==undefined||d.open||d.close)&&turn(p,true)!==false)away=p;
+    if(turn&&(d.host!==undefined||d.open||d.close)&&turn(p,true)!==false){
+      away=p;
+      window.addEventListener('pagehide',onGo);
+    }
     // Into the group, for whoever opened it from the keyboard.
     const first=[...p.querySelectorAll('.rmt-btn')].find(b=>b.style.visibility!=='hidden');
     if(had&&first)first.focus({preventScroll:true});
@@ -9915,8 +9930,10 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
   // keyboard and the macro recorder hears it all. Meanwhile the remote keeps the
   // style it opened in (RMT_VISIT), or a new host's would redraw the body and the
   // group with it.
+  // A close sent as the page goes is sent keepalive: an ordinary fetch from a
+  // page that is unloading is called off with it.
   let going=null;
-  function groupTurn(p,on){
+  function groupTurn(p,on,leaving){
     const peer=peerLock(),wrap=a=>(peer!==null?'peer:'+peer+':':'')+a;
     if(on){
       const d=p.dataset,h=hostLock();
@@ -9935,7 +9952,8 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
     if(!g)return;
     const steps=(g.n>=0?['switch_host:back'].concat(g.close?['wait:connected']:[]).map(onPage):[])
       .concat(g.close?[g.close]:[]);
-    if(steps.length)api('press',{action:steps.join('|')});
+    if(steps.length&&leaving)apiPost('press',{action:steps.join('|')},{keepalive:true}).catch(()=>{});
+    else if(steps.length)api('press',{action:steps.join('|')});
     if(RMT_VISIT)RMT_VISIT.until=Date.now()+15000;
   }
   const grp=groupWire(card,body,kbdFit,groupTurn);
