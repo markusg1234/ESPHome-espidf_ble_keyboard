@@ -39,6 +39,12 @@ web control page shows the matching version badge.
   the host's name and lights up while that host is active. The style builder lists the hosts by
   name.
 
+### Changed
+- **Works with ESPHome 2026.12**, which builds with ESP-IDF 6.1 by default. That ESP-IDF still
+  drops a paired host's key each time it reconnects, so the fix that keeps hosts reconnecting covers
+  it, as it does 5.5.6. It now also covers a pinned 5.4.5, and stands down on 5.5.7, which has
+  Espressif's own fix.
+
 ### Fixed
 - **The Position Finder after a host switch** went on showing the previous host's goto scale, so
   calibrating there saved that host's scale onto the new one. It now reads the new host's.
