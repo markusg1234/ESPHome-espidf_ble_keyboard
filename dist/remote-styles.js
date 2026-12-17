@@ -904,11 +904,11 @@ function groupWire(root,body,fit,turn){
     const bb=body.getBoundingClientRect();
     const lined=(x,y)=>keys.filter(o=>under.some(u=>Math.abs(u.x-x-o.x)<3*kx&&Math.abs(u.y-y-o.y)<3*ky)).length;
     // One of its keys on the key that opened it, within `m` of the remote's edge.
-    const find=m=>{
+    const find=(m,list=keys)=>{
       const mx=m*kx,my=m*ky;
       const fits=(x,y)=>x>=bb.left+mx-1&&x+r0.width<=bb.right-mx+1&&y>=bb.top+my-1&&y+r0.height<=bb.bottom-my+1;
       let best=null;
-      for(const c of keys){
+      for(const c of list){
         const x=k.x-c.x,y=k.y-c.y;
         if(!fits(x,y))continue;
         const n=lined(x,y);
@@ -916,7 +916,30 @@ function groupWire(root,body,fit,turn){
       }
       return best;
     };
-    const best=find(0)||find(-9);
+    // Away from the nearer end of the remote: from a key in its lower half the
+    // panel opens upward, its bottom row on the key's row, and from the upper
+    // half downward, its top row there — over the key and the rows beyond it,
+    // never hanging into the ones on the other side. A key of that row goes on
+    // the key when one can. When none can without leaving the remote, as from the
+    // end of a row wider than the panel's bottom one, the row stays on the key's
+    // row and the panel slides in from the edge only as far as it must, still
+    // over the key. Failing both, any of its keys on the key, as before.
+    const up=k.y>=(bb.top+bb.bottom)/2;
+    const ys=keys.map(o=>o.y),ey=up?Math.max(...ys):Math.min(...ys);
+    const edge=keys.filter(o=>Math.abs(o.y-ey)<3*ky);
+    const slide=m=>{
+      const mx=m*kx,my=m*ky,lo=bb.left+mx,hi=bb.right-mx-r0.width;
+      if(hi<lo-1)return null;
+      let best=null;
+      for(const c of edge){
+        const y=k.y-c.y;
+        if(y<bb.top+my-1||y+r0.height>bb.bottom-my+1)continue;
+        const x0=k.x-c.x,x=Math.max(lo,Math.min(x0,hi)),d=Math.abs(x-x0);
+        if(!best||d<best.d)best={x,y,d};
+      }
+      return best;
+    };
+    const best=find(0,edge)||find(-9,edge)||slide(0)||slide(-9)||find(0)||find(-9);
     const x=best?best.x:Math.max(bb.left,Math.min(k.x-r0.width/2,bb.right-r0.width));
     const y=best?best.y:Math.max(bb.top,Math.min(k.y-r0.height/2,bb.bottom-r0.height));
     st.left=(x-r0.left)/kx+'px';

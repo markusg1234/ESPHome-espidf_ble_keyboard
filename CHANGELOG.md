@@ -54,6 +54,9 @@ web control page shows the matching version badge.
 - **Running out of memory just after a restart** with the web page open. A page reply that would
   leave the keyboard too little memory now waits a moment and the page asks again, and the panel
   values no longer briefly need twice their memory.
+- **A group opened from the end of a row** could hang a row below its key when its own last row
+  was too short to reach the key. It now opens upward from a key low on the remote and downward
+  from one high up, sliding in from the edge when it has to.
 
 ## v1.23.0 — 2026-12-13
 
