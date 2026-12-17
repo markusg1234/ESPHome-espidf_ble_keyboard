@@ -3502,6 +3502,26 @@ void EspidfBleKeyboard::setup() {
         return;
     }
 
+#ifdef USE_BLE_KB_RELEASE_CLASSIC_BT
+#ifdef CONFIG_IDF_TARGET_ESP32
+    // The original ESP32's controller keeps internal memory for Classic Bluetooth
+    // (15,448 bytes in an LE-only build), which this keyboard never uses. ESP-IDF
+    // hands it to the heap only before the controller starts. It is the kind of
+    // memory the keyboard runs out of: idle it has 18-25 KB, and a host switch
+    // takes about 15 for a second (2026-12-17). release_classic_bt_memory: false
+    // keeps it.
+    {
+        const size_t before = heap_caps_get_free_size(MALLOC_CAP_8BIT);
+        const esp_err_t rel = esp_bt_controller_mem_release(ESP_BT_MODE_CLASSIC_BT);
+        classic_bt_freed_ =
+            rel == ESP_OK ? (int32_t) heap_caps_get_free_size(MALLOC_CAP_8BIT) - (int32_t) before : -1;
+        if (rel == ESP_OK)
+            ESP_LOGI(TAG, "Classic Bluetooth memory given to the heap: %ld B", (long) classic_bt_freed_);
+        else
+            ESP_LOGW(TAG, "Classic Bluetooth memory kept: %s", esp_err_to_name(rel));
+    }
+#endif
+#endif
     esp_bt_controller_config_t bt_cfg = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
     esp_err_t bt_ret = esp_bt_controller_init(&bt_cfg);
     if (bt_ret == ESP_OK) bt_ret = esp_bt_controller_enable(ESP_BT_MODE_BLE);

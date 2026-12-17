@@ -45,6 +45,9 @@ web control page shows the matching version badge.
   drops a paired host's key each time it reconnects, so the fix that keeps hosts reconnecting covers
   it, as it does 5.5.6. It now also covers a pinned 5.4.5, and stands down on 5.5.7, which has
   Espressif's own fix.
+- **15 KB more working memory on the original ESP32.** The Bluetooth controller kept it for Classic
+  Bluetooth, which the keyboard never uses; it now goes to the heap at start-up.
+  `release_classic_bt_memory: false` keeps it reserved.
 
 ### Fixed
 - **The Position Finder after a host switch** went on showing the previous host's goto scale, so

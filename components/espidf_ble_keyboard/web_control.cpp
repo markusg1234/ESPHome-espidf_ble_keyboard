@@ -1090,7 +1090,7 @@ class BleKbWebHandler : public AsyncWebHandler {
       // image against its partition, and chip the flash chip against what the
       // firmware was built for, both read once at setup (read_flash_sizes).
       std::string json = "{\"free\":";
-      json.reserve(128);
+      json.reserve(224);
       json += std::to_string(heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
       json += ",\"min\":";
       json += std::to_string(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
@@ -1115,6 +1115,16 @@ class BleKbWebHandler : public AsyncWebHandler {
         json += ",\"chip_set\":";
         json += std::to_string(flash_set);
       }
+      // The heap allocations come from, the one the reserve and the switch
+      // checks read: the figures above count some 29 KB of IRAM besides.
+      json += ",\"free8\":";
+      json += std::to_string(heap_caps_get_free_size(MALLOC_CAP_8BIT));
+      json += ",\"min8\":";
+      json += std::to_string(heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT));
+#ifdef USE_BLE_KB_RELEASE_CLASSIC_BT
+      json += ",\"bt_freed\":";
+      json += std::to_string(kb_->classic_bt_freed());
+#endif
       json += "}";
       send_response(200, "application/json", json);
       return;

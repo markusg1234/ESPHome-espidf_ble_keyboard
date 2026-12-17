@@ -157,6 +157,7 @@ espidf_ble_keyboard:
 
   presence_scan: true
   bluetooth_logs: warnings       # the Bluetooth stack's own log lines: warnings, errors or none (less flash)
+  release_classic_bt_memory: true  # unused Classic Bluetooth memory to the heap, original ESP32 only
   # ir_transmitter: ir_tx        # the IR blocks at the end: send codes with ir:<name>
   # ir_receiver: ir_rx           # learn them from a remote on the web page
   # ir_carrier_frequency: 38kHz

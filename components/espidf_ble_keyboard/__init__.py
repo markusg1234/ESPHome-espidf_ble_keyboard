@@ -72,6 +72,7 @@ CONF_ACTIONS = "actions"
 CONF_BATTERY_LEVEL = "battery_level"
 CONF_PRESENCE_SCAN = "presence_scan"
 CONF_BLUETOOTH_LOGS = "bluetooth_logs"
+CONF_RELEASE_CLASSIC_BT_MEMORY = "release_classic_bt_memory"
 CONF_IR_TRANSMITTER = "ir_transmitter"
 CONF_IR_RECEIVER = "ir_receiver"
 CONF_IR_CARRIER_FREQUENCY = "ir_carrier_frequency"
@@ -747,6 +748,11 @@ CONFIG_SCHEMA = cv.All(
         cv.Optional(CONF_BLUETOOTH_LOGS, default="warnings"): cv.one_of(
             *BLUETOOTH_LOGS, lower=True
         ),
+        # The original ESP32's Bluetooth controller keeps 15 KB of internal memory
+        # for Classic Bluetooth, which this keyboard never uses. Handed back to the
+        # heap at start-up, where the keyboard has least to spare. false keeps it
+        # reserved. No effect on the other chips, which have no Classic Bluetooth.
+        cv.Optional(CONF_RELEASE_CLASSIC_BT_MEMORY, default=True): cv.boolean,
         # IR codes (ir_codes.cpp): learned from a remote through the receiver,
         # sent with the ir:<name> action through the transmitter. Either alone is
         # allowed: a receiver only learns, a transmitter only sends pasted codes.
@@ -938,6 +944,9 @@ async def to_code(config):
         cg.add_define("USE_BLE_KB_PC_HELPER")
         helper = config[CONF_PC_HELPER]
         cg.add(var.set_pc_helper(helper[CONF_KEY], helper[CONF_PORT]))
+
+    if config[CONF_RELEASE_CLASSIC_BT_MEMORY]:
+        cg.add_define("USE_BLE_KB_RELEASE_CLASSIC_BT")
 
     if config[CONF_PRESENCE_SCAN]:
         cg.add_define("USE_BLE_KB_PRESENCE")

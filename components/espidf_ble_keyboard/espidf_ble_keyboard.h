@@ -897,6 +897,11 @@ class EspidfBleKeyboard : public Component
   void switch_host(uint8_t slot, bool from_action = false);
   /// The slot a switch is waiting to be made for, or -1: see switch_has_room_().
   int8_t pending_switch() const { return pending_switch_.load(); }
+#ifdef USE_BLE_KB_RELEASE_CLASSIC_BT
+  /// Bytes of Classic Bluetooth memory given to the heap at start-up; 0 where the
+  /// chip has none, -1 if the controller refused (see setup()).
+  int32_t classic_bt_freed() const { return classic_bt_freed_; }
+#endif
   void forget_host(uint8_t slot);
   uint8_t active_host_slot() const { return active_slot_; }
   /// The slot whose style, hidden, hold and repeat lists the remote is drawn
@@ -1559,6 +1564,9 @@ class EspidfBleKeyboard : public Component
   std::atomic<int8_t> pending_switch_{-1};
   std::atomic<uint32_t> pending_switch_ms_{0};
   std::atomic<uint32_t> switch_started_ms_{0};
+#ifdef USE_BLE_KB_RELEASE_CLASSIC_BT
+  int32_t classic_bt_freed_{0};
+#endif
   bool switch_now_{false};
   bool switch_has_room_(uint8_t slot, bool from_action);
   bool switch_settled_() const;
