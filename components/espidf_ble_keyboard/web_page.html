@@ -329,6 +329,7 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
    the last row is one track wide, it cannot stretch to fill the bar. */
 .host-btn{position:relative;padding:8px 4px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--fg);font-size:11px;font-weight:500;cursor:pointer;text-align:center;touch-action:manipulation;transition:background .15s;overflow:hidden}
 .host-btn.active{background:var(--active);color:#fff;border-color:var(--active)}
+.host-btn.waiting{outline:2px dashed var(--active);outline-offset:-4px}
 /* Presence test: the keyboard just heard this host advertising. */
 .host-btn.seen::after{content:'';position:absolute;top:4px;right:4px;width:8px;height:8px;border-radius:50%;background:#43a047}
 .host-btn.occupied{border-color:var(--accent)}
@@ -4014,12 +4015,27 @@ function hostBtn(s,active,kb){
 (function(){
   const bar=document.getElementById('host-bar');
   let lastHostsRaw=null,lastMissing='';
+  // A switch the keyboard is holding until the last one has finished, or until it
+  // has the memory for it: its answer to switch_host was 204 (switch_has_room_ in
+  // the firmware). The bar
+  // shows the host still in use, with this one marked waiting, and is read every
+  // second until the switch has been made, for 20 s at most.
+  let hostWait=null;
+  function hostWaiting(txt){
+    if(!hostWait)return;
+    let act=null;
+    try{act=JSON.parse(txt).active}catch(e){}
+    clearTimeout(hostWait.t);
+    if(act===hostWait.slot||Date.now()>hostWait.until){hostWait=null;lastHostsRaw=null;return}
+    hostWait.t=setTimeout(()=>loadHosts(true),1000);
+  }
   // `force` skips the shared read's brief cache — for the read straight after a
   // host switch, which must see the new slot.
   function loadHosts(force){
     // A 409 is the device short of memory for this reply just now; the catch
     // below leaves the bar as it is and the next poll asks again.
     hostsText(force===true).then(txt=>{
+      hostWaiting(txt);
       if(txt===lastHostsRaw)return;
       lastHostsRaw=txt;
       const d=JSON.parse(txt);
@@ -4112,6 +4128,7 @@ function hostBtn(s,active,kb){
       }
       d.slots.forEach(s=>{
         const b=hostBtn(s,s.slot===d.active,'');
+        if(hostWait&&hostWait.slot===s.slot&&s.slot!==d.active)b.classList.add('waiting');
         onTap(b,()=>pickLocal(s,true),'active');
         bar.appendChild(b);
       });
@@ -4153,7 +4170,12 @@ function hostBtn(s,active,kb){
       window.applyTemplate(s.tpl||'default');
     if(window.onRemoteFitNow)window.onRemoteFitNow();
     apiPost('switch_host',{slot:s.slot})
-      .then(()=>loadHosts(true)).catch(()=>{});
+      .then(r=>{
+        if(hostWait)clearTimeout(hostWait.t);
+        hostWait=r.status===204?{slot:s.slot,until:Date.now()+20000}:null;
+        if(hostWait)lastHostsRaw=null;   // redraw: the bar was marked for the switch
+        loadHosts(true);
+      }).catch(()=>{});
   }
   window.pickLocalHost=pickLocal;
   pollEvery(loadHosts,5000);

@@ -54,6 +54,10 @@ web control page shows the matching version badge.
 - **Running out of memory just after a restart** with the web page open. A page reply that would
   leave the keyboard too little memory now waits a moment and the page asks again, and the panel
   values no longer briefly need twice their memory.
+- **Switching hosts quickly** could run the keyboard out of memory and restart it, or leave a host
+  that was still connecting stuck on a link the keyboard had dropped until a restart. One switch now
+  waits for the last to finish (or for memory), and a tap made meanwhile replaces it; the host bar
+  marks the host it is waiting for. The page's memory reserve went from 16 KB to 10 KB.
 - **A group opened from the end of a row** could hang a row below its key when its own last row
   was too short to reach the key. It now opens upward from a key low on the remote and downward
   from one high up, sliding in from the edge when it has to.

@@ -1085,6 +1085,8 @@ Keys sent before a host is ready are lost, so put `wait:connected` after every s
 
 > Run such macros from the web page, a remote key or Home Assistant's `run_action`, which all use the keyboard's own action task. The YAML `espidf_ble_keyboard.run_action` automation action, and pressing one of the keyboard's own YAML `button:` entities, run on ESPHome's main loop, which stalls for as long as the wait lasts.
 
+**One switch at a time.** A switch asked for while the last one is still in progress waits until that host has connected and is ready, or for 3 seconds. It also waits while the keyboard is short of memory, under 10 KB free, for 15 seconds at most. A tap made meanwhile replaces it, so tapping through several hosts ends on the last one. The host bar marks the waiting host with a dashed outline until the switch is made, and a macro pauses at that step. Two switches overlapping could run the keyboard out of memory. Switching away from a host that was still connecting could also leave that host holding a link the keyboard had dropped, so it ignored the keyboard until a restart.
+
 ### A Slot That Never Advertises
 
 Not every slot has to be a Bluetooth host. Give it `advertise: false` in its `hosts:` entry, or untick **Advertise over Bluetooth** in the [Host Actions](#host-actions-per-host-overrides) card, and the slot keeps everything that makes a slot useful — its own remote style, per-host overrides, hidden/hold/repeat lists, a place in the host switcher — but the radio stays silent on it. Nothing advertises, nothing can find it, nothing can connect.

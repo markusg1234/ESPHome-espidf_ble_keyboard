@@ -14,6 +14,7 @@
 #include "nvs.h"
 #include "esp_random.h"
 #include "esp_timer.h"
+#include "esp_heap_caps.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -3197,11 +3198,79 @@ void EspidfBleKeyboard::release_style_hold_() {
 
 bool EspidfBleKeyboard::is_advertising() const { return s_adv_running.load(); }
 
+// One host switch at a time. A switch drops one link and builds the next, and two
+// that overlap went wrong twice on 2026-12-17, both from taps on the page's host
+// bar. A tap 90 ms after the last host connected ran the heap out (an abort in the
+// panel rebuild, the first small allocation to find nothing left). A tap while the
+// last host was still connecting left that host's link open: it finished
+// connecting after the keyboard had moved on, so two hosts were up, the keyboard
+// kept the newer, and the older thought itself connected and ignored every
+// invitation until a restart. So a switch waits while the last one is still in
+// play, until its host is connected and ready, the slot has no radio, or
+// SWITCH_SETTLE_MS has passed. It also waits while free memory is under
+// SWITCH_FLOOR, as a switch takes several KB for about a second. SWITCH_WAIT_MS
+// bounds the wait, so a build that idles below the floor still switches, later.
+// Free memory here is MALLOC_CAP_8BIT, what allocations come from: the page's
+// memory readout and the debug sensor count about 29 KB of IRAM besides.
+static const uint32_t SWITCH_SETTLE_MS = 3000;
+static const size_t SWITCH_FLOOR = 10 * 1024;
+static const uint32_t SWITCH_WAIT_MS = 15000;
+
+bool EspidfBleKeyboard::switch_settled_() const {
+    const uint32_t at = switch_started_ms_.load();
+    return at == 0 || host_ready_() || !slot_broadcasts(active_slot_) || millis() - at >= SWITCH_SETTLE_MS;
+}
+
+bool EspidfBleKeyboard::switch_room_() const {
+    return switch_settled_() && heap_caps_get_free_size(MALLOC_CAP_8BIT) >= SWITCH_FLOOR;
+}
+
+// Whether switch_host() goes ahead now. If so, a switch left waiting from before
+// is overtaken by this one. If not, a chain pauses at this step on whichever
+// task runs it, since the steps after it (wait:connected, keys meant for the new
+// host) count on the switch having happened. Anything else (the web page, Home
+// Assistant, a button) leaves the slot for loop() to switch to once there is
+// room and returns at once; an ask made meanwhile replaces it, so a run of taps
+// ends on the last host tapped instead of visiting each one.
+bool EspidfBleKeyboard::switch_has_room_(uint8_t slot, bool from_action) {
+    const TaskHandle_t self = xTaskGetCurrentTaskHandle();
+    // An action's switch to the host already connected keeps its link (see
+    // switch_host): nothing is dropped or built, so there is nothing to wait for,
+    // and a switch someone else left waiting still stands.
+    if (from_action && slot == active_slot_ && is_connected_ && link_slot_.load() == (int8_t) slot) return true;
+    if ((self == loop_task_ && switch_now_) || switch_room_()) {
+        pending_switch_.store(-1);
+        switch_started_ms_.store(millis() | 1);
+        return true;
+    }
+    if (switch_settled_())
+        ESP_LOGW(TAG, "Switch to slot %u waits for memory: %u B free", (unsigned) slot,
+                 (unsigned) heap_caps_get_free_size(MALLOC_CAP_8BIT));
+    else
+        ESP_LOGI(TAG, "Switch to slot %u waits for the last switch to finish", (unsigned) slot);
+    const bool on_loop = self == loop_task_;
+    if (from_action && (on_loop || (action_task_ != nullptr && self == action_task_))) {
+        const uint32_t start = millis();
+        while (!switch_room_() && millis() - start < SWITCH_WAIT_MS) {
+            vTaskDelay(pdMS_TO_TICKS(50));
+            if (on_loop) App.feed_wdt();
+            if (stopping_()) return false;   // stop: reached the chain waiting here
+        }
+        pending_switch_.store(-1);
+        switch_started_ms_.store(millis() | 1);
+        return true;
+    }
+    if (pending_switch_.load() < 0) pending_switch_ms_.store(millis());
+    pending_switch_.store((int8_t) slot);
+    return false;
+}
+
 void EspidfBleKeyboard::switch_host(uint8_t slot, bool from_action) {
     if (slot >= host_slots_) {
         ESP_LOGW(TAG, "Invalid host slot %u (max %u)", slot, host_slots_ - 1);
         return;
     }
+    if (!switch_has_room_(slot, from_action)) return;
 
     // An action switching to the host it is already connected to — a macro that
     // visits host 5, run on host 5 — keeps that link. Dropping it would only make
@@ -3395,6 +3464,9 @@ void EspidfBleKeyboard::setup() {
     s_instance = this;
     // ESPHome runs setup() and every loop() on the same task.
     loop_task_ = xTaskGetCurrentTaskHandle();
+    // Start-up reconnects the active host as a switch would, and a tap meanwhile
+    // waits for that the same way (switch_has_room_).
+    switch_started_ms_.store(millis() | 1);
     // Static storage, so it cannot fail; before Bluedroid can call back.
     s_bond_list_lock = xSemaphoreCreateMutexStatic(&s_bond_list_lock_buf);
     type_mutex_ = xSemaphoreCreateMutex();
@@ -3857,6 +3929,19 @@ void EspidfBleKeyboard::loop() {
     }
     if (pending_battery_notify_.exchange(false)) {
         send_battery_notify_();
+    }
+    // A host switch left waiting (switch_has_room_): made once the last one has
+    // finished and there is memory for it, or once it has waited SWITCH_WAIT_MS.
+    if (pending_switch_.load() >= 0 && (switch_room_() || millis() - pending_switch_ms_.load() >= SWITCH_WAIT_MS)) {
+        const int8_t want = pending_switch_.exchange(-1);
+        if (want >= 0) {
+            ESP_LOGI(TAG, "Switching to slot %d after waiting %u ms (%u B free)", (int) want,
+                     (unsigned) (millis() - pending_switch_ms_.load()),
+                     (unsigned) heap_caps_get_free_size(MALLOC_CAP_8BIT));
+            switch_now_ = true;
+            switch_host((uint8_t) want);
+            switch_now_ = false;
+        }
     }
     // Asked for from the web task and the action task; see request_publish_().
     if (const uint8_t pub = pending_publish_.exchange(0)) {

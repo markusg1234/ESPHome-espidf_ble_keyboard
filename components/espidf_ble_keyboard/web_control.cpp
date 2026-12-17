@@ -33,8 +33,11 @@ static uint32_t fw_used = 0, fw_total = 0, flash_chip = 0, flash_set = 0;
 // keyboard's own loop all allocate while a reloading page asks for its replies
 // one after another; twice the heap ran out there (2026-12-16, 2026-12-17) and
 // the device aborted. A reply that would cut into this is answered 409 instead,
-// and the page asks again a moment later. Idle, the heap has about 47 KB free.
-static const size_t HEAP_RESERVE = 16 * 1024;
+// and the page asks again a moment later. Idle, about 18-25 KB of it is free
+// (the 8-bit capable heap these checks read; the memory readout's 45-48 KB
+// counts some 29 KB of IRAM besides). 16 KB turned away the host list while
+// nothing was happening (2026-12-17), so 10.
+static const size_t HEAP_RESERVE = 10 * 1024;
 
 // ── Embedded HTML/JS page ───────────────────
 // The page itself lives in web_page.html, next to this file. __init__.py reads
@@ -2005,7 +2008,14 @@ class BleKbWebHandler : public AsyncWebHandler {
         return;
       }
       kb_->switch_host((uint8_t) slot);
-      send_response(200, "text/plain", "OK");
+      // Asked for before the last switch has finished, or while memory is short,
+      // a switch waits and the main loop makes it (switch_has_room_): 204 tells
+      // the page it has not happened yet. Not 202, which this web server sends
+      // as a 500.
+      if (kb_->pending_switch() == slot)
+        send_response(204, "text/plain", "");
+      else
+        send_response(200, "text/plain", "OK");
 
     } else if (path == "forget_host") {
       int slot = request->hasArg("slot") ? atoi(request->arg("slot").c_str()) : -1;
