@@ -28,6 +28,14 @@ static const char *const TAG = "ble_kb_web";
 // read_flash_sizes() at setup.
 static uint32_t fw_used = 0, fw_total = 0, flash_chip = 0, flash_set = 0;
 
+// Free heap a page reply must leave behind for the rest of the device. In the
+// seconds after a boot, Home Assistant reconnecting, a host connecting and the
+// keyboard's own loop all allocate while a reloading page asks for its replies
+// one after another; twice the heap ran out there (2026-12-16, 2026-12-17) and
+// the device aborted. A reply that would cut into this is answered 409 instead,
+// and the page asks again a moment later. Idle, the heap has about 47 KB free.
+static const size_t HEAP_RESERVE = 16 * 1024;
+
 // ── Embedded HTML/JS page ───────────────────
 // The page itself lives in web_page.html, next to this file. __init__.py reads
 // it at codegen, gzips it, and emits the bytes as a progmem array that setup()
@@ -407,7 +415,8 @@ __attribute__((noinline)) static int screen_keys_json(EspidfBleKeyboard *kb, int
   }
   // Twice what is stored covers the escaping, a line break in the grid above all.
   const size_t est = 160 + 2 * kb->screen_keys_size((uint8_t) slot) + 96 * EspidfBleKeyboard::MAX_SCREEN_KEYS;
-  if (heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < est + 2048) {
+  if (heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < est + 2048 ||
+      heap_caps_get_free_size(MALLOC_CAP_8BIT) < est + HEAP_RESERVE) {
     ESP_LOGW(TAG, "Screen keyboards (%u B) deferred: low on memory", (unsigned) est);
     body = "Low on memory, try again shortly";
     return 409;
@@ -923,14 +932,16 @@ class BleKbWebHandler : public AsyncWebHandler {
       // allocation aborts — this build has no exceptions — and a page refresh
       // lands several of these back to back on a heap that troughs near 23 KB;
       // /icon, /remote_templates and /buttons each rebooted the device that way.
-      // When no block fits, the request is answered 409 instead, and the page
-      // asks again after a pause.
+      // When no block fits, or the reply would leave less than HEAP_RESERVE
+      // free, the request is answered 409 instead, and the page asks again
+      // after a pause.
       auto heap_short = [&send_response](size_t need, const char *what, const char *name) {
         const size_t block = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
-        if (block >= need + 1024)
+        const size_t free_now = heap_caps_get_free_size(MALLOC_CAP_8BIT);
+        if (block >= need + 1024 && free_now >= need + HEAP_RESERVE)
           return false;
         ESP_LOGW(TAG, "%s%s%s (%u B) deferred: largest block %u B, free %u B", what, *name ? " " : "",
-                 name, (unsigned) need, (unsigned) block, (unsigned) heap_caps_get_free_size(MALLOC_CAP_8BIT));
+                 name, (unsigned) need, (unsigned) block, (unsigned) free_now);
         send_response(409, "text/plain", "Low on memory, try again shortly");
         return true;
       };

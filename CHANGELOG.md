@@ -44,6 +44,9 @@ web control page shows the matching version badge.
   calibrating there saved that host's scale onto the new one. It now reads the new host's.
 - **A tab kept on a host's page** briefly drew the other host's style when a host was picked in
   the host bar.
+- **Running out of memory just after a restart** with the web page open. A page reply that would
+  leave the keyboard too little memory now waits a moment and the page asks again, and the panel
+  values no longer briefly need twice their memory.
 
 ## v1.23.0 — 2026-12-13
 

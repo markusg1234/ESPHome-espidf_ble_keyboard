@@ -2076,7 +2076,9 @@ std::string EspidfBleKeyboard::host_label(uint8_t slot) const {
 
 std::vector<std::pair<std::string, std::string>> EspidfBleKeyboard::lcd_values() const {
     std::vector<std::pair<std::string, std::string>> out;
-    out.reserve(sources_.size() + 7);
+    // The most there can be: 12 built-ins, the PC Helper's 3 and the sources.
+    // Fewer, and the list grows part-way, briefly holding two copies of itself.
+    out.reserve(sources_.size() + 15);
 
     // The built-ins first: they cost nothing to produce and need no YAML, which
     // is what lets an imported style say something useful straight away.

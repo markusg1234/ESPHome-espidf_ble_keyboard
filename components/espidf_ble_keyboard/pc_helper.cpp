@@ -15,7 +15,12 @@
 #include "esphome/core/log.h"
 
 #include "lwip/sockets.h"
+#include "esp_idf_version.h"
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
+#include "psa/crypto.h"
+#else
 #include "mbedtls/md.h"
+#endif
 
 #include <cmath>
 #include <cstdlib>
@@ -50,6 +55,36 @@ void EspidfBleKeyboard::pc_helper_setup_() {
     ESP_LOGI(TAG, "Listening for the PC Helper on UDP %u", (unsigned) pc_helper_port_);
 }
 
+// HMAC-SHA256 of a datagram under the helper's key. The mbedTLS in ESP-IDF 6
+// keeps mbedtls_md_hmac() private, so there it goes through PSA, as ESPHome's
+// own hmac_sha256 does.
+static bool pc_hmac_sha256(const std::string &key, const void *data, size_t len, uint8_t out[32]) {
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
+    psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+    psa_set_key_type(&attr, PSA_KEY_TYPE_HMAC);
+    psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_SIGN_MESSAGE);
+    psa_set_key_algorithm(&attr, PSA_ALG_HMAC(PSA_ALG_SHA_256));
+    mbedtls_svc_key_id_t id = MBEDTLS_SVC_KEY_ID_INIT;
+    psa_status_t st = psa_import_key(&attr, (const uint8_t *) key.data(), key.size(), &id);
+    size_t n = 0;
+    if (st == PSA_SUCCESS) {
+        st = psa_mac_compute(id, PSA_ALG_HMAC(PSA_ALG_SHA_256), (const uint8_t *) data, len, out, 32, &n);
+        psa_destroy_key(id);
+    }
+    if (st == PSA_SUCCESS && n == 32) return true;
+    static bool warned = false;  // once: every datagram after it would say the same
+    if (!warned) {
+        warned = true;
+        ESP_LOGW(TAG, "PC Helper: PSA refused the HMAC (%d), so nothing it sends is accepted", (int) st);
+    }
+    return false;
+#else
+    const mbedtls_md_info_t *md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+    return md != nullptr && mbedtls_md_hmac(md, (const unsigned char *) key.data(), key.size(),
+                                            (const unsigned char *) data, len, out) == 0;
+#endif
+}
+
 // Constant time, so a guessed signature learns nothing from how long the answer took.
 static bool same16(const uint8_t *a, const uint8_t *b) {
     uint8_t d = 0;
@@ -62,11 +97,7 @@ void EspidfBleKeyboard::pc_helper_take_(const char *buf, size_t len, const socka
     size_t signed_len = 0;
     uint8_t mac[16], want[32];
     if (!pc_helper_split(buf, len, signed_len, mac)) return;
-    const mbedtls_md_info_t *md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
-    if (md == nullptr ||
-        mbedtls_md_hmac(md, (const unsigned char *) pc_helper_key_.data(), pc_helper_key_.size(),
-                        (const unsigned char *) buf, signed_len, want) != 0)
-        return;
+    if (!pc_hmac_sha256(pc_helper_key_, buf, signed_len, want)) return;
     if (!same16(want, mac)) {
         const uint32_t now = millis();
         if (pc_helper_bad_logged_ms_ == 0 || now - pc_helper_bad_logged_ms_ > 30000) {
@@ -448,8 +479,7 @@ void EspidfBleKeyboard::run_pc_click_(const std::string &args) {
                  args.c_str());
         return;
     }
-    const mbedtls_md_info_t *md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
-    if (pc_helper_fd_ < 0 || pc_helper_mutex_ == nullptr || md == nullptr) {
+    if (pc_helper_fd_ < 0 || pc_helper_mutex_ == nullptr) {
         ESP_LOGW(TAG, "pc_click: the PC Helper's UDP port is not open; see the log at boot");
         return;
     }
@@ -486,8 +516,7 @@ void EspidfBleKeyboard::run_pc_click_(const std::string &args) {
         char msg[160];
         size_t len = pc_helper_press_body(msg, sizeof(msg) - 40, pc_helper_last_n_[slot], press, x, y, look, app);
         uint8_t mac[32];
-        if (len != 0 && mbedtls_md_hmac(md, (const unsigned char *) pc_helper_key_.data(), pc_helper_key_.size(),
-                                        (const unsigned char *) msg, len, mac) == 0) {
+        if (len != 0 && pc_hmac_sha256(pc_helper_key_, msg, len, mac)) {
             static const char HEX[] = "0123456789abcdef";
             memcpy(msg + len, ";h=", 3);
             len += 3;

@@ -628,11 +628,16 @@ def _web_final_validate(config):
     return config
 
 
-# ESP-IDF 5.5.6 — what ESPHome 2026.10 builds with — wipes a paired host's keys from
-# memory every time it reconnects, so the reconnect after that is refused until the
-# keyboard restarts. bluedroid_smp_guard.cpp has the cause; these are the Bluedroid
-# functions it wraps to stop that one wipe. Still the same on esp-idf master.
-SMP_KEY_WIPE_FROM = cv.Version(5, 5, 6)
+# ESP-IDF releases that wipe a paired host's keys from memory every time it reconnects, so
+# the reconnect after that is refused until the keyboard restarts (espressif/esp-idf#19286).
+# bluedroid_smp_guard.cpp has the cause; these are the Bluedroid functions it wraps to stop
+# that one wipe. Espressif's fix (PR #19322) is in 5.5.7 but not in 6.1.1, what ESPHome
+# 2026.12 builds with: a range stays open until a release with the fix has been checked.
+SMP_KEY_WIPE = (
+    (cv.Version(5, 4, 5), cv.Version(5, 5, 0)),
+    (cv.Version(5, 5, 6), cv.Version(5, 5, 7)),
+    (cv.Version(6, 1, 1), None),
+)
 SMP_KEY_GUARD_WRAPS = (
     "smp_proc_pair_cmd",
     "smp_check_auth_req",
@@ -1124,7 +1129,7 @@ async def to_code(config):
     _bluetooth_logs(config)
 
     idf = _idf_version()
-    if idf is not None and idf >= SMP_KEY_WIPE_FROM:
+    if idf is not None and any(lo <= idf and (hi is None or idf < hi) for lo, hi in SMP_KEY_WIPE):
         cg.add_define("USE_BLE_KB_SMP_KEY_GUARD")
         for symbol in SMP_KEY_GUARD_WRAPS:
             cg.add_build_flag(f"-Wl,--wrap={symbol}")
