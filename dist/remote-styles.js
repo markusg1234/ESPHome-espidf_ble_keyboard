@@ -374,6 +374,16 @@ function hostFaces(root,nameOf,active){
   });
 }
 
+function spareFaces(root,nameOf){
+  root.querySelectorAll('.rmt-btn[data-sname]').forEach(b=>{
+    const a=b.dataset.action,name=String(nameOf(a)||'').trim();
+    const t=Object.prototype.hasOwnProperty.call(RMT_BTNS,a)?RMT_BTNS[a].t:a;
+    const face=name?(name.length>16?name.slice(0,15)+'…':name):b.dataset.sname,tip=name?name+' ('+t+')':t;
+    if(b.textContent!==face)b.textContent=face;
+    if(b.title!==tip)b.title=tip;
+  });
+}
+
 function groupHook(a){
   return typeof a==='string'&&Object.prototype.hasOwnProperty.call(RMT_BTNS,a)&&RMT_PAGE_KEYS.indexOf(a)<0?a:'';
 }
@@ -1312,7 +1322,10 @@ function btnHtml(item,inner){
     const face=inner!=null?inner:pic||((lab!=null&&lab!=='')?esc(lab):(b.i?icon(b.i):(b.x||'')));
     // A host key's slot, and whether its face is the name hostFaces fills in.
     const hs=hk<0?'':' data-host="'+hk+'"'+(inner==null&&!pic&&(lab==null||lab==='')?' data-hname':'');
-    return '<button class="rmt-btn'+(b.c?' '+b.c:'')+cls+'" data-action="'+a+'"'+hs+
+    // A spare key the style leaves bare shows what its host calls it (spareFaces),
+    // and its number, kept here, when the host calls it nothing.
+    const sn=/^spare\d+$/.test(a)&&inner==null&&!pic&&(lab==null||lab==='')?' data-sname="'+esc(b.x||'')+'"':'';
+    return '<button class="rmt-btn'+(b.c?' '+b.c:'')+cls+'" data-action="'+a+'"'+hs+sn+
            (b.r?' data-repeat="1"':'')+(lit?' data-lit="'+esc(lit)+'"':'')+
            (css?' style="'+css+'"':'')+
            ' title="'+tip+'">'+face+'</button>';
@@ -2498,4 +2511,4 @@ export const RMT_CSS = `
 .rmt-head .macro-edit-btn{margin-left:0}
 `;
 
-export { RI, RMT_BTNS, RMT_VARS, RMT_BUILTIN, RMT_KINDS, RMT_OPTS, RMT_KEY_H, RMT_LCD_OPTS, RMT_LCD_COLOURS, RMT_LCD_KEYS, RMT_LCD_LABELLED, lcdLabel, RMT_HEX, RMT_CLIP, RMT_FETCH, icon, esc, RMT_ICON_NAME, RMT_ICON_LEN, RMT_ICON_MAX, RMT_ICONS, iconBad, useIcons, iconNames, themeValueBad, btnHtml, sectionHtml, validateTpl, knobWire, knobLevel, typeWire, keysSquareWidth, RMT_GROUP_NAME, groupOf, tplGroups, groupsHtml, groupWire, rockerFit, hostKeyOf, hostFaces };
+export { RI, RMT_BTNS, RMT_VARS, RMT_BUILTIN, RMT_KINDS, RMT_OPTS, RMT_KEY_H, RMT_LCD_OPTS, RMT_LCD_COLOURS, RMT_LCD_KEYS, RMT_LCD_LABELLED, lcdLabel, RMT_HEX, RMT_CLIP, RMT_FETCH, icon, esc, RMT_ICON_NAME, RMT_ICON_LEN, RMT_ICON_MAX, RMT_ICONS, iconBad, useIcons, iconNames, themeValueBad, btnHtml, sectionHtml, validateTpl, knobWire, knobLevel, typeWire, keysSquareWidth, RMT_GROUP_NAME, groupOf, tplGroups, groupsHtml, groupWire, rockerFit, hostKeyOf, hostFaces, spareFaces };

@@ -1,8 +1,8 @@
 # espidf_ble_keyboard with every feature switched on, for five hosts. Delete what you don't need.
 # Commented-out blocks need hardware or a second device: linked keyboards, battery, GPIO keys,
 # Wake-on-LAN, an IR LED and receiver, an IR blaster and the PC Helper. Macros, remote styles, on-connect
-# actions, screen keyboards, IR codes and the IRK settings are set on the web page, not here —
-# see the README.
+# actions, Host Action names, screen keyboards, IR codes and the IRK settings are set on the web page,
+# not here — see the README.
 
 substitutions:
   device_name: bluetooth-keyboard
@@ -451,6 +451,10 @@ text_sensor:
     keyboard_id: my_keyboard
     type: remote_style
     name: "Remote Style"
+  - platform: espidf_ble_keyboard
+    keyboard_id: my_keyboard
+    type: key_names            # the names Host Actions gives spare keys, for the remote card
+    name: "Key Names"
   - platform: espidf_ble_keyboard
     keyboard_id: my_keyboard
     type: lcd

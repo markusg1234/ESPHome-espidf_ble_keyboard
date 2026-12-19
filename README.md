@@ -727,10 +727,10 @@ run an action string directly:
 
 ### `text_sensor` (Platform: `espidf_ble_keyboard`)
 
-Optional. Six types are available.
+Optional. Seven types are available.
 
 * **keyboard_id** (Required, ID): The ID of the `espidf_ble_keyboard` component.
-* **type** (Optional, string): `hidden_buttons` (default), `host_mac`, `hold_buttons`, `repeat_buttons`, `remote_style` or `lcd`.
+* **type** (Optional, string): `hidden_buttons` (default), `host_mac`, `hold_buttons`, `repeat_buttons`, `remote_style`, `lcd` or `key_names`.
 * **name** (Optional, string): Friendly entity name shown in Home Assistant.
 
 #### Hidden buttons
@@ -824,9 +824,23 @@ text_sensor:
 
 It carries the keyboard's own `@` values and anything listed in `sources:`, republished whenever one of them changes and at most once a second. Everything has to fit the 255 characters a Home Assistant state holds. Past that, whole entries are dropped rather than half of one: your `sources:` keep their place, and `@host`, `@slot` and `@mac` are first to go because the card works those out from its own host list — declaring any sources at all pushes those three out, and nothing is lost by it. The log names anything else it had to leave out. The device's own page is never cut: it reads the full set from `/status`.
 
+#### Key names
+
+Publishes what the active host calls its spare keys in [Host Actions](#host-actions-per-host-overrides), so the Media Remote Card names a spare key its style leaves without a label, as the web remote does. Without it those keys show their numbers on the card.
+
+```yaml
+text_sensor:
+  - platform: espidf_ble_keyboard
+    keyboard_id: my_keyboard
+    type: key_names
+    name: "Key Names"
+```
+
+The state is JSON, `{"spare20":"Monitor on"}`, kept to the 255 characters a Home Assistant state holds by leaving out whole names; the log says how many.
+
 > **These are diagnostic entities.** They carry machine-readable state for the cards rather than anything to read yourself, so they default to `entity_category: diagnostic` — Home Assistant files them under **Diagnostic** on the device page and leaves them out of auto-generated dashboards, instead of listing a long comma-separated repeat config across the integration screen. Set `entity_category:` on the sensor to promote one back to the main list. Add only the sensors your cards actually use; each is optional.
 
-> ESPHome text sensors appear in Home Assistant under the **`sensor.`** domain, not `text_sensor.`. With the YAML above the entities are `sensor.<device>_hidden_buttons`, `sensor.<device>_hold_buttons`, `sensor.<device>_repeat_buttons`, `sensor.<device>_remote_style`, `sensor.<device>_lcd` and `sensor.<device>_host_mac`. Those names are what the cards auto-detect; if you give one a different `name`, set the matching `hidden_entity:` / `hold_entity:` / `repeat_entity:` / `lcd_entity:` on the card.
+> ESPHome text sensors appear in Home Assistant under the **`sensor.`** domain, not `text_sensor.`. With the YAML above the entities are `sensor.<device>_hidden_buttons`, `sensor.<device>_hold_buttons`, `sensor.<device>_repeat_buttons`, `sensor.<device>_remote_style`, `sensor.<device>_lcd`, `sensor.<device>_key_names` and `sensor.<device>_host_mac`. Those names are what the cards auto-detect; if you give one a different `name`, set the matching `hidden_entity:` / `hold_entity:` / `repeat_entity:` / `lcd_entity:` / `key_names_entity:` on the card.
 
 ### `select` (Platform: `espidf_ble_keyboard`)
 
@@ -1212,6 +1226,8 @@ A dangling reference is flagged: any override row pointing at a macro that no lo
 > Overrides created before v1.5.0 hold a *copy* of the macro's text and keep working unchanged — they just don't track edits. Re-pick the macro from the dropdown to turn one into a reference.
 
 **Editing without a reflash:** the web UI has a **Host Actions** card. Pick a host slot, then add or edit overrides for it; they persist to NVS and win over the YAML value. To give other hosts the same ones, tick them, tick the hosts under the list and press **Copy**; if a host already has a different action under the same name, it asks before replacing it. A [linked keyboard](#linking-a-second-keyboard)'s hosts are listed too, as `Bedroom KB: Bed TV`. The action-name box offers every overridable name as you type, and the replacement box has the same preset dropdown as the macro editor, so neither has to be typed from memory. Rows tagged `YAML` come from your config and are read-only — set an override of the same name to shadow one, and delete that override to fall back. You can edit a slot other than the one currently active.
+
+**Names for Host Actions:** the name box beside the action name gives a Host Action a name on that host — spare20 can be "Monitor on" on your monitors and "Netflix" on the TV. The name is only shown. The list and the key lists of Remote Buttons, Hold to Repeat and Press and Hold show it in place of the key's own name, which stays in the tooltip; it also shows in the name box's suggestions, the macro editor's presets (a **Spare keys** group that puts in `spare20` for you), the style builder, and on a spare key the remote's style leaves without a label — on the Media Remote Card too, with the [`key_names` text sensor](#key-names). Macros and Host Actions keep naming the key itself, so renaming never breaks one. **Copy** takes the name along, and a backup keeps it.
 
 <img src="https://raw.githubusercontent.com/markusg1234/ESPHome-espidf_ble_keyboard/main/docs/host_actions.png" width="420" alt="Host Actions card in the web UI">
 
@@ -2745,6 +2761,7 @@ Macros, host actions and `mouse_goto` calibration only exist in the device's NVS
 
 - Macros
 - Saved per-host action overrides (the `SAVED` rows — YAML-defined ones are deliberately excluded, since writing them back as saved overrides would shadow later YAML edits)
+- The names the hosts give their Host Actions
 - Per-host typing settings and keyboard layouts
 - Per-host screen keyboards
 - Per-host `mouse_goto` calibration
@@ -2807,11 +2824,12 @@ The web control page uses these local HTTP endpoints (useful for custom integrat
 | `/api/ble_keyboard/macro_update` | POST | `index`, `name`, `action` | Update an existing macro |
 | `/api/ble_keyboard/macro_set` | POST | `name`, `action` | Add a macro, or replace the one with that name — how a linked keyboard copies its macros here |
 | `/api/ble_keyboard/macro_delete` | POST | `index` (int) | Delete a macro by index |
-| `/api/ble_keyboard/overrides` | GET | `slot` (int, default active) | Per-host action overrides: `{"slot":N,"active":M,"items":[{"name":"record","action":"combo:0x0C:0x15","src":"nvs"\|"yaml"}]}`, plus that host's on-connect action and its `typing`: `{"delay":0,"delay_def":80,"unicode":"","unicode_def":"fold"}` — what [Typing per host](#typing-per-host) saved (0 and empty for nothing) and what applies without it |
+| `/api/ble_keyboard/overrides` | GET | `slot` (int, default active) | Per-host action overrides: `{"slot":N,"active":M,"items":[{"name":"record","action":"combo:0x0C:0x15","src":"nvs"\|"yaml"}],"labels":{"spare20":"Monitor on"}}` — `labels` is what the host calls its Host Actions — plus that host's on-connect action and its `typing`: `{"delay":0,"delay_def":80,"unicode":"","unicode_def":"fold"}` — what [Typing per host](#typing-per-host) saved (0 and empty for nothing) and what applies without it |
 | `/api/ble_keyboard/typing_set` | POST | `slot`, `delay` (2–10000), `unicode` (`fold`, `windows` or `linux`), `layout` (optional: `us`, `uk`, `de` or `be`) | Set a host's [typing](#typing-per-host); any one left empty goes back to the default, and a layout not sent stays as it is |
 | `/api/ble_keyboard/set_layout` | POST | `id` (`us`, `uk`, `de` or `be`) | Set the active host's [keyboard layout](#setting-the-layout), saved for that host |
-| `/api/ble_keyboard/override_set` | POST | `slot`, `name`, `action` | Set a per-host action override (max 8 per slot); persists to NVS |
-| `/api/ble_keyboard/override_clear` | POST | `slot`, `name` | Delete a saved override, falling back to YAML / built-in |
+| `/api/ble_keyboard/override_set` | POST | `slot`, `name`, `action`, optional `label` | Set a per-host action override (max 48 per slot); persists to NVS. `label` names it on that host (up to 31 characters, empty to take the name away); without `label` its name stays as it is |
+| `/api/ble_keyboard/override_labels` | GET | — | What every host calls its Host Actions: `{"5":{"spare1":"Netflix"}}`, hosts with none left out |
+| `/api/ble_keyboard/override_clear` | POST | `slot`, `name` | Delete a saved override and its name, falling back to YAML / built-in |
 | `/api/ble_keyboard/hidden` | GET | `slot` (int, default `style_slot`) | Buttons removed from the remote for that host: `{"slot":N,"hidden":["record"]}` |
 | `/api/ble_keyboard/hidden_set` | POST | `slot`, `names` (comma-separated) | Replace a host's hidden-button set; empty `names` clears it (max 96) |
 | `/api/ble_keyboard/repeat` | GET | `slot` (int, default `style_slot`) | That host's hold-to-repeat config: `{"slot":N,"set":bool,"delay":400,"rate":180,"buttons":["volume_up"]}`. `set:false` means the host is on the page defaults |
@@ -3216,6 +3234,7 @@ Optional configuration:
 | `hold_entity` | `sensor.<device>_hold_buttons` | Text sensor carrying the active host's [Press and hold](#press-and-hold-per-host) buttons. Required for push-to-talk on the card — without it no button holds. |
 | `repeat_entity` | `sensor.<device>_repeat_buttons` | Text sensor carrying the active host's [Hold to repeat](#hold-to-repeat-per-host) config. Without it the card repeats volume and channel only, at 400/180 ms. |
 | `lcd_entity` | `sensor.<device>_lcd` | Text sensor carrying the values an [LCD panel](#lcd-panels) shows. Only needed if the style has one. |
+| `key_names_entity` | `sensor.<device>_key_names` | Text sensor carrying what the active host calls its spare keys in [Host Actions](#host-actions-per-host-overrides), shown on the spare keys a style leaves without a label. Optional — without it they show their numbers. |
 | `lcd_entities` | — | Map of panel key to Home Assistant entity, e.g. `temp: sensor.lounge_temperature`. Read from HA directly, so it reaches things the keyboard's node never sees — and wins over the device's value for the same key. |
 | `host_slots` | `0` | Which hosts the switcher offers. A number is a count — `4` is the first four — and a string picks them out by the numbers the switcher shows, e.g. `'1-3, 5, 7-10'`, for a keyboard whose other slots don't belong on this card. Needs at least two hosts; `0` hides the switcher. See [Host switcher on the cards](#host-switcher-on-the-cards). |
 | `host_names` | `[]` | Names for the hosts the switcher shows, in the order it shows them (e.g., `["TV", "Phone"]`). With a count that is slot 0, slot 1 and so on; with a list like `'1,5'` the first name is host 1 and the second host 5. Falls back to the names the ESP32 gives its hosts (a [`name:`](#naming-the-hosts) under `hosts:`, else a `switch_host` button's), then "Host N". |

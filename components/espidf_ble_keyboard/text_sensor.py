@@ -27,6 +27,10 @@ TYPE_REMOTE_STYLE = "remote_style"
 # characters a Home Assistant state holds, dropping whole entries so what does
 # arrive always parses.
 TYPE_LCD = "lcd"
+# What the drawn host calls its spare keys in Host Actions, as JSON — for the
+# remote card's spare keys that the style leaves without a label of their own.
+# Clamped to 255 characters by whole names, like the panel values.
+TYPE_KEY_NAMES = "key_names"
 
 # Diagnostic by default: every one of these carries machine-readable state for
 # the Lovelace cards, not something to read on the device page. That keeps them
@@ -46,6 +50,7 @@ CONFIG_SCHEMA = text_sensor.text_sensor_schema(
             TYPE_REPEAT_BUTTONS,
             TYPE_REMOTE_STYLE,
             TYPE_LCD,
+            TYPE_KEY_NAMES,
             lower=True,
         ),
     }
@@ -67,5 +72,9 @@ async def to_code(config):
         cg.add(parent.set_remote_style_sensor(var))
     elif sensor_type == TYPE_LCD:
         cg.add(parent.set_lcd_sensor(var))
+    elif sensor_type == TYPE_KEY_NAMES:
+        # Built only into a config that declares one.
+        cg.add_define("USE_BLE_KB_KEY_NAMES")
+        cg.add(parent.set_key_names_sensor(var))
     else:
         cg.add(parent.set_hidden_sensor(var))

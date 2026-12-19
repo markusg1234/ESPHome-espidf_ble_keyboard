@@ -2,6 +2,7 @@
  * BLE HID Keyboard for ESPHome — Fixed Raw Advertising & YAML Passkey logic.
  */
 #include "espidf_ble_keyboard.h"
+#include "host_labels.h"
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
 #include "esphome/core/hal.h"
@@ -1599,6 +1600,53 @@ bool EspidfBleKeyboard::clear_override(uint8_t slot, const std::string &name) {
     return false;
 }
 
+// Names for Host Actions (host_labels.h): one NVS blob a slot, ovl<slot>. As many
+// lines as a slot holds Host Actions, each a 31-byte name and a 31-byte label.
+static const size_t MAX_LABEL_BLOB = (size_t) EspidfBleKeyboard::MAX_OVERRIDES * 64;
+
+std::string EspidfBleKeyboard::override_labels(uint8_t slot) const {
+    std::string blob;
+    if (slot >= MAX_HOST_SLOTS) return blob;
+    nvs_handle_t handle;
+    if (nvs_open("espidf_ble_kb", NVS_READONLY, &handle) != ESP_OK) return blob;
+    char key[12];
+    snprintf(key, sizeof(key), "ovl%u", (unsigned) slot);
+    size_t len = 0;
+    if (nvs_get_blob(handle, key, nullptr, &len) == ESP_OK && len > 0 && len <= MAX_LABEL_BLOB) {
+        blob.resize(len);
+        if (nvs_get_blob(handle, key, &blob[0], &len) != ESP_OK) blob.clear();
+    }
+    nvs_close(handle);
+    return blob;
+}
+
+bool EspidfBleKeyboard::set_override_label(uint8_t slot, const std::string &name, const std::string &label) {
+    if (slot >= MAX_HOST_SLOTS || !valid_override_name(name) || (!label.empty() && !label_ok(label)))
+        return false;
+    const std::string was = override_labels(slot);
+    const std::string blob = label_put(was, name, label);
+    if (blob == was) return true;
+    if (blob.size() > MAX_LABEL_BLOB) return false;
+    nvs_handle_t handle;
+    if (nvs_open("espidf_ble_kb", NVS_READWRITE, &handle) != ESP_OK) return false;
+    char key[12];
+    snprintf(key, sizeof(key), "ovl%u", (unsigned) slot);
+    esp_err_t err = blob.empty() ? nvs_erase_key(handle, key) : nvs_set_blob(handle, key, blob.data(), blob.size());
+    if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;   // clearing one that was never written
+    if (err == ESP_OK) err = nvs_commit(handle);
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Name for %s on host %u not saved: %s", name.c_str(), (unsigned) slot, esp_err_to_name(err));
+        return false;
+    }
+    edits_++;   // open pages read Host Actions again
+#ifdef USE_BLE_KB_KEY_NAMES
+    if (slot == style_slot()) request_publish_(PUB_KEY_NAMES);
+#endif
+    ESP_LOGI(TAG, "Host %u: %s is called %s", (unsigned) slot, name.c_str(), label.empty() ? "(nothing)" : label.c_str());
+    return true;
+}
+
 void EspidfBleKeyboard::load_overrides_() {
     nvs_handle_t handle;
     if (nvs_open("espidf_ble_kb", NVS_READONLY, &handle) != ESP_OK) return;
@@ -2831,6 +2879,21 @@ void EspidfBleKeyboard::publish_hold_() {
         clamp_csv_for_sensor("Hold list", style_slot(), hold_csv(style_slot())));
 }
 
+#ifdef USE_BLE_KB_KEY_NAMES
+// The drawn host's spare-key names, {"spare20":"Monitor on"}, for the remote
+// card's bare spare keys: it can't read the page's /override_labels over https.
+// Whole names past the 255 characters a state holds are left out, and said so.
+void EspidfBleKeyboard::publish_key_names_() {
+    if (key_names_sensor_ == nullptr) return;
+    size_t dropped = 0;
+    const std::string json = labels_json(override_labels(style_slot()), true, 255, &dropped);
+    if (dropped > 0)
+        ESP_LOGW(TAG, "Key names for host %u over 255 chars; %u left out", (unsigned) style_slot(),
+                 (unsigned) dropped);
+    key_names_sensor_->publish_state(json);
+}
+#endif
+
 void EspidfBleKeyboard::publish_repeat_() {
     if (repeat_sensor_ == nullptr) return;
     const RepeatCfg &r = repeat_[style_slot()];
@@ -3613,6 +3676,9 @@ void EspidfBleKeyboard::setup() {
         active_host_sensor_->publish_state(active_slot_);
     publish_hidden_();
     publish_remote_style_();
+#ifdef USE_BLE_KB_KEY_NAMES
+    publish_key_names_();
+#endif
 
     // If active slot has a bonded host, use directed advertising on startup
     // Skip directed for RPA addresses (Android rotates these)
@@ -4003,6 +4069,9 @@ void EspidfBleKeyboard::loop() {
         if (pub & PUB_HOLD) publish_hold_();
         if (pub & PUB_REPEAT) publish_repeat_();
         if (pub & PUB_STYLE) publish_remote_style_();
+#ifdef USE_BLE_KB_KEY_NAMES
+        if (pub & (PUB_STYLE | PUB_KEY_NAMES)) publish_key_names_();
+#endif
     }
     // LCD values, coalesced. Several sources can move within the same second and
     // each publish is an API state update; nothing here is urgent — the web

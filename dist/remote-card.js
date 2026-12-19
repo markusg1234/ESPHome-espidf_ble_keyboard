@@ -50,6 +50,7 @@
  *   # show_forget_host: true       # Forget button beside the switcher (default false)
  *   # host_url: http://192.168.1.50  # ESP address (auto-detected from HA)
  *   # lcd_entity: sensor.x_lcd      # values for ["lcd",…] panels (auto-detected)
+ *   # key_names_entity: sensor.x_key_names  # what Host Actions calls bare spare keys (auto-detected)
  *   # lcd_entities:                 # read these keys from HA instead
  *   #   temp: sensor.lounge_temperature
  *   # popout: on_top               # pop-out button: on_top | window | false
@@ -109,7 +110,7 @@
 import {
   RMT_BUILTIN, RMT_BTNS, RMT_VARS, RMT_CSS, RMT_VER, RMT_LCD_LABELLED, lcdLabel,
   sectionHtml, validateTpl, themeValueBad, useIcons, knobWire, knobLevel, typeWire, keysSquareWidth,
-  groupsHtml, groupWire, groupOf, rockerFit, hostKeyOf, hostFaces,
+  groupsHtml, groupWire, groupOf, rockerFit, hostKeyOf, hostFaces, spareFaces,
 } from './remote-styles.js?v=1.24.0-dev';
 
 // Which build of this file the browser actually loaded, read from the ?v= its
@@ -257,7 +258,8 @@ function pastedStylesOf(raw) {
       // produced it. Saying so beats leaving the style looking wrong: the card
       // and the device update separately, and only the card can tell.
       const hint = /^Unknown /.test(why)
-        ? '\nThese card files may be older than the device — update the cards and try again.'
+        ? '\nThese card files may be older than the device — update the cards, then reload the dashboard ' +
+          'with its cache emptied (F12, right-click reload, Empty Cache and Hard Reload).'
         : '';
       return { styles: [], error: `Style "${(style && style.id) || '?'}" rejected: ${why}${hint}` };
     }
@@ -394,6 +396,11 @@ class BleRemoteCard extends HTMLElement {
       // reach a dashboard on https.
       lcd_entity: config.lcd_entity ||
         `sensor.${config.device.replace(/-/g, '_')}_lcd`,
+      // What the host the card is on calls its spare keys in Host Actions, as
+      // JSON, for the spare keys a style leaves without a label. A text sensor for
+      // the same reason as the lists above. Absent entity = their numbers.
+      key_names_entity: config.key_names_entity ||
+        `sensor.${config.device.replace(/-/g, '_')}_key_names`,
       // Per-key overrides, {key: entity_id}. These read Home Assistant directly,
       // so a panel can show something the keyboard's own node knows nothing
       // about — and they win over the device's value for the same key.
@@ -1664,6 +1671,21 @@ class BleRemoteCard extends HTMLElement {
     };
     const active = peer ? this._target.slot : this._config.host_list.length > 1 ? this._activeSlot : -1;
     hostFaces(this.shadowRoot, nameOf, typeof active === 'number' ? active : -1);
+    // And the spare keys the style left bare, by what the host calls them in Host
+    // Actions — the key_names sensor, which is this keyboard's drawn host's, so a
+    // linked keyboard's host keeps the numbers. Parsed again only when it changed.
+    const raw = peer ? '' : this._entityState(this._config.key_names_entity);
+    if (raw !== this._keyNamesRaw) {
+      this._keyNamesRaw = raw;
+      let names = {};
+      try {
+        const o = raw ? JSON.parse(raw) : null;
+        if (o && typeof o === 'object' && !Array.isArray(o)) names = o;
+      } catch (e) { /* not the sensor's JSON: no names */ }
+      this._keyNames = names;
+    }
+    const kn = this._keyNames || {};
+    spareFaces(this.shadowRoot, (k) => (typeof kn[k] === 'string' ? kn[k] : ''));
   }
 
   // Every name the switcher can show, so the field can be sized to the longest
@@ -2612,6 +2634,7 @@ function remoteEditorSchema(config) {
     { name: 'hold_entity', selector: { entity: { domain: 'sensor' } } },
     { name: 'repeat_entity', selector: { entity: { domain: 'sensor' } } },
     { name: 'lcd_entity', selector: { entity: { domain: 'sensor' } } },
+    { name: 'key_names_entity', selector: { entity: { domain: 'sensor' } } },
     // An object, so the fallback editor below — which has no object selector —
     // shows it as a text box. That is survivable: it is the one field most
     // cards never set.
@@ -2670,6 +2693,7 @@ const REMOTE_EDITOR_LABELS = {
   hold_entity: 'Press-and-hold sensor (optional)',
   repeat_entity: 'Hold-to-repeat sensor (optional)',
   lcd_entity: 'LCD values sensor (optional)',
+  key_names_entity: 'Key names sensor (optional)',
   lcd_entities: 'LCD keys read from Home Assistant instead, e.g. temp: sensor.lounge',
   host_slots: 'Host switcher: how many hosts, or which — 1-3,5,7-10 (0 = hide)',
   host_names: 'Host names, comma-separated (optional)',

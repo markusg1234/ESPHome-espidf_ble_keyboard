@@ -510,6 +510,13 @@ class EspidfBleKeyboard : public Component
   /// Name and action characters of every override held, saved and YAML.
   size_t override_text() const;
   bool clear_override(uint8_t slot, const std::string &name);
+  /// What a slot's Host Actions are called (host_labels.h): its NVS blob of
+  /// "name=label\n" lines, "" for none. Read each time and never held — names are
+  /// for people, and nothing that runs a key needs one.
+  std::string override_labels(uint8_t slot) const;
+  /// Calls a slot's `name` `label`, or takes its name away when `label` is empty.
+  /// False for a bad name or label, a full blob, or NVS refusing the write.
+  bool set_override_label(uint8_t slot, const std::string &name, const std::string &label);
   const std::vector<ButtonInfo> &get_yaml_overrides(uint8_t slot) const { return yaml_overrides_[slot]; }
   const std::vector<ButtonInfo> &get_nvs_overrides(uint8_t slot) const { return nvs_overrides_[slot]; }
   /// True if `name` is usable as an override name (no separator characters that
@@ -1169,6 +1176,11 @@ class EspidfBleKeyboard : public Component
     repeat_sensor_ = sensor;
     publish_repeat_();
   }
+#ifdef USE_BLE_KB_KEY_NAMES
+  // The drawn host's spare-key names, for the remote card's bare spare keys. The
+  // first publish waits for setup(), which reads NVS.
+  void set_key_names_sensor(text_sensor::TextSensor *sensor) { key_names_sensor_ = sensor; }
+#endif
 
   // Connected-host address text sensor — lets an automation tell *which* host it
   // is talking to, which the active-host slot number cannot do on its own.
@@ -1236,6 +1248,9 @@ class EspidfBleKeyboard : public Component
   text_sensor::TextSensor *host_mac_sensor_{nullptr};
   sensor::Sensor *rssi_sensor_{nullptr};
   text_sensor::TextSensor *lcd_sensor_{nullptr};
+#ifdef USE_BLE_KB_KEY_NAMES
+  text_sensor::TextSensor *key_names_sensor_{nullptr};
+#endif
   bool rssi_pending_{false};
   std::atomic<bool> pending_rssi_nan_{false};
   std::atomic<bool> pending_rssi_update_{false};
@@ -1595,6 +1610,9 @@ class EspidfBleKeyboard : public Component
   // Chains running, on any task. The hold above is let go when the last one ends.
   std::atomic<uint8_t> chains_running_{0};
   void publish_remote_lists_();
+#ifdef USE_BLE_KB_KEY_NAMES
+  void publish_key_names_();
+#endif
   // Entity states the web task and the action task want sent. They set a bit and
   // loop() publishes: ESPHome's API is only safe to feed from the main loop, which
   // is also why press_button: and ha_action: defer to it.
@@ -1605,6 +1623,9 @@ class EspidfBleKeyboard : public Component
     PUB_REPEAT = 8,
     PUB_STYLE = 16,
     PUB_LISTS = PUB_HIDDEN | PUB_HOLD | PUB_REPEAT | PUB_STYLE,
+#ifdef USE_BLE_KB_KEY_NAMES
+    PUB_KEY_NAMES = 32,  // also sent with PUB_STYLE, which every change of drawn host brings
+#endif
   };
   std::atomic<uint8_t> pending_publish_{0};
   void request_publish_(uint8_t what) { pending_publish_.fetch_or(what); }

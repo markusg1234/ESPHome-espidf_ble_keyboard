@@ -102,6 +102,8 @@ const PARTS = [
   // whether it is the active one, which each surface knows in its own way.
   ['function hostKeyOf(', () => balanced('function hostKeyOf(')],
   ['function hostFaces(', () => balanced('function hostFaces(')],
+  // What a bare spare key shows: the name its host gives it in Host Actions.
+  ['function spareFaces(', () => balanced('function spareFaces(')],
   ['function groupHook(', () => balanced('function groupHook(')],
   ['function tplGroups(', () => balanced('function tplGroups(')],
   ['function iconNames(', () => balanced('function iconNames(')],
@@ -141,7 +143,8 @@ const EXPORTS = ['RI', 'RMT_BTNS', 'RMT_VARS', 'RMT_BUILTIN', 'RMT_KINDS', 'RMT_
   'RMT_LCD_OPTS', 'RMT_LCD_COLOURS', 'RMT_LCD_KEYS', 'RMT_LCD_LABELLED', 'lcdLabel', 'RMT_HEX', 'RMT_CLIP', 'RMT_FETCH', 'icon', 'esc',
   'RMT_ICON_NAME', 'RMT_ICON_LEN', 'RMT_ICON_MAX', 'RMT_ICONS', 'iconBad', 'useIcons', 'iconNames',
   'themeValueBad', 'btnHtml', 'sectionHtml', 'validateTpl', 'knobWire', 'knobLevel', 'typeWire', 'keysSquareWidth',
-  'RMT_GROUP_NAME', 'groupOf', 'tplGroups', 'groupsHtml', 'groupWire', 'rockerFit', 'hostKeyOf', 'hostFaces'];
+  'RMT_GROUP_NAME', 'groupOf', 'tplGroups', 'groupsHtml', 'groupWire', 'rockerFit', 'hostKeyOf', 'hostFaces',
+  'spareFaces'];
 const defined = new Set([...js.matchAll(/(?:^|\n)\s*(?:const|function)\s+([A-Za-z_$][\w$]*)/g)]
   .map(m => m[1]));
 for (const name of EXPORTS) {
@@ -489,6 +492,25 @@ if (!hostProbe[0].includes('<button class="rmt-btn" data-action="host:1" data-ho
     hostProbe[9] !== 7 || hostProbe[10] !== -1 || hostProbe[11] !== -1 || hostProbe[12] !== -1 ||
     JSON.stringify(hostProbe[13]) !== JSON.stringify(hostWant)) {
   throw new Error(`host keys render, validate or paint incorrectly:\n${JSON.stringify(hostProbe, null, 1)}`);
+}
+// Spare keys: one the style leaves bare is drawn with its number in data-sname,
+// for spareFaces to name; a label (a blank one too) or an icon stays the face.
+// Then spareFaces on stand-in keys: the name, cut to 16, with the key in the
+// tooltip, and the number back when its host names it nothing.
+const spareProbe = new Function(`${js}
+const key=(a,n)=>({dataset:{action:a,sname:n},textContent:n,title:''});
+const keys=[key('spare1','1'),key('spare2','2'),key('spare3','3')];
+spareFaces({querySelectorAll:()=>keys},k=>({spare1:'Monitor on',spare3:'A name far too long for a key'})[k]||'');
+const named=keys.map(k=>[k.textContent,k.title]);
+spareFaces({querySelectorAll:()=>keys},()=>'');
+return [sectionHtml(['row','spare1',['spare2','Netflix'],['spare3','','icon:home'],['spare4',' ']]),named,
+  keys.map(k=>[k.textContent,k.title])];`)();
+if (!spareProbe[0].includes('data-action="spare1" data-sname="1" title="Spare 1">1</button>') ||
+    /data-action="spare[234]" data-sname/.test(spareProbe[0]) ||
+    JSON.stringify(spareProbe[1]) !== JSON.stringify([['Monitor on', 'Monitor on (Spare 1)'], ['2', 'Spare 2'],
+      ['A name far too …', 'A name far too long for a key (Spare 3)']]) ||
+    JSON.stringify(spareProbe[2]) !== JSON.stringify([['1', 'Spare 1'], ['2', 'Spare 2'], ['3', 'Spare 3']])) {
+  throw new Error(`spare keys render or paint incorrectly:\n${JSON.stringify(spareProbe, null, 1)}`);
 }
 const builtins = new Function(`${js}\nreturn RMT_BUILTIN.map(t=>t.id);`)();
 

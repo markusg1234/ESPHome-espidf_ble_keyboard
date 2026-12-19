@@ -3,6 +3,7 @@
 
 #include "web_control.h"
 #include "espidf_ble_keyboard.h"
+#include "host_labels.h"
 #include "esphome/core/log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -689,6 +690,57 @@ __attribute__((noinline)) static std::string macro_text_full(EspidfBleKeyboard *
   return "Macros together are at their " + std::to_string(EspidfBleKeyboard::MAX_MACRO_TEXT) +
          "-character limit, which keeps them from running the keyboard out of memory. Delete or shorten one first.";
 }
+// One slot's names for its Host Actions, {"spare20":"Monitor on"}: the size, for
+// the reply's reserve, and the text. Out of line, so the blob read from NVS never
+// sits in handleRequest's frame.
+__attribute__((noinline)) static size_t host_labels_size(EspidfBleKeyboard *kb, uint8_t slot) {
+  return labels_json(kb->override_labels(slot), false).size() + 12;
+}
+__attribute__((noinline)) static void append_host_labels(std::string &json, EspidfBleKeyboard *kb, uint8_t slot) {
+  json += labels_json(kb->override_labels(slot), false);
+}
+// override_set's optional `label`, the name the Host Action goes by on that host.
+// Out of line, for handleRequest's frame. Refused before anything is saved when it
+// can't be stored; applied once the Host Action has saved. An empty one takes the
+// name away, and none at all leaves it as it is, so a caller that knows nothing of
+// names can't wipe one.
+__attribute__((noinline)) static bool label_refused(AsyncWebServerRequest *request) {
+  if (!request->hasArg("label")) return false;
+  const std::string label = request->arg("label").c_str();
+  return !label.empty() && !label_ok(label);
+}
+__attribute__((noinline)) static bool apply_label(AsyncWebServerRequest *request, EspidfBleKeyboard *kb, uint8_t slot,
+                                                  const std::string &name) {
+  if (!request->hasArg("label")) return true;
+  return kb->set_override_label(slot, name, request->arg("label").c_str());
+}
+// A Host Action deleted takes its name with it.
+__attribute__((noinline)) static void drop_label(EspidfBleKeyboard *kb, uint8_t slot, const std::string &name) {
+  kb->set_override_label(slot, name, std::string());
+}
+// Every slot's names for its Host Actions, {"5":{"spare1":"Netflix"}}, read from
+// NVS a slot at a time: the size first, for the heap check, then the text. Nothing
+// is held between the two, so each pass needs one slot's blob at most.
+__attribute__((noinline)) static size_t all_labels_size(EspidfBleKeyboard *kb) {
+  size_t n = 2;
+  for (uint8_t s = 0; s < kb->host_slots(); s++)
+    n += labels_json(kb->override_labels(s), false).size() + 6;  // "<s>":{…},
+  return n;
+}
+__attribute__((noinline)) static void append_all_labels(std::string &json, EspidfBleKeyboard *kb) {
+  json += "{";
+  bool first = true;
+  for (uint8_t s = 0; s < kb->host_slots(); s++) {
+    const std::string one = labels_json(kb->override_labels(s), false);
+    if (one.size() <= 2) continue;
+    json += first ? "\"" : ",\"";
+    first = false;
+    json += std::to_string(s);
+    json += "\":";
+    json += one;
+  }
+  json += "}";
+}
 static size_t macro_digest_size(EspidfBleKeyboard *kb) {
   size_t n = 2;
   for (const auto &m : kb->get_macros())
@@ -848,13 +900,14 @@ __attribute__((noinline)) static const char *forward_to_peer(AsyncWebServerReque
   }
   static const struct {
     const char *ep;
-    const char *params[3];
+    const char *params[4];
   } FORWARDED[] = {
       {"string", {"keys", nullptr, nullptr}},     {"key", {"modifier", "keycode", nullptr}},
       {"hold_key", {"char", "modifier", "keycode"}}, {"release", {nullptr, nullptr, nullptr}},
       {"mouse_click", {"btn", nullptr, nullptr}}, {"mouse_hold", {"btn", nullptr, nullptr}},
       {"mouse_release", {nullptr, nullptr, nullptr}}, {"macro_set", {"name", "action", nullptr}},
-      {"override_set", {"slot", "name", "action"}},
+      // and the name it goes by there, which older firmware over there ignores
+      {"override_set", {"slot", "name", "action", "label"}},
   };
   for (const auto &f : FORWARDED) {
     if (ep != f.ep)
@@ -1346,6 +1399,9 @@ class BleKbWebHandler : public AsyncWebHandler {
       size_t est = 220 + json_escaped_size(on_connect);
       for (const auto &o : nvs) est += json_escaped_size(o.name) + json_escaped_size(o.action) + 40;
       for (const auto &o : yaml) est += json_escaped_size(o.name) + json_escaped_size(o.action) + 40;
+      // And what this host calls them: "labels", read out of line so this frame,
+      // which every request's stack carries, stays the size it was.
+      est += host_labels_size(kb_, (uint8_t) slot);
       if (heap_short(est, "Host Actions", ""))
         return;
       std::string json = "{\"slot\":";
@@ -1377,7 +1433,9 @@ class BleKbWebHandler : public AsyncWebHandler {
         json_escape_append(json, o.action);
         json += "\",\"src\":\"yaml\"}";
       }
-      json += "],\"on_connect\":\"";
+      json += "],\"labels\":";
+      append_host_labels(json, kb_, (uint8_t) slot);
+      json += ",\"on_connect\":\"";
       json_escape_append(json, on_connect);
       // What Host Actions saved for the slot's typing (0 and "" for nothing), and
       // what applies without it, which the page shows as the boxes' placeholders.
@@ -1394,6 +1452,19 @@ class BleKbWebHandler : public AsyncWebHandler {
                  kb_->get_slot_layout_default((uint8_t) slot)->id);
         json += buf;
       }
+      send_response(200, "application/json", json);
+      return;
+    }
+
+    if (path == "override_labels") {
+      // Every host's names for its Host Actions, {"5":{"spare1":"Netflix"}}: what
+      // the remote's bare spare keys, the macro presets and the style builder show.
+      const size_t want = all_labels_size(kb_);
+      if (heap_short(want, "Names", ""))
+        return;
+      std::string json;
+      json.reserve(want);
+      append_all_labels(json, kb_);
       send_response(200, "application/json", json);
       return;
     }
@@ -1609,6 +1680,7 @@ class BleKbWebHandler : public AsyncWebHandler {
         est += json_escaped_size(kb_->get_on_connect(s)) + 8;
         est += 48;  // its typing settings and layout
       }
+      est += all_labels_size(kb_);  // the names the hosts give their Host Actions
       // The custom styles, by far the largest part of a backup, are not counted:
       // they go last, one at a time from NVS, once this part has been sent and
       // its block given back (send_with_styles). Whichever needs more must fit.
@@ -1640,7 +1712,9 @@ class BleKbWebHandler : public AsyncWebHandler {
         }
         json += "}";
       }
-      json += "},\"hidden\":{";
+      json += "},\"labels\":";
+      append_all_labels(json, kb_);
+      json += ",\"hidden\":{";
       bool first_hidden = true;
       for (uint8_t s = 0; s < kb_->host_slots(); s++) {
         const auto &h = kb_->get_hidden(s);
@@ -2206,10 +2280,15 @@ class BleKbWebHandler : public AsyncWebHandler {
         send_response(400, "text/plain", "Action required, max 255 chars");
       } else if (action.find_first_of("\r\n") != std::string::npos) {
         send_response(400, "text/plain", "No line breaks — separate steps with |");
+      } else if (label_refused(request)) {
+        send_response(400, "text/plain", "A name is up to 31 characters, with no line breaks");
       } else {
         switch (kb_->set_override((uint8_t) slot, name, action)) {
           case EspidfBleKeyboard::OverrideSave::OK:
-            send_response(200, "text/plain", "OK");
+            if (apply_label(request, kb_, (uint8_t) slot, name))
+              send_response(200, "text/plain", "OK");
+            else
+              send_response(400, "text/plain", "The Host Action is saved, but its name could not be stored");
             break;
           case EspidfBleKeyboard::OverrideSave::HOST_FULL:
             send_response(409, "text/plain",
@@ -2575,6 +2654,7 @@ class BleKbWebHandler : public AsyncWebHandler {
       } else if (!kb_->clear_override((uint8_t) slot, name)) {
         send_response(404, "text/plain", "No saved override with that name");
       } else {
+        drop_label(kb_, (uint8_t) slot, name);
         send_response(200, "text/plain", "OK");
       }
 

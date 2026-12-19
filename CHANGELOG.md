@@ -39,6 +39,10 @@ web control page shows the matching version badge.
   tapping it in the host bar does, on the web page and the Home Assistant remote card. It shows
   the host's name and lights up while that host is active. The style builder lists the hosts by
   name.
+- **Names for Host Actions.** Each host can give a Host Action a name, such as "Monitor on" for a
+  spare key. It shows in Host Actions, the key lists, the macro presets and the style builder,
+  and on a spare key a style leaves without a label, on the remote card too with a new text
+  sensor. Copying a Host Action to other hosts takes its name along, and backups keep it.
 
 ### Changed
 - **Works with ESPHome 2026.12**, which builds with ESP-IDF 6.1 by default. That ESP-IDF still

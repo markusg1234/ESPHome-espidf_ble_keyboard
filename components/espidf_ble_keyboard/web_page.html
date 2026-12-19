@@ -1208,6 +1208,8 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 <option value="left_click"><option value="right_click"><option value="middle_click"><option value="mouse_release">
 <option value="ok@long"><option value="back@long"><option value="home@long"><option value="power@long"><option value="remote_power@long">
 </datalist>
+<input id="ov-label" placeholder="Its name on this host (optional)" maxlength="31" title="What you call this key on this host, e.g. Monitor on for spare20. Only shown: in this list, the key lists, the macro presets and the style builder, and on a spare key the remote's style leaves without a label of its own. Macros still name the key itself.&#10;&#10;Copy takes it to other hosts along with the action. Empty = no name.">
+
 <textarea id="ov-act" placeholder="Replacement action" maxlength="255" rows="5" title="What this action should do on the selected host.&#10;&#10;Examples:&#10;combo:0x0C:0x15 = Win+Alt+R (Game Bar record)&#10;combo:0x01:0x15 = Ctrl+R (Sound Recorder, needs focus)&#10;consumer:0x00B2 = raw HID usage&#10;play_pause = another named action&#10;string:hello = type text&#10;ha_action:remote.send_command;entity_id=remote.X;command=power = fire a Home Assistant action (needs ha_action: true in YAML, and Allow the device to perform Home Assistant actions in HA)&#10;&#10;Chain steps with a | between them:&#10;combo:0x0C:0x15 | delay:500 | string:rec&#10;&#10;Modifier bits add up: 1=Ctrl, 2=Shift, 4=Alt, 8=Win&#10;so Win+Alt = 12 = 0x0C. Decimal or 0x hex both work."></textarea>
 <select id="ov-preset"><option value="">Preset...</option></select>
 <button id="ov-save">Save</button>
@@ -1973,6 +1975,38 @@ SKB_CHIPS.forEach(c=>c.addEventListener('click',()=>{
   apiPost('press',{action:'screen_keys:off'}).then(pollStatus).catch(()=>{});
   skbChips('');
 }));
+// What each host calls its Host Actions (the name box in Host Actions), by slot:
+// {5:{spare1:'Netflix'}}. Only shown — on the remote's bare spare keys, in the
+// key grids, the macro presets and the style builder — and never run. Read once,
+// one at a time behind the other big replies, and again after an edit.
+let KEY_NAMES={},KEY_NAMES_P=null;
+function keyNames(fresh){
+  if(fresh||!KEY_NAMES_P){
+    KEY_NAMES_P=apiGetHeavy('override_labels').then(d=>{
+      KEY_NAMES=d&&typeof d==='object'&&!Array.isArray(d)?d:{};
+      window.dispatchEvent(new Event('keynames'));
+      return KEY_NAMES;
+    },()=>KEY_NAMES);
+  }
+  return KEY_NAMES_P;
+}
+// Each spare named on some host, with every name the hosts give it: {spare20:
+// 'Monitor on / Netflix'}. For lists that aren't any one host's.
+function spareNamesAll(){
+  const by={};
+  Object.keys(KEY_NAMES).forEach(s=>{
+    const m=KEY_NAMES[s]||{};
+    Object.keys(m).forEach(k=>{
+      if(!/^spare\d+$/.test(k)||typeof m[k]!=='string')return;
+      (by[k]=by[k]||[]);
+      if(by[k].indexOf(m[k])<0)by[k].push(m[k]);
+    });
+  });
+  const out={};
+  Object.keys(by).forEach(k=>{out[k]=by[k].length>2?by[k].slice(0,2).join(' / ')+' …':by[k].join(' / ')});
+  return out;
+}
+keyNames();
 // Host Actions and macros as saved on this keyboard, counted: when another tab,
 // Home Assistant or a linked keyboard copying them here saves some, the count
 // moves and both lists are read again, instead of waiting for a refresh. This
@@ -1987,6 +2021,7 @@ function pollStatus(){
       if(lastEdits!==null&&d.edits!==lastEdits){
         if(window.reloadMacrosNow)window.reloadMacrosNow();
         if(window.reloadHostActionsNow)window.reloadHostActionsNow();
+        keyNames(true);
       }
       lastEdits=d.edits;
     }
@@ -2374,6 +2409,20 @@ function hostFaces(root,nameOf,active){
     if(b.hasAttribute('data-hname')&&b.textContent!==face)b.textContent=face;
     if(b.title!==tip)b.title=tip;
     if(!b.hasAttribute('data-lit'))b.classList.toggle('lit',n===active);
+  });
+}
+// What the spare keys a remote has drawn show: one its style left bare takes the
+// name its host gives that key in Host Actions, cut to a label's 16 characters,
+// and its number again when the host gives it none. The tooltip says both.
+// nameOf(key) is that name, or ''. Writes only what changed, so it can run on
+// every update.
+function spareFaces(root,nameOf){
+  root.querySelectorAll('.rmt-btn[data-sname]').forEach(b=>{
+    const a=b.dataset.action,name=String(nameOf(a)||'').trim();
+    const t=Object.prototype.hasOwnProperty.call(RMT_BTNS,a)?RMT_BTNS[a].t:a;
+    const face=name?(name.length>16?name.slice(0,15)+'…':name):b.dataset.sname,tip=name?name+' ('+t+')':t;
+    if(b.textContent!==face)b.textContent=face;
+    if(b.title!==tip)b.title=tip;
   });
 }
 // A group's "open" or "close": a key the device runs, as the host the group
@@ -4918,6 +4967,9 @@ function insertStep(el,val){
       const ov=document.getElementById('ov-preset');
       if(ov){
         ov.innerHTML=presetSel.innerHTML;
+        // Not the spare keys by name: in a Host Action's own steps a spare is
+        // the built-in key, which sends nothing.
+        ov.querySelectorAll('optgroup.spare-preset').forEach(g=>g.remove());
         const mog=document.createElement('optgroup');
         mog.label='Macros'; mog.className='macro-preset';
         btns.forEach(b=>{
@@ -4935,11 +4987,24 @@ function insertStep(el,val){
           if(ref)ref.after(mog); else ov.insertBefore(mog, ov.children[1]||null);
         }
       }
+      if(macrosCard.classList.contains('editing'))keyNames().then(spareGroup);
     }).catch(()=>{
       containerBtns.innerHTML='<span class="prog-empty">Error loading</span>';
       containerMacros.innerHTML='<span class="prog-empty">Error loading</span>';
     });
   }
+  // The spare keys the hosts have named in Host Actions, so a macro can pick
+  // spare20 as "Monitor on (spare20)". The macro still says spare20.
+  function spareGroup(){
+    const old=presetSel.querySelector('optgroup.spare-preset');if(old)old.remove();
+    const names=spareNamesAll(),keys=Object.keys(names).sort((x,y)=>x.slice(5)-y.slice(5));
+    if(!keys.length)return;
+    const og=document.createElement('optgroup');
+    og.label='Spare keys';og.className='spare-preset';
+    keys.forEach(k=>{const o=document.createElement('option');o.value=k;o.textContent=names[k]+' ('+k+')';og.appendChild(o)});
+    presetSel.insertBefore(og,presetSel.children[1]||null);
+  }
+  window.addEventListener('keynames',()=>{if(macrosCard.classList.contains('editing'))spareGroup()});
 
   saveBtn.addEventListener('click',()=>{
     // Saving means the recording is finished, so take the recorder out of the
@@ -4967,6 +5032,12 @@ function insertStep(el,val){
   const slotSel=document.getElementById('ov-slot');
   const list=document.getElementById('ov-list');
   const nameIn=document.getElementById('ov-name');
+  const labelIn=document.getElementById('ov-label');
+  // A device's Host Actions with the name each goes by there: what /overrides
+  // gives as "labels". Firmware from before names leaves label undefined, which
+  // the copy check reads as "can't tell".
+  const withLabels=d=>(d.items||[]).map(it=>Object.assign({},it,
+    {label:d.labels&&typeof d.labels==='object'?(typeof d.labels[it.name]==='string'?d.labels[it.name]:''):undefined}));
   const actIn=document.getElementById('ov-act');
   const saveBtn=document.getElementById('ov-save');
   const preset=document.getElementById('ov-preset');
@@ -5100,7 +5171,7 @@ function insertStep(el,val){
     const base={peer:n,ep:'overrides',slot:s},t0=Date.now();
     let fails=0;
     const ask=f=>fetch('api/ble_keyboard/peer_read?'+new URLSearchParams(f?Object.assign({fresh:1},base):base)).then(r=>{
-      if(r.status===200)return r.json().then(d=>d.items||[]);
+      if(r.status===200)return r.json().then(withLabels);
       const again=ms=>new Promise(ok=>setTimeout(ok,ms)).then(()=>ask(false));
       // 204 is this keyboard not having got to the read yet (it waits for
       // memory, and for a quiet moment); 409 is the read failing. Not 202 and
@@ -5182,12 +5253,17 @@ function insertStep(el,val){
       if(oncIn&&!oncDirty){oncIn.value=d.on_connect||'';oncSlot=slot}
       if(typDelay&&d.typing&&!typDirty)showTyping(d.typing);
       list.innerHTML='';
-      shownItems=d.items||[];
+      shownItems=withLabels(d);
+      // The name picker shows what this host calls each key it has named.
+      const named=d.labels&&typeof d.labels==='object'?d.labels:{};
+      document.querySelectorAll('#ov-names option').forEach(o=>{
+        if(typeof named[o.value]==='string')o.label=o.value+' — '+named[o.value];else o.removeAttribute('label');
+      });
       // A tick only for what this host still has.
       picked=new Set([...picked].filter(n=>shownItems.some(it=>it.name===n)));
       renderCopy();
       if(!d.items.length){list.innerHTML='<span class="prog-empty">No overrides — this host uses the built-in actions</span>';return}
-      d.items.forEach(it=>{
+      shownItems.forEach(it=>{
         const row=document.createElement('div');
         row.className='ovr-row';
         const pick=document.createElement('input');
@@ -5197,8 +5273,12 @@ function insertStep(el,val){
         // Kept on the element so flags can be re-evaluated after a macro
         // changes without refetching the override list.
         row.dataset.act=it.action;
+        row.dataset.name=it.name;
         const n=document.createElement('span');
-        n.className='ovr-name';n.textContent=it.name;
+        // What this host calls the key, in place of the key's own name, which
+        // stays in the tooltip.
+        n.className='ovr-name';n.textContent=it.label||it.name;
+        if(it.label)n.title=it.name;
         const a=document.createElement('span');
         a.className='ovr-act';a.textContent=it.action;
         const tag=document.createElement('span');
@@ -5208,14 +5288,14 @@ function insertStep(el,val){
         row.appendChild(n);row.appendChild(a);row.appendChild(tag);
         const eb=document.createElement('button');
         eb.className='macro-act';eb.textContent='✎';eb.title='Edit';
-        eb.addEventListener('click',()=>{nameIn.value=it.name;actIn.value=it.action});
+        eb.addEventListener('click',()=>{nameIn.value=it.name;actIn.value=it.action;labelIn.value=it.label||''});
         row.appendChild(eb);
         if(it.src!=='yaml'){
           const db=document.createElement('button');
           db.className='macro-act del';db.textContent='✕';db.title='Delete (revert to YAML/built-in)';
           db.addEventListener('click',()=>{
-            if(confirm('Delete override "'+it.name+'" on slot '+slot+'?')){
-              apiPost('override_clear',{slot:slot,name:it.name}).then(()=>{load();longChanged(it.name)});
+            if(confirm('Delete override "'+(it.label?it.label+'" ('+it.name+')':it.name+'"')+' on slot '+slot+'?')){
+              apiPost('override_clear',{slot:slot,name:it.name}).then(()=>{load();longChanged(it.name);keyNames(true)});
             }
           });
           row.appendChild(db);
@@ -5297,9 +5377,10 @@ function insertStep(el,val){
         if(clash.length&&!confirm('Copying replaces what these hosts already have:\n\n'+clash.join('\n')+'\n\nCopy anyway?')){
           copyMsg('');return;
         }
+        // Its name goes with it: a host's copy is called what this host calls it.
         const write=(t,it,tries)=>(t.n
-          ?apiPost('peer_forward',{peer:t.n,ep:'override_set',slot:t.slot,name:it.name,action:it.action})
-          :apiPost('override_set',{slot:t.k,name:it.name,action:it.action})).then(r=>{
+          ?apiPost('peer_forward',{peer:t.n,ep:'override_set',slot:t.slot,name:it.name,action:it.action,label:it.label||''})
+          :apiPost('override_set',{slot:t.k,name:it.name,action:it.action,label:it.label||''})).then(r=>{
           // A 409 from peer_forward is this keyboard's queue full for a moment.
           if(t.n&&r.status===409&&tries<10)return new Promise(ok=>setTimeout(ok,500)).then(()=>write(t,it,tries+1));
           if(!r.ok)return r.text().then(x=>{throw new Error(t.label+', '+it.name+': '+x)});
@@ -5311,6 +5392,7 @@ function insertStep(el,val){
           if(left.length){copyMsg('Not there after 20 s: '+left.join(', ')+" — that keyboard's log says why.",true);return}
           copyMsg('Copied '+items.length+' Host Action'+(items.length>1?'s':'')+' to '+targets.map(t=>t.label).join(', ')+'.');
           items.forEach(it=>longChanged(it.name));
+          keyNames(true);
           // Done, so the ticks go — the line above says what went where. A copy
           // that stops part-way keeps them, so trying again is one press.
           picked.clear();copyTo.clear();copyKey='';
@@ -5331,7 +5413,9 @@ function insertStep(el,val){
       let chain=Promise.resolve();
       targets.forEach(t=>{
         chain=chain.then(()=>peerOverrides(t.n,t.slot,true)).then(got=>{
-          items.forEach(it=>{if(!got.some(x=>x.name===it.name&&x.action===it.action))left.push(t.label+': '+it.name)});
+          // Its name too, where that keyboard's firmware keeps names at all.
+          items.forEach(it=>{if(!got.some(x=>x.name===it.name&&x.action===it.action&&
+            (x.label===undefined||x.label===(it.label||''))))left.push(t.label+': '+it.name)});
         },()=>{items.forEach(it=>left.push(t.label+': '+it.name))});
       });
       return chain.then(()=>!left.length||Date.now()-t0>20000?left:new Promise(ok=>setTimeout(ok,1500)).then(round));
@@ -5342,11 +5426,13 @@ function insertStep(el,val){
   saveBtn.addEventListener('click',()=>{
     const n=nameIn.value.trim(),a=actIn.value.trim();
     if(!n||!a){alert('Action name and replacement are required');return}
-    apiPost('override_set',{slot:slot,name:n,action:a}).then(r=>{
+    // Its name, every time: an empty box takes the name away.
+    apiPost('override_set',{slot:slot,name:n,action:a,label:labelIn.value.trim()}).then(r=>{
       if(!r.ok)return r.text().then(t=>{alert(t)});
-      nameIn.value='';actIn.value='';
+      nameIn.value='';actIn.value='';labelIn.value='';
       load();
       longChanged(n);
+      keyNames(true);
     });
   });
 
@@ -5387,9 +5473,14 @@ function insertStep(el,val){
   const hidList=document.getElementById('hid-list');
   const hidSave=document.getElementById('hid-save');
 
-  function remoteButtons(){
-    return Object.keys(RMT_BTNS).map(a=>({action:a,label:RMT_BTNS[a].t,
-                                          group:RMT_BTNS[a].g,rpt:!!RMT_BTNS[a].r}));
+  // With `names`, {key:name}, a key that has one is listed by it: as the name alone
+  // with `nameOnly`, the key's own title then its tooltip (tip), else as
+  // "Spare 20 · Monitor on".
+  function remoteButtons(names,nameOnly){
+    return Object.keys(RMT_BTNS).map(a=>{
+      const t=RMT_BTNS[a].t,n=names&&typeof names[a]==='string'?names[a]:'';
+      return {action:a,label:n?(nameOnly?n:t+' · '+n):t,tip:n&&nameOnly?t:'',group:RMT_BTNS[a].g,rpt:!!RMT_BTNS[a].r};
+    });
   }
   const GROUP_NAMES=['Power &amp; navigation','D-pad','Volume, channel &amp; brightness','Media','Colours','Apps',
                      'TV keys','Numbers','Spare (set an override to use)','Hosts','Keyboard and mouse'];
@@ -5399,7 +5490,8 @@ function insertStep(el,val){
   // `blocked` optionally returns a reason string for a button that must not be
   // ticked here (repeat and hold claim the same gesture), which greys it out.
   function buildCheckGrid(host,isChecked,blocked){
-    const btns=remoteButtons();
+    // Named as this host names its keys, in place of their own names.
+    const btns=remoteButtons(KEY_NAMES[slot]||{},true);
     host.innerHTML='';
     const groups={};
     btns.forEach(b=>{(groups[b.group]=groups[b.group]||[]).push(b)});
@@ -5420,6 +5512,7 @@ function insertStep(el,val){
         cb.dataset.action=b.action;
         cb.checked=isChecked(b);
         const why=blocked?blocked(b):'';
+        if(b.tip)lab.title=b.tip;
         if(why){cb.disabled=true;cb.checked=false;lab.title=why;lab.style.opacity='.45'}
         lab.appendChild(cb);
         lab.appendChild(document.createTextNode(b.label));
@@ -7492,7 +7585,9 @@ function insertStep(el,val){
       s.appendChild(og);
     }
     const groups={};
-    remoteButtons().forEach(b=>{(groups[b.group]=groups[b.group]||[]).push(b)});
+    // A style can be any host's, so a spare key is listed with every name the
+    // hosts give it.
+    remoteButtons(spareNamesAll()).forEach(b=>{(groups[b.group]=groups[b.group]||[]).push(b)});
     Object.keys(groups).sort((x,y)=>x-y).forEach(g=>{
       const og=sbEl('optgroup',{label:(GROUP_NAMES[g]||'').replace(/&amp;/g,'&')});
       groups[g].forEach(b=>og.appendChild(sbEl('option',{value:b.action},[b.label])));
@@ -8929,10 +9024,13 @@ function insertStep(el,val){
             return c;
           }));
       });
+      // Each with the name its host gave it, when the file has one.
+      const labels=d.labels&&typeof d.labels==='object'?d.labels:{};
       Object.keys(overrides).forEach(sl=>{
-        const map=overrides[sl]||{};
+        const map=overrides[sl]||{},named=labels[sl]&&typeof labels[sl]==='object'?labels[sl]:{};
         Object.keys(map).forEach(name=>{
-          chain=chain.then(()=>post('override_set',{slot:sl,name:name,action:map[name]}));
+          chain=chain.then(()=>post('override_set',{slot:sl,name:name,action:map[name],
+            label:typeof named[name]==='string'?named[name]:''}));
         });
       });
       return chain;
@@ -10530,7 +10628,10 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
     const face=inner!=null?inner:pic||((lab!=null&&lab!=='')?esc(lab):(b.i?icon(b.i):(b.x||'')));
     // A host key's slot, and whether its face is the name hostFaces fills in.
     const hs=hk<0?'':' data-host="'+hk+'"'+(inner==null&&!pic&&(lab==null||lab==='')?' data-hname':'');
-    return '<button class="rmt-btn'+(b.c?' '+b.c:'')+cls+'" data-action="'+a+'"'+hs+
+    // A spare key the style leaves bare shows what its host calls it (spareFaces),
+    // and its number, kept here, when the host calls it nothing.
+    const sn=/^spare\d+$/.test(a)&&inner==null&&!pic&&(lab==null||lab==='')?' data-sname="'+esc(b.x||'')+'"':'';
+    return '<button class="rmt-btn'+(b.c?' '+b.c:'')+cls+'" data-action="'+a+'"'+hs+sn+
            (b.r?' data-repeat="1"':'')+(lit?' data-lit="'+esc(lit)+'"':'')+
            (css?' style="'+css+'"':'')+
            ' title="'+tip+'">'+face+'</button>';
@@ -10951,8 +11052,14 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
     const slots=(h&&h.slots)||[],w=PEER_PENDING;
     const act=!h?-1:p!==null&&w&&w.name===p&&Date.now()<w.until?w.slot:h.active;
     hostFaces(card,n=>{const s=slots.find(x=>x.slot===n);return s?s.name||'':''},typeof act==='number'?act:-1);
+    // And the spare keys its style left bare, by what the drawn host calls them in
+    // Host Actions: this keyboard's hosts only, as a linked keyboard keeps its own.
+    const ds=p!==null?null:hostLock()!==null?hostLock():LOCAL_HOSTS?styleSlot(LOCAL_HOSTS):null;
+    const kn=ds===null?{}:KEY_NAMES[ds]||{};
+    spareFaces(card,k=>typeof kn[k]==='string'?kn[k]:'');
   }
   window.paintHostKeys=paintHostKeys;
+  window.addEventListener('keynames',paintHostKeys);
   // Draws a style object. Split out of applyTemplate so the style editor can
   // show what it is about to save while that style exists nowhere but the box.
   function drawTemplate(t){
