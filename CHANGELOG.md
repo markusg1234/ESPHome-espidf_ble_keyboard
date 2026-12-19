@@ -54,6 +54,8 @@ web control page shows the matching version badge.
   one.
 
 ### Fixed
+- **A macro started from a key** whose Host Action runs it sent its keys without their Host
+  Actions, so a spare key in it did nothing. It now runs as it does when started by itself.
 - **The Position Finder after a host switch** went on showing the previous host's goto scale, so
   calibrating there saved that host's scale onto the new one. It now reads the new host's.
 - **A tab kept on a host's page** briefly drew the other host's style when a host was picked in

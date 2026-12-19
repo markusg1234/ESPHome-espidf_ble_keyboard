@@ -7155,7 +7155,15 @@ bool EspidfBleKeyboard::run_macro_by_name_(const std::string &name) {
         const std::string *outer_macro = again_macro_;   // what an again: step in it runs
         again_macro_ = &name;
         const uint8_t stop_frame = stop_push_(&name);    // what a stop:<name> reaches
+        // A macro runs as it does when pressed by itself, wherever it is called
+        // from: called from a key's Host Action, its keys still take the active
+        // host's Host Actions. Only a Host Action's own steps mean the built-in
+        // key (override_depth_). A macro that comes back round to itself stops at
+        // MAX_MACRO_DEPTH, as one calling itself always has.
+        const uint8_t outer_override = override_depth_;
+        override_depth_ = 0;
         execute_action(m.action);
+        override_depth_ = outer_override;
         stop_pop_(stop_frame);
         again_macro_ = outer_macro;
         macro_depth_--;
