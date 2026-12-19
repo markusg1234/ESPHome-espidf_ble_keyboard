@@ -52,6 +52,9 @@ web control page shows the matching version badge.
   macros could already take, so a few long ones fit where many short ones did. Older firmware
   drops a macro longer than 255 characters, and a linked keyboard needs this firmware to be sent
   one.
+- **Recording into the middle of a macro.** Record puts its steps where the cursor was left in the
+  action box, or on the end, with a wait before and after them. Recorded presses are now 500 ms
+  apart, from 200.
 
 ### Fixed
 - **A macro started from a key** whose Host Action runs it sent its keys without their Host

@@ -2681,7 +2681,7 @@ A **screen keyboard** describes one app's keys. Make them under **Host Actions �
 | **Press gap** | The time between presses, 50–2000 ms. |
 | **Up or down from a wide key** | Where the highlight lands when it leaves a wide key such as Space: under its left end, its middle, or the column it was come from. Apps differ; a new screen keyboard starts on its middle. |
 
-Open search has a **Record** of its own, which fills it in by doing it, as the Macros card's [Record](#recording-a-macro) does: press it, then the remote's keys that get from the app to its search, then Stop. The steps go in 200 ms apart (750 ms after OK, a second after Home), so lengthen any the app needs more for, such as the one after a key that opens it.
+Open search has a **Record** of its own, which fills it in by doing it, as the Macros card's [Record](#recording-a-macro) does: press it, then the remote's keys that get from the app to its search, then Stop. The steps go in 500 ms apart (750 ms after OK, a second after Home), so lengthen any the app needs more for, such as the one after a key that opens it.
 
 The panel draws the keys as you type them. **Open search** and **Use now** try the one shown on the active host, and while it is in use a press on a key in the drawing presses it on the TV, which is the quick way to check a grid.
 
@@ -3391,8 +3391,9 @@ The web UI provides:
 
 Rather than typing an action string, you can perform it. Press **Record** in the Macros card header,
 then use the remote, the on-screen keyboard and the mouse pad as you normally would — every press is
-appended to the action box as a step. Press **Stop** and the recording is ready to name and save.
-The read-out under the form shows the step count and how much of the 1,000-character limit is left.
+added to the action box as a step. Press **Stop** and the recording is ready to name and save.
+The read-out under the form shows the step count and the action's length against its 1,000-character
+limit.
 
 Recording captures what you do **on this page**: remote buttons, typed text, keyboard combos, and
 mouse clicks, holds and scroll. It reads the actions the page is already sending, so what you record
@@ -3404,17 +3405,19 @@ A few things it does on your behalf, so the result is usable rather than literal
 |---|---|
 | Consecutive typing merges into one `string:` step, however slowly you type | The keyboard sends one character per keypress, so typing `hello` would otherwise be five steps with delays wedged between the letters. Text keeps accumulating until you press something that isn't text |
 | A held button records once | Held buttons auto-repeat; you want the press, not each repeat |
-| Every press is separated by `delay:200`, or `delay:750` after OK and `delay:1000` after Home | Recording your own hesitation gives ragged values; one predictable number is easier to keep or edit. OK and Home get longer because they usually open something — a menu, an app, a TV's home screen — that needs a moment before the next press lands |
+| Every press is separated by `delay:500`, or `delay:750` after OK and `delay:1000` after Home | Recording your own hesitation gives ragged values; one predictable number is easier to keep or edit. OK and Home get longer because they usually open something — a menu, an app, a TV's home screen — that needs a moment before the next press lands |
 | Consecutive scrolling accumulates into one step | Scrolling is one continuous gesture, not separate presses. Ten clicks of a 3-notch scroll record as `mouse_scroll:-30`, not ten steps eating 160 characters. Reversing direction starts a new step rather than cancelling out |
 | Cursor movement is not recorded | Dragging the mouse pad streams position continuously and would fill the whole macro |
 
 So performing a monitor power-off — press HID Power, then press OK — records as
-`consumer:0x30 | delay:200 | ok`. Edit any delay afterwards if a step needs longer; this monitor
+`consumer:0x30 | delay:500 | ok`. Edit any delay afterwards if a step needs longer; this monitor
 wants `delay:1000` to give its confirmation dialog time to appear.
 
 Notes and limits:
-- Recording **extends** whatever is already in the action box, so you can record part of a macro,
-  edit it, and record more onto the end.
+- Recording goes in **where the cursor was left** in the action box, or on the end if you haven't
+  clicked in it, so you can record part of a macro, edit it, and record more anywhere in it. The
+  usual wait goes in before the first new press and after the last one, unless a `delay:` is
+  already there.
 - It stops on its own at 1,000 characters, keeping the last step that fits.
 - A `|` typed on the on-screen keyboard is skipped — it would split the macro into two steps when it
   ran. Add one by hand if you actually want a step break there.

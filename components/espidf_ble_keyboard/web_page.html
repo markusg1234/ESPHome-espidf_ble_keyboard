@@ -1008,7 +1008,7 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 </div>
 
 <div class="card macros-card" id="macros-card">
-<h2><svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V5h14v14zM7 12h2v2H7v-2zm0-4h2v2H7V8zm4 4h2v2h-2v-2zm0-4h2v2h-2V8zm4 4h2v2h-2v-2zm0-4h2v2h-2V8z"/></svg>Macros<span class="kb-drives" data-why="This keyboard's macros, run here with their keys sent to %s." hidden></span><button class="macro-edit-btn" id="macro-edit-toggle">Edit</button><button class="macro-edit-btn" id="macro-rec" title="Record a macro by performing it: press the remote, keyboard and mouse buttons in order, then press Stop to write the steps into the action box.">Record</button></h2>
+<h2><svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V5h14v14zM7 12h2v2H7v-2zm0-4h2v2H7V8zm4 4h2v2h-2v-2zm0-4h2v2h-2V8zm4 4h2v2h-2v-2zm0-4h2v2h-2V8z"/></svg>Macros<span class="kb-drives" data-why="This keyboard's macros, run here with their keys sent to %s." hidden></span><button class="macro-edit-btn" id="macro-edit-toggle">Edit</button><button class="macro-edit-btn" id="macro-rec" title="Record a macro by performing it: press the remote, keyboard and mouse buttons in order, then press Stop. The steps go into the action box where its cursor was left, or on the end.">Record</button></h2>
 <div class="prog-btns" id="macro-btns"><span class="prog-empty">Loading...</span></div>
 <div class="ov-copy" id="mc-copy" hidden><span>Copy ticked to:</span><span class="ov-copy-hosts" id="mc-copy-kbs"></span><button class="mod-btn" id="mc-copy-go" disabled>Copy</button></div>
 <div class="ov-copy-note" id="mc-copy-note"></div>
@@ -1272,7 +1272,7 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 <button id="skb-last" class="cancel" hidden></button>
 </div>
 <textarea id="skb-open" maxlength="255" rows="2" placeholder="How to reach search from where the app opens, e.g. left | delay:500 | up | ok | delay:1500" title="Open search: the action App search runs before text is spelled. It has to end with the app's keyboard on screen and its highlight on the key chosen under Starts on. Empty: App search only starts the spelling."></textarea>
-<div class="macro-form skb-recrow"><button id="skb-rec" class="cancel" type="button" title="Fill in Open search by doing it, as the Macros card's Record does: press Record, then the remote's keys that get from the app to its search, then Stop. Each press goes in as a step, 200 ms apart (750 ms after OK, a second after Home); lengthen any the app needs more for.">Record</button><span class="rec-status" id="skb-rec-status"></span></div>
+<div class="macro-form skb-recrow"><button id="skb-rec" class="cancel" type="button" title="Fill in Open search by doing it, as the Macros card's Record does: press Record, then the remote's keys that get from the app to its search, then Stop. Each press goes in as a step, 500 ms apart (750 ms after OK, a second after Home); lengthen any the app needs more for.">Record</button><span class="rec-status" id="skb-rec-status"></span></div>
 <textarea id="skb-rows" maxlength="400" rows="7" spellcheck="false" autocapitalize="off" style="font-family:monospace;font-size:13px" placeholder="_==&lt;==&#10;abcdef&#10;ghijkl&#10;mnopqr&#10;stuvwx&#10;yz1234&#10;567890" title="The app's keys, a line a row, as they are on the screen."></textarea>
 <div style="font-size:11px;color:var(--muted);margin:4px 0">One line a row, one character a key. <code>_</code> Space &middot; <code>&lt;</code> Backspace &middot; <code>=</code> more of the key before it &middot; <code>#</code> a key never pressed &middot; <code>.</code> no key &middot; <code>\</code> before one of these to mean itself.<br>A row of wide keys: <code>_==&lt;==</code> is Space and Delete, three columns each, as some apps have them over the letters. <code>_=&lt;=#=</code> is Space, Delete and Clear, two columns each, as others have them along the bottom: Clear is <code>#</code>, there to move across but never pressed. Make each row add up to the grid&rsquo;s width, and match the widths to the screen.</div>
 <div id="skb-grid" class="skb-grid"></div>
@@ -1561,10 +1561,11 @@ function recording(){return !!recSteps||(POPOUT&&!!recOpener())}
 // the macro form for the existing Save to store.
 //
 // recSteps is null when idle — api()'s guard above costs one null check.
-// recBase is whatever was in the action box when recording started: the steps
-// are painted after it on every press, so the box always shows the recording so
-// far and Save works at any moment, with or without pressing Stop first.
-let recSteps=null,recLastMs=0,recFlag='',recBase='',recTo='macro';
+// recHead and recTail are what was in the action box before and after its cursor
+// when recording started: the steps are painted between them on every press, so
+// the box always shows the recording so far and Save works at any moment, with
+// or without pressing Stop first.
+let recSteps=null,recLastMs=0,recFlag='',recHead='',recTail='',recTo='macro';
 // Where a recording goes, one at a time: the Macros card's action box, or a
 // screen keyboard's Open search (Host Actions → Screen Keyboards). Each has the
 // box its steps are painted into, a Record button that turns into Stop, the
@@ -1592,7 +1593,7 @@ const REC_GAP=300;
 // one predictable number is easier to keep or edit afterwards. Home gets longer:
 // a TV opening its home screen needs about a second before the next press lands.
 // OK gets longer too: it usually opens something, a menu, an app or a search.
-const REC_DELAY=200;
+const REC_DELAY=500;
 const REC_DELAY_HOME=1000;
 const REC_DELAY_OK=750;
 const SCROLL='mouse_scroll:';
@@ -1618,22 +1619,63 @@ function recStepFor(endpoint,p){
 // The limit of the box being recorded into.
 function recMax(){return REC_TO[recTo].max}
 
-// How many characters the recording may still use, allowing for whatever was in
-// the action box before it started (the join appendStep() adds costs three).
-// Measured against recBase, not the box: the box now holds the live recording
-// too, so reading it would shrink the budget with every step.
-function recBudget(){
-  return recMax()-(recBase?recBase.length+3:0);
+// The wait a recording puts after a step: longer after Home and OK, judged on the
+// key itself, without the wrapper a linked keyboard's tab or a host's page puts
+// round it.
+function recWait(step){
+  const key=step.replace(/^(peer:[a-z0-9_]+:|host_action:\d+:)/,'');
+  return 'delay:'+(key==='home'?REC_DELAY_HOME:key==='ok'?REC_DELAY_OK:REC_DELAY);
 }
 
-// Paint the recording into the action box. Rebuilt from recBase each time
-// rather than appended to, so a step that gets merged or dropped is reflected
-// rather than left behind.
+// Where in its box a recording goes: at the cursor, by the rules insertStep()
+// places a preset with. A cursor inside a step moves to that step's end, and one
+// at the end, where a box only ever written by script reports it, appends, as
+// recording always did. A lone '|' at the cut is dropped so the joins can put
+// their own back; a '||', the start of the next alternate: branch, stays.
+function recSplit(el){
+  if(!el)return ['',''];
+  const v=el.value;
+  let at=typeof el.selectionEnd==='number'?el.selectionEnd:v.length;
+  if(at<v.trimEnd().length){
+    const before=v.slice(0,at),after=v.slice(at);
+    if(/[^|\s]\s*$/.test(before)&&/^\s*[^|\s]/.test(after)){const n=after.indexOf('|');at=n<0?v.length:at+n}
+  }else at=v.length;
+  let h=v.slice(0,at).trim(),t=v.slice(at).trim();
+  if(/(^|[^|])\|$/.test(h))h=h.slice(0,-1).trim();
+  if(/^\|([^|]|$)/.test(t))t=t.slice(1).trim();
+  return [h,t];
+}
+
+// The whole box for a recording of `steps`, and where its cursor goes: after the
+// recording and the wait that follows it. The joins are the ones insertStep()
+// makes: none after a prefix awaiting its body (repeat:3:), a space beside a
+// '||', else ' | '. Each join beside the recording also gets the wait recorded
+// presses are spaced by, judged on the step before it, unless a delay: is
+// already there. A prefix or a '||' gets none: the recording starts a body or a
+// branch of its own there.
+function recCompose(steps){
+  const h=recHead,t=recTail;
+  const hPre=h.slice(-1)===':',hBr=h.slice(-2)==='||',tBr=t.slice(0,2)==='||';
+  let mid=steps.join(' | ');
+  if(!mid){const s=h+(h&&t?(hPre?'':hBr||tBr?' ':' | '):'')+t;return [s,s.length]}
+  const hLast=h.slice(h.lastIndexOf('|')+1).trim();
+  const tBar=t.indexOf('|'),tFirst=(tBar<0?t:t.slice(0,tBar)).trim();
+  if(h&&!hPre&&!hBr&&hLast.indexOf('delay:')!==0)mid=recWait(hLast)+' | '+mid;
+  if(t&&!tBr&&tFirst.indexOf('delay:')!==0)mid+=' | '+recWait(steps[steps.length-1]);
+  const s=h?h+(hPre?'':hBr?' ':' | ')+mid:mid;
+  return [s+(t?(tBr?' ':' | ')+t:''),s.length];
+}
+
+// Paint the recording into the action box. Rebuilt from recHead and recTail each
+// time rather than appended to, so a step that gets merged or dropped is
+// reflected rather than left behind. The cursor is left after what went in, so
+// Stop and then Record again carries on from there.
 function recPaint(){
   const el=document.getElementById(REC_TO[recTo].box);
   if(!el)return;
-  el.value=recBase;
-  if(recSteps&&recSteps.length)appendStep(el,recSteps.join(' | '));
+  const c=recCompose(recSteps||[]);
+  el.value=c[0];
+  el.selectionStart=el.selectionEnd=c[1];
 }
 
 function recordStep(endpoint,params){
@@ -1680,16 +1722,12 @@ function recordStep(endpoint,params){
   }else if(gap<REC_GAP&&step===prev){
     recLastMs=now;return;              // held button auto-firing: keep one press
   }else{
-    // Fixed spacing between presses, never before the first one. Judged on the
-    // key itself, without the wrapper a linked keyboard's tab or a host's page
-    // puts round it.
-    if(next.length){
-      const key=prev.replace(/^(peer:[a-z0-9_]+:|host_action:\d+:)/,'');
-      next.push('delay:'+(key==='home'?REC_DELAY_HOME:key==='ok'?REC_DELAY_OK:REC_DELAY));
-    }
+    // Fixed spacing between presses. Before the first one, the wait recCompose
+    // puts at the join with what was already in the box.
+    if(next.length)next.push(recWait(prev));
     next.push(step);
   }
-  if(next.join(' | ').length>recBudget()){
+  if(recCompose(next)[0].length>recMax()){
     // Stop on the last step that fits rather than letting Save fail server-side.
     recFlag='stopped: '+recMax()+'-character limit reached';
     recStop();
@@ -1708,8 +1746,9 @@ function recRender(){
     btn.classList.toggle('on',on);
     btn.textContent=on?'Stop':'Record';
     if(on){
-      const n=recSteps.length,len=recSteps.join(' | ').length;
-      st.textContent=n?'Recording · '+n+(n===1?' step':' steps')+' · '+len+'/'+recBudget()+' chars'+(recFlag?' · '+recFlag:'')
+      // The whole action against its limit, what was in the box included.
+      const n=recSteps.length,len=recCompose(recSteps)[0].length;
+      st.textContent=n?'Recording · '+n+(n===1?' step':' steps')+' · '+len+'/'+recMax()+' chars'+(recFlag?' · '+recFlag:'')
                       :t.hint;
     }else{
       st.textContent=recTo===to?recFlag||'':'';
@@ -1725,10 +1764,11 @@ function recStart(to){
   recTo=to;
   const t=REC_TO[to];
   if(t.show)t.show();
-  // Whatever is already typed is kept and recorded onto the end, so recording
-  // the tail of a half-built macro works.
-  const el=document.getElementById(t.box);
-  recBase=el?el.value.trim():'';
+  // Whatever is already typed is kept, and the recording goes in where its
+  // cursor was left (on the end if it was never clicked in), so a half-built
+  // macro can be recorded into anywhere.
+  const sp=recSplit(document.getElementById(t.box));
+  recHead=sp[0];recTail=sp[1];
   recSteps=[];recLastMs=0;recFlag='';
   recRender();
 }
