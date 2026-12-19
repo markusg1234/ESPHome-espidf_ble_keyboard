@@ -1928,7 +1928,7 @@ Syntax rules:
 * Pairs split at the **first** `=`, so values may contain `=`. Keys and values are trimmed of surrounding spaces; inner spaces survive.
 * `|` (the chain separator) and `;` cannot appear inside a value, and there is no escaping — the same limitation as every other action string.
 * It chains and alternates like any action: `alternate:consumer:0x30 || ha_action:remote.send_command;entity_id=remote.tv;command=power` sleeps over BLE one press and wakes over IR the next. One caveat: in a chain that runs on ESPHome's main loop — the YAML `run_action` action, or one of the keyboard's own YAML `button:` entities — `ha_action` steps are handed to HA at the **end** (`delay:` blocks the loop they queue on), so space out repeated IR commands there with the action's own data — `num_repeats`, `delay_secs`, `hold_secs` — not with `delay:` between two `ha_action` steps.
-* Overrides and macros cap at 255 characters, so a raw `b64:` IR payload doesn't fit — teach the blaster the command and call it by name instead.
+* Overrides cap at 255 characters and macros at 1,000. A raw `b64:` IR payload rarely fits an override: put it in a macro and point the override at `macro:<name>`, or teach the blaster the command and call it by name instead.
 
 > `ha_action:` reaches whatever HA lets the device call, and the web page is open to the network unless you have given it a password — which is why this is off by default. Enable it on a trusted network, or alongside [authentication](#securing-the-web-control-page).
 
@@ -2710,7 +2710,7 @@ espidf_ble_keyboard:
 The page then shows a bar of that keyboard's hosts below its own. Tap one and that keyboard switches to it, and the remote, keyboard, paste box and mouse all drive it — the remote in that host's style with its hidden, hold and repeat lists. Macros do too: tapped on that tab, a macro runs on this keyboard and its keys go to the linked one. Tap one of this keyboard's hosts to come back. The choice belongs to the tab (`?peer=bedroom` in the address), so one tab can drive the bedroom while another drives the lounge.
 
 - The Position Finder, Buttons and Host Actions stay on this keyboard, and the linked one's settings stay on its own page.
-- Macros can be copied to it. In the Macros card's edit mode, tick the macros and the keyboard, as Host Actions are copied to other hosts. A different macro of the same name over there is replaced, after asking. Before copying it also says when a macro calls one the other keyboard won't have, or when that keyboard is full (32, or 16 on firmware before v1.17.0). Afterwards it says which copies didn't arrive.
+- Macros can be copied to it. In the Macros card's edit mode, tick the macros and the keyboard, as Host Actions are copied to other hosts. A different macro of the same name over there is replaced, after asking. Before copying it also says when a macro calls one the other keyboard won't have, when that keyboard is full (32, or 16 on firmware before v1.17.0), or when a macro is longer than it takes (255 characters on firmware before v1.24.0). Afterwards it says which copies didn't arrive.
 - Host Actions can be copied to its hosts the same way: they're listed after this keyboard's own in the Host Actions copy, as `Bedroom KB: Bed TV`. The other keyboard's Host Actions are read through this one first, so replacing one still asks first and shows what it replaces. They're read again afterwards to check they arrived. Only this keyboard needs firmware with this; copying macros needs it on both.
 - Everything goes by way of this keyboard, so it is only as quick as the Wi-Fi between them: mouse movement is gathered up and sent a piece at a time rather than streamed.
 - Styles are not copied between keyboards by the link itself, but **Export all** on one page and **Import** on the other copies the lot in one paste — see [Copying styles to another keyboard](#copying-styles-to-another-keyboard). Until a style is there, that host draws the full remote and its bar says which style is missing.
@@ -2772,10 +2772,10 @@ The web control page uses these local HTTP endpoints (useful for custom integrat
 > **Send POST parameters in the request body, not the query string**, for anything longer than a few
 > characters: `curl -X POST http://<device-ip>/api/ble_keyboard/macro_add -d 'name=tv' -d 'action=home | delay:500 | ok'`.
 > The device reads either, and the body form is what the page itself uses. The reason is that the
-> request line and *all* the request headers share one 2048-byte buffer on the device, so a long
+> request line and *all* the request headers share one 4096-byte buffer on the device, so a long
 > query string competes with the caller's own headers for it — cross the total and the request is
 > refused with `431 Header fields are too long` before any endpoint sees it. A request body has its
-> own budget, also 2048 bytes.
+> own budget, also 4096 bytes.
 
 | Endpoint | Method | Parameters | Description |
 |---|---|---|---|
@@ -2793,7 +2793,7 @@ The web control page uses these local HTTP endpoints (useful for custom integrat
 | `/api/ble_keyboard/goto_last` | GET | — | Last `mouse_goto` target (Windows coords) |
 | `/api/ble_keyboard/pc` | GET | — | Each [PC Helper](#pc-helper) heard since boot: slot, age, IP, cursor, monitors, volume, mute and app, whether it takes clicks, and the last `pc_click` answer. Only on a keyboard with `pc_helper:` |
 | `/api/ble_keyboard/status` | GET | — | Returns `{"connected":bool,"paired":bool,"device_name":"...",…}`. Its `edits` count goes up whenever Host Actions, an on-connect action, typing settings or the macros are saved, by anyone — the page reads those lists again when it moves. `timers` lists [timers](#running-an-action-later) still to fire as `[name, seconds left, slot]`, soonest first |
-| `/api/ble_keyboard/state` | GET | — | `/hosts`, `/status` and the drawn host's `/hidden`, `/repeat` and `/hold` replies in one object, and the macros as `[name, hash]` pairs (FNV-1a of the action, 8 hex digits) — what a [linked keyboard](#linking-a-second-keyboard) reads |
+| `/api/ble_keyboard/state` | GET | — | `/hosts`, `/status` and the drawn host's `/hidden`, `/repeat` and `/hold` replies in one object, and the macros as `[name, hash]` pairs (FNV-1a of the action, 8 hex digits) with `macro_max` and `macro_len`, how many it holds and how long one can be — what a [linked keyboard](#linking-a-second-keyboard) reads |
 | `/api/ble_keyboard/peers` | GET | — | Each linked keyboard's last `/state`, with `ok` and its `age` in seconds. Only on a keyboard with `peers:` |
 | `/api/ble_keyboard/peer_forward` | POST | `peer`, `ep`, and that endpoint's own parameters | Pass one keyboard or mouse request (`string`, `key`, `hold_key`, `release`, `mouse_move`, `mouse_click`, `mouse_hold`, `mouse_release`, `mouse_scroll`), or a `macro_set` or `override_set`, on to a linked keyboard |
 | `/api/ble_keyboard/peer_read` | GET | `peer`, `ep=overrides`, `slot`, optional `fresh` | A linked keyboard's `/overrides` for that slot, read by this keyboard: `204` while it is being read (ask again), then the reply, or `409` when it couldn't be read. `fresh` reads it again instead of giving one read in the last 15 s |
@@ -2803,7 +2803,7 @@ The web control page uses these local HTTP endpoints (useful for custom integrat
 | `/api/ble_keyboard/irk` | GET | `slot` (int, default active) | That host's Identity Resolving Key: `{"slot":N,"irk":"<32 hex chars>"}`, or `"irk":null` when the slot is empty or the host sent no key. **Refuses cross-site requests** — see [Identity key](#identity-key-irk) |
 | `/api/ble_keyboard/switch_host` | POST | `slot` (int) | Switch to host slot 0–9 |
 | `/api/ble_keyboard/forget_host` | POST | `slot` (int) | Remove bond for host slot 0–9 |
-| `/api/ble_keyboard/macro_add` | POST | `name`, `action` | Add a new macro (max 32) |
+| `/api/ble_keyboard/macro_add` | POST | `name`, `action` | Add a new macro (max 32; an action up to 1,000 characters) |
 | `/api/ble_keyboard/macro_update` | POST | `index`, `name`, `action` | Update an existing macro |
 | `/api/ble_keyboard/macro_set` | POST | `name`, `action` | Add a macro, or replace the one with that name — how a linked keyboard copies its macros here |
 | `/api/ble_keyboard/macro_delete` | POST | `index` (int) | Delete a macro by index |
@@ -3376,7 +3376,7 @@ It drops the Bluetooth pairing for the host the switcher is showing — the acti
 
 ## Web Macros
 
-When `web_control: true` is enabled, macros can be created, edited, and deleted directly from the web UI at `/ble_keyboard` — no reflash needed. Macros are stored in NVS flash and persist across reboots. Up to 32 macros are supported (16 before v1.17.0).
+When `web_control: true` is enabled, macros can be created, edited, and deleted directly from the web UI at `/ble_keyboard` — no reflash needed. Macros are stored in NVS flash and persist across reboots. Up to 32 macros are supported (16 before v1.17.0). An action can be up to 1,000 characters long (255 before v1.24.0), and all the macros together up to 9,216, since they are kept in memory.
 
 The web UI provides:
 - **Add form** with name, action textarea, and a preset dropdown (media, system, clipboard, consumer HID, text, delays). Your YAML-defined `espidf_ble_keyboard` buttons also appear here under a **Buttons** group — pick one to reuse its action. The Host Actions card shares this dropdown and additionally lists your saved macros under a **Macros** group, so an override can reuse a macro's actions.
@@ -3392,7 +3392,7 @@ The web UI provides:
 Rather than typing an action string, you can perform it. Press **Record** in the Macros card header,
 then use the remote, the on-screen keyboard and the mouse pad as you normally would — every press is
 appended to the action box as a step. Press **Stop** and the recording is ready to name and save.
-The read-out under the form shows the step count and how much of the 255-character limit is left.
+The read-out under the form shows the step count and how much of the 1,000-character limit is left.
 
 Recording captures what you do **on this page**: remote buttons, typed text, keyboard combos, and
 mouse clicks, holds and scroll. It reads the actions the page is already sending, so what you record
@@ -3405,7 +3405,7 @@ A few things it does on your behalf, so the result is usable rather than literal
 | Consecutive typing merges into one `string:` step, however slowly you type | The keyboard sends one character per keypress, so typing `hello` would otherwise be five steps with delays wedged between the letters. Text keeps accumulating until you press something that isn't text |
 | A held button records once | Held buttons auto-repeat; you want the press, not each repeat |
 | Every press is separated by `delay:200`, or `delay:750` after OK and `delay:1000` after Home | Recording your own hesitation gives ragged values; one predictable number is easier to keep or edit. OK and Home get longer because they usually open something — a menu, an app, a TV's home screen — that needs a moment before the next press lands |
-| Consecutive scrolling accumulates into one step | Scrolling is one continuous gesture, not separate presses. Ten clicks of a 3-notch scroll record as `mouse_scroll:-30`, not ten steps eating 160 of the 255 characters. Reversing direction starts a new step rather than cancelling out |
+| Consecutive scrolling accumulates into one step | Scrolling is one continuous gesture, not separate presses. Ten clicks of a 3-notch scroll record as `mouse_scroll:-30`, not ten steps eating 160 characters. Reversing direction starts a new step rather than cancelling out |
 | Cursor movement is not recorded | Dragging the mouse pad streams position continuously and would fill the whole macro |
 
 So performing a monitor power-off — press HID Power, then press OK — records as
@@ -3415,7 +3415,7 @@ wants `delay:1000` to give its confirmation dialog time to appear.
 Notes and limits:
 - Recording **extends** whatever is already in the action box, so you can record part of a macro,
   edit it, and record more onto the end.
-- It stops on its own at 255 characters, keeping the last step that fits.
+- It stops on its own at 1,000 characters, keeping the last step that fits.
 - A `|` typed on the on-screen keyboard is skipped — it would split the macro into two steps when it
   ran. Add one by hand if you actually want a step break there.
 - A step can't begin or end with a space; leading and trailing spaces are trimmed when the macro runs.
@@ -3558,7 +3558,7 @@ data:
 | Method | Endpoint | Parameters | Description |
 |--------|----------|------------|-------------|
 | GET | `/api/ble_keyboard/buttons` | — | Returns all buttons and macros as JSON. Macros have `"editable":true` and `"index":N`. |
-| POST | `/api/ble_keyboard/macro_add` | `name`, `action` | Add a new macro (max 32). |
+| POST | `/api/ble_keyboard/macro_add` | `name`, `action` | Add a new macro (max 32; an action up to 1,000 characters). |
 | POST | `/api/ble_keyboard/macro_update` | `index`, `name`, `action` | Update an existing macro. |
 | POST | `/api/ble_keyboard/macro_set` | `name`, `action` | Add a macro, or replace the one with that name. |
 | POST | `/api/ble_keyboard/macro_delete` | `index` | Delete a macro by index. |

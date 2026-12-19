@@ -449,10 +449,22 @@ class EspidfBleKeyboard : public Component
   const std::vector<ButtonInfo> &get_buttons() const { return buttons_; }
 
   // User-editable macros (NVS-persisted, web-editable)
-  // 32 since v1.17.0; 16 before. Each is at most ~300 B of heap (31-char name,
-  // 255-char action), so a full set of long ones costs ~9 KB on a device whose
-  // free heap dips to ~23 KB — the reason it is not higher.
+  // 32 since v1.17.0; 16 before. They live in RAM, so the count and the text are
+  // both capped: a full set of 32 at the old 255-character limit took ~9 KB, on
+  // a device whose free heap can dip to a few KB — the reason neither is higher.
   static const uint8_t MAX_MACROS = 32;
+  // The longest macro action, in bytes. 1000 since v1.24.0, 255 before; older
+  // firmware skips a longer one when it loads the macros.
+  static const uint16_t MAX_MACRO_LEN = 1000;
+  // Every macro's name and action together, in bytes: what 32 macros at the old
+  // limit (31 + 255 each) could already take, so a few long ones fit where many
+  // short ones did and the heap goes no lower than it could before.
+  static const uint16_t MAX_MACRO_TEXT = 9216;
+  /// Name and action bytes of every stored macro.
+  size_t macro_text() const;
+  /// Whether a macro this long fits MAX_MACRO_TEXT in place of the one at
+  /// `skip_index` (-1 when adding). One that doesn't grow always fits.
+  bool macro_text_fits(int skip_index, size_t name_len, size_t action_len) const;
   const std::vector<ButtonInfo> &get_macros() const { return macros_; }
   /// Goes up each time Host Actions, an on-connect action or the macros are
   /// saved, whoever saved them. /status carries it, so an open page reads those

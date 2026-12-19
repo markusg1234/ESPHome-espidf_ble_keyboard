@@ -1014,7 +1014,7 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 <div class="ov-copy-note" id="mc-copy-note"></div>
 <div class="macro-form" id="macro-form">
 <input id="mn" placeholder="Name" maxlength="31" title="Must be unique and cannot contain '|'.&#10;Host actions reference a macro by name (macro:&lt;name&gt;), so renaming one breaks any override pointing at it.">
-<textarea id="ma" placeholder="Action (use | to chain steps)" maxlength="255" rows="5"></textarea>
+<textarea id="ma" placeholder="Action (use | to chain steps)" maxlength="1000" rows="5"></textarea>
 <select id="mp"><option value="">Preset...</option>
 <optgroup label="Media">
 <option value="play_pause">Play/Pause</option>
@@ -1411,16 +1411,16 @@ function pollEvery(fn,ms){
 // parameters in the request *body* rather than in the query string.
 //
 // The device parses the request line and all of the request headers into a
-// single buffer (1024 bytes as ESPHome sets it; 2048 since __init__.py raised it
-// for proxies), so a long query string is not competing with a limit of its
-// own — it is competing with the browser's own headers for that one
-// budget, and a browser sends a great many of them (user agent, the sec-ch-ua
-// set, accept, referer, origin, and an Authorization header once the page has a
-// password). Cross it and the server answers "Header fields are too long"
-// before any handler runs, which is what saving a macro of about 130 characters
-// did on a phone while the same macro saved from a desktop. Shortening the
-// macro is not the fix: the headroom depends on the browser, so the same macro
-// works on one device and not another.
+// single buffer (1024 bytes as ESPHome sets it; __init__.py raised it to 2048
+// for proxies, then 4096 for long macros), so a long query string is not
+// competing with a limit of its own — it is competing with the browser's own
+// headers for that one budget, and a browser sends a great many of them (user
+// agent, the sec-ch-ua set, accept, referer, origin, and an Authorization header
+// once the page has a password). Cross it and the server answers "Header fields
+// are too long" before any handler runs, which is what saving a macro of about
+// 130 characters did on a phone while the same macro saved from a desktop.
+// Shortening the macro is not the fix: the headroom depends on the browser, so
+// the same macro works on one device and not another.
 //
 // The body is received separately and has a budget of the same size entirely of
 // its own, and the device reads parameters from the body before the query string —
@@ -1569,8 +1569,9 @@ let recSteps=null,recLastMs=0,recFlag='',recBase='',recTo='macro';
 // screen keyboard's Open search (Host Actions → Screen Keyboards). Each has the
 // box its steps are painted into, a Record button that turns into Stop, the
 // line that reports it, and what to open first so the box is there to be seen.
+// `max` is what that box's save takes: a macro MAX_MACRO_LEN, Open search 255.
 const REC_TO={
-  macro:{box:'ma',btn:'macro-rec',st:'rec-status',
+  macro:{box:'ma',btn:'macro-rec',st:'rec-status',max:1000,
     hint:'Recording — press the buttons you want, they appear above as you go.',
     show(){
       // The form lives behind the card's editing mode, so open it the same way
@@ -1578,7 +1579,7 @@ const REC_TO={
       const card=document.getElementById('macros-card');
       if(card&&!card.classList.contains('editing'))document.getElementById('macro-edit-toggle').click();
     }},
-  skb:{box:'skb-open',btn:'skb-rec',st:'skb-rec-status',
+  skb:{box:'skb-open',btn:'skb-rec',st:'skb-rec-status',max:255,
     hint:'Recording — press the keys that get from the app to its search; each goes into Open search.'},
 };
 // Below this gap, the same action arriving twice is a held button auto-firing
@@ -1594,7 +1595,6 @@ const REC_GAP=300;
 const REC_DELAY=200;
 const REC_DELAY_HOME=1000;
 const REC_DELAY_OK=750;
-const REC_MAX=255;   // the action limit macro_add/macro_update enforce
 const SCROLL='mouse_scroll:';
 
 // Only action-bearing endpoints record. Everything else the page posts —
@@ -1611,16 +1611,19 @@ function recStepFor(endpoint,p){
     case 'mouse_scroll':  return 'mouse_scroll:'+(p.amount|0);
   }
   // mouse_move is deliberately absent: a touchpad drag streams it continuously
-  // and would spend the 255-char budget in about a second.
+  // and would spend the character budget in about a second.
   return '';
 }
+
+// The limit of the box being recorded into.
+function recMax(){return REC_TO[recTo].max}
 
 // How many characters the recording may still use, allowing for whatever was in
 // the action box before it started (the join appendStep() adds costs three).
 // Measured against recBase, not the box: the box now holds the live recording
 // too, so reading it would shrink the budget with every step.
 function recBudget(){
-  return REC_MAX-(recBase?recBase.length+3:0);
+  return recMax()-(recBase?recBase.length+3:0);
 }
 
 // Paint the recording into the action box. Rebuilt from recBase each time
@@ -1662,7 +1665,7 @@ function recordStep(endpoint,params){
   }else if(step.indexOf(SCR)===0&&prev.indexOf(SCR)===0){
     // Scrolling is one continuous gesture, so notches accumulate into a single
     // step rather than one step each: ten clicks of the wheel is mouse_scroll:-30,
-    // not ten copies of mouse_scroll:-3 eating 160 of the 255 characters.
+    // not ten copies of mouse_scroll:-3 eating 160 characters.
     //
     // Checked before the held-button rule below, so a *held* scroll button
     // accumulates too instead of collapsing to a single notch.
@@ -1688,7 +1691,7 @@ function recordStep(endpoint,params){
   }
   if(next.join(' | ').length>recBudget()){
     // Stop on the last step that fits rather than letting Save fail server-side.
-    recFlag='stopped: '+REC_MAX+'-character limit reached';
+    recFlag='stopped: '+recMax()+'-character limit reached';
     recStop();
     return;
   }
@@ -4617,6 +4620,10 @@ function insertStep(el,val){
   // How many a keyboard holds: its /state says (MAX_MACROS); firmware too old to
   // say held 16.
   const mcMax=st=>Number.isInteger(st.macro_max)?st.macro_max:16;
+  // How long a macro it takes, in bytes as the firmware counts (MAX_MACRO_LEN);
+  // firmware too old to say took 255.
+  const mcLen=st=>Number.isInteger(st.macro_len)?st.macro_len:255;
+  const u8len=s=>new TextEncoder().encode(s).length;
   let mcItems=[],mcPicked=new Set(),mcTo=new Set(),mcKey='',mcBusy=false;
   const kbLabel=peerLabel;
   function mcMsg(m,err){mcNote.textContent=m||'';mcNote.style.color=err?'#c44':'var(--muted)'}
@@ -4686,6 +4693,9 @@ function insertStep(el,val){
       else{
         const h=new Map(st.macros.map(m=>[m[0],m[1]])),room=mcMax(st)-h.size;
         if(items.filter(it=>!h.has(it.name)).length>room)stop.push(kbLabel(n)+' has room for '+room+' more');
+        const long=items.filter(it=>u8len(it.action)>mcLen(st)).map(it=>it.name);
+        if(long.length)stop.push(kbLabel(n)+' takes macros of up to '+mcLen(st)+' characters: '+long.join(', ')
+          +(long.length>1?' are':' is')+' longer');
         have[n]=h;
       }
     });
@@ -4807,7 +4817,11 @@ function insertStep(el,val){
           el.title=editing?'Macro #'+b.index+' — macro:'+b.name+'\n'+b.action:b.name;
           // On a tab driving a linked keyboard the macro runs here and its keys go
           // there. By name: wrapped round the text, only its first step would be.
-          onTap(el,()=>api('press',{action:peerLock()!==null?'to:'+peerLock()+':macro:'+b.name:b.action}));
+          // One longer than the old 255 goes by name too, so a tap stays a small
+          // request rather than up to 3 KB of text; it then counts as one of the
+          // macro levels a chain may nest.
+          onTap(el,()=>api('press',{action:peerLock()!==null?'to:'+peerLock()+':macro:'+b.name
+            :b.action.length>255?'macro:'+b.name:b.action}));
           const eb=document.createElement('button');
           eb.className='macro-act';
           eb.textContent='\u270E';
@@ -6752,7 +6766,7 @@ function insertStep(el,val){
     return '';
   }
 
-  // Uploaded in pieces: the device's web server takes 2048 bytes of request
+  // Uploaded in pieces: the device's web server takes 4096 bytes of request
   // body, and a style's JSON can run well past that once encoded. Same chunking
   // rule as the paste bar — measure with formLen(), which is what actually goes
   // on the wire. seq 0 starts a fresh upload, so a failed one needs no cleanup.
@@ -9512,7 +9526,7 @@ apiPost('release').catch(()=>{});
   // CRLF and bare CR both become LF — the firmware maps BOTH to Enter, so
   // Windows clipboard text would double-Enter without this.
   function norm(t){return t.replace(/\r\n/g,'\n').replace(/\r/g,'\n')}
-  // The whole body must fit the device's 2048-byte buffer. formLen() measures
+  // The whole body must fit the device's 4096-byte buffer. formLen() measures
   // exactly what apiPost puts on the wire; ~420 bytes of encoded keys= value
   // leaves the rest of the budget spare.
   function chunks(t){

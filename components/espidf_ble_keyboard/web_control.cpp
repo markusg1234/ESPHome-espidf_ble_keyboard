@@ -677,6 +677,18 @@ static uint32_t fnv1a(const std::string &s) {
   }
   return h;
 }
+// The macro saves' two refusals, worded from the limits themselves.
+__attribute__((noinline)) static std::string macro_len_text() {
+  return "name max 31, action max " + std::to_string(EspidfBleKeyboard::MAX_MACRO_LEN) + " chars";
+}
+// Logged as well: a linked keyboard copying a macro here takes a 409 for busy
+// and says nothing, so this keyboard's log is where the reason shows.
+__attribute__((noinline)) static std::string macro_text_full(EspidfBleKeyboard *kb, const std::string &name) {
+  ESP_LOGW(TAG, "Macro %s not saved: macros hold %u of %u chars", name.c_str(), (unsigned) kb->macro_text(),
+           (unsigned) EspidfBleKeyboard::MAX_MACRO_TEXT);
+  return "Macros together are at their " + std::to_string(EspidfBleKeyboard::MAX_MACRO_TEXT) +
+         "-character limit, which keeps them from running the keyboard out of memory. Delete or shorten one first.";
+}
 static size_t macro_digest_size(EspidfBleKeyboard *kb) {
   size_t n = 2;
   for (const auto &m : kb->get_macros())
@@ -1060,6 +1072,8 @@ class BleKbWebHandler : public AsyncWebHandler {
       // How many it can hold, which a copy checks for room against. Firmware
       // without it held 16.
       json += ",\"macro_max\":" + std::to_string(EspidfBleKeyboard::MAX_MACROS);
+      // And how long a macro it takes. Firmware without it took 255.
+      json += ",\"macro_len\":" + std::to_string(EspidfBleKeyboard::MAX_MACRO_LEN);
       json += "}";
       send_response(200, "application/json", json);
       return;
@@ -2041,12 +2055,14 @@ class BleKbWebHandler : public AsyncWebHandler {
       std::string action = request->hasArg("action") ? request->arg("action").c_str() : "";
       if (name.empty() || action.empty()) {
         send_response(400, "text/plain", "name and action required");
-      } else if (name.size() > 31 || action.size() > 255) {
-        send_response(400, "text/plain", "name max 31, action max 255 chars");
+      } else if (name.size() > 31 || action.size() > EspidfBleKeyboard::MAX_MACRO_LEN) {
+        send_response(400, "text/plain", macro_len_text());
       } else if (name.find('|') != std::string::npos) {
         send_response(400, "text/plain", "Name cannot contain '|'");
       } else if (!kb_->macro_name_available(name, -1)) {
         send_response(400, "text/plain", "A macro with that name already exists");
+      } else if (!kb_->macro_text_fits(-1, name.size(), action.size())) {
+        send_response(409, "text/plain", macro_text_full(kb_, name));
       } else if (!kb_->add_macro(name, action)) {
         send_response(400, "text/plain", "Max macros reached");
       } else {
@@ -2059,12 +2075,14 @@ class BleKbWebHandler : public AsyncWebHandler {
       std::string action = request->hasArg("action") ? request->arg("action").c_str() : "";
       if (index < 0 || name.empty() || action.empty()) {
         send_response(400, "text/plain", "index, name, and action required");
-      } else if (name.size() > 31 || action.size() > 255) {
-        send_response(400, "text/plain", "name max 31, action max 255 chars");
+      } else if (name.size() > 31 || action.size() > EspidfBleKeyboard::MAX_MACRO_LEN) {
+        send_response(400, "text/plain", macro_len_text());
       } else if (name.find('|') != std::string::npos) {
         send_response(400, "text/plain", "Name cannot contain '|'");
       } else if (!kb_->macro_name_available(name, index)) {
         send_response(400, "text/plain", "A macro with that name already exists");
+      } else if (!kb_->macro_text_fits(index, name.size(), action.size())) {
+        send_response(409, "text/plain", macro_text_full(kb_, name));
       } else if (!kb_->update_macro((uint8_t) index, name, action)) {
         send_response(404, "text/plain", "Invalid index");
       } else {
@@ -2079,8 +2097,8 @@ class BleKbWebHandler : public AsyncWebHandler {
       std::string action = request->hasArg("action") ? request->arg("action").c_str() : "";
       if (name.empty() || action.empty()) {
         send_response(400, "text/plain", "name and action required");
-      } else if (name.size() > 31 || action.size() > 255) {
-        send_response(400, "text/plain", "name max 31, action max 255 chars");
+      } else if (name.size() > 31 || action.size() > EspidfBleKeyboard::MAX_MACRO_LEN) {
+        send_response(400, "text/plain", macro_len_text());
       } else if (name.find('|') != std::string::npos) {
         send_response(400, "text/plain", "Name cannot contain '|'");
       } else {
@@ -2090,7 +2108,9 @@ class BleKbWebHandler : public AsyncWebHandler {
           if (macros[i].name == name)
             at = (int) i;
         }
-        if (at >= 0 ? kb_->update_macro((uint8_t) at, name, action) : kb_->add_macro(name, action)) {
+        if (!kb_->macro_text_fits(at, name.size(), action.size())) {
+          send_response(409, "text/plain", macro_text_full(kb_, name));
+        } else if (at >= 0 ? kb_->update_macro((uint8_t) at, name, action) : kb_->add_macro(name, action)) {
           send_response(200, "text/plain", "OK");
         } else {
           send_response(400, "text/plain", "Max macros reached");

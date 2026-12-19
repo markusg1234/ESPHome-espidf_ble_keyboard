@@ -3057,9 +3057,20 @@ void EspidfBleKeyboard::load_macros_() {
                 name = buf;
 
             snprintf(key, sizeof(key), "macro%u_act", i);
-            len = sizeof(buf);
-            if (nvs_get_str(handle, key, buf, &len) == ESP_OK)
-                action = buf;
+            // Read at its own length, up to MAX_MACRO_LEN: past 255 since v1.24.0,
+            // too long for a buffer here. The length counts the terminator.
+            len = 0;
+            if (nvs_get_str(handle, key, nullptr, &len) == ESP_OK && len > 1) {
+                if (len > MAX_MACRO_LEN + 1u) {
+                    ESP_LOGW(TAG, "Macro %u: over %u chars, not loaded", i, (unsigned) MAX_MACRO_LEN);
+                } else {
+                    action.resize(len);
+                    if (nvs_get_str(handle, key, &action[0], &len) == ESP_OK)
+                        action.resize(len - 1);
+                    else
+                        action.clear();
+                }
+            }
 
             if (!name.empty() && !action.empty()) {
                 macros_.push_back({name, action});
@@ -3111,9 +3122,26 @@ bool EspidfBleKeyboard::macro_name_available(const std::string &name, int skip_i
     return true;
 }
 
+size_t EspidfBleKeyboard::macro_text() const {
+    size_t n = 0;
+    for (const auto &m : macros_) n += m.name.size() + m.action.size();
+    return n;
+}
+
+// As set_override counts its text: replacing a macro counts only what it adds,
+// so an edit that shortens one is never refused, however full the rest are.
+bool EspidfBleKeyboard::macro_text_fits(int skip_index, size_t name_len, size_t action_len) const {
+    size_t was = 0;
+    if (skip_index >= 0 && (size_t) skip_index < macros_.size())
+        was = macros_[skip_index].name.size() + macros_[skip_index].action.size();
+    const size_t now = name_len + action_len;
+    return now <= was || macro_text() - was + now <= MAX_MACRO_TEXT;
+}
+
 bool EspidfBleKeyboard::add_macro(const std::string &name, const std::string &action) {
     if (macros_.size() >= MAX_MACROS) return false;
     if (!macro_name_available(name, -1)) return false;
+    if (action.size() > MAX_MACRO_LEN || !macro_text_fits(-1, name.size(), action.size())) return false;
     macros_.push_back({name, action});
     save_macros_();
     ESP_LOGI(TAG, "Added macro: %s -> %s", name.c_str(), action.c_str());
@@ -3124,6 +3152,7 @@ bool EspidfBleKeyboard::update_macro(uint8_t index, const std::string &name, con
     if (index >= macros_.size()) return false;
     // skip_index so renaming a macro to the name it already has still saves.
     if (!macro_name_available(name, (int) index)) return false;
+    if (action.size() > MAX_MACRO_LEN || !macro_text_fits((int) index, name.size(), action.size())) return false;
     macros_[index].name = name;
     macros_[index].action = action;
     save_macros_();

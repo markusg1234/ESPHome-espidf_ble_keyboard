@@ -822,8 +822,11 @@ CONFIG_SCHEMA = cv.All(
 # handler runs. The buffer is heap, grown only as far as a request needs and
 # freed when it ends, and the server parses one request at a time, so a larger
 # limit costs nothing until a request is that big. ESPHome caps a form POST's
-# body with the same setting; the page's own bodies stay far below it either way.
-HTTPD_MAX_REQ_HDR_LEN = 2048
+# body with the same setting, and that is why it is 4096 rather than 2048: a
+# macro of 1000 characters (MAX_MACRO_LEN) is up to 3 KB once form-encoded, and
+# is saved, copied to a linked keyboard and restored in one request. ESP-IDF 6.1
+# still grows the buffer per request, and ESPHome reads a body at its own size.
+HTTPD_MAX_REQ_HDR_LEN = 4096
 
 
 # Priority -1000 is ESPHome's FINAL: after every component's to_code, including

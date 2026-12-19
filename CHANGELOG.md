@@ -48,6 +48,10 @@ web control page shows the matching version badge.
 - **15 KB more working memory on the original ESP32.** The Bluetooth controller kept it for Classic
   Bluetooth, which the keyboard never uses; it now goes to the heap at start-up.
   `release_classic_bt_memory: false` keeps it reserved.
+- **Macros up to 1,000 characters**, from 255. All of them together stay within the memory 32
+  macros could already take, so a few long ones fit where many short ones did. Older firmware
+  drops a macro longer than 255 characters, and a linked keyboard needs this firmware to be sent
+  one.
 
 ### Fixed
 - **The Position Finder after a host switch** went on showing the previous host's goto scale, so
