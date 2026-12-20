@@ -7,6 +7,11 @@ web control page shows the matching version badge.
 ## Unreleased
 
 ### Added
+- **Screen keyboards with a bar that remembers**: a fourth choice for moving off a wide key, for apps
+  whose Space, Delete and Clear sit in a bar along the bottom that goes back up to where the
+  highlight came down.
+- **Stop after a Space** for a screen keyboard, for apps that grey out keys once a word is typed:
+  spelling stops after the first Space instead of pressing the wrong keys.
 - **A text size for the keyboard's keys**: the web page's Keyboard card has a size list, kept per
   browser, and a remote's keyboard key with a Text size draws the keys it opens at that size, on
   the page and the Home Assistant card.

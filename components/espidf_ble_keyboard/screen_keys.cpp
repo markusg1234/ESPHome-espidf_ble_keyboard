@@ -23,6 +23,7 @@
 #include "esphome/core/log.h"
 #include "esp_heap_caps.h"
 #include "nvs.h"
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
@@ -56,6 +57,13 @@ static const uint32_t SK_IDLE_MS = 600000;
 
 // The four arrows, and OK pressed on a key that changes page: a step of a path.
 enum : uint8_t { SK_UP, SK_DOWN, SK_LEFT, SK_RIGHT, SK_TURN };
+
+// The wide-key rule some apps add a bar to: up and down as "where it was come
+// from" (2), and the keys along a page's bottom kept apart — up from any of them
+// goes back to where the highlight came down, as a remembered place, however far
+// along the bar it has moved since. A Space drawn under every key above takes it
+// down from anywhere. Grids with rules 0-2 never reach the code that reads it.
+static const uint8_t SK_WIDE_BAR = 3;
 static const char *const SK_DIR[] = {"up", "down", "left", "right", "ok"};
 
 // One codepoint, i moved past it. Lenient: a broken sequence comes back as
@@ -240,7 +248,7 @@ static bool sk_turn(const Grid &g, uint8_t r, uint8_t c, uint8_t &nr, uint8_t &n
   uint8_t t1, t2;
   sk_span(g, tr, c, t1, t2);
   nr = tr;
-  nc = g.wide != 2 ? t1 : c;
+  nc = g.wide < 2 ? t1 : c;
   return true;
 }
 
@@ -266,6 +274,38 @@ static const char *sk_pages_bad(const Grid &g) {
   return nullptr;
 }
 
+// Whether r is the last row of its page with a key in it: a shorter page is
+// filled out with gaps to the tallest one's height.
+static bool sk_bottom(const Grid &g, uint8_t r) {
+  const int end = (r / g.prow + 1) * g.prow;
+  for (int b = r + 1; b < end; b++)
+    for (int c = 0; c < g.cols; c++)
+      if (g.cell[(size_t) b * g.cols + c] != SK_WALL)
+        return false;
+  return true;
+}
+
+// The column of a page's first key that types something, reading across from the
+// top: where such an app's remembered place starts when that page comes up.
+static uint8_t sk_first_col(const Grid &g, uint8_t page) {
+  const size_t a = (size_t) page * g.prow * g.cols, b = a + (size_t) g.prow * g.cols;
+  for (size_t i = a; i < b; i++)
+    if (sk_types(g.cell[i]))
+      return (uint8_t) (i % g.cols);
+  return 0;
+}
+
+// A bar grid's remembered place after a step from (r,c) to row nr: the column it
+// left from, when the step took it down onto the bottom row; a new page's own
+// when the step changed page. Any other grid's, and any other step, keep it.
+static uint8_t sk_mem_after(const Grid &g, uint8_t c, uint8_t dir, uint8_t nr, uint8_t mem) {
+  if (g.wide != SK_WIDE_BAR)
+    return mem;
+  if (dir == SK_TURN)
+    return sk_first_col(g, nr / g.prow);
+  return dir == SK_DOWN && sk_bottom(g, nr) ? c : mem;
+}
+
 // A grid from what was saved: one block holding it, its cells and the
 // path-finder's working room, the highlight on its start key. nullptr and `why`
 // when it cannot be one. free() lets it go.
@@ -275,7 +315,7 @@ static Grid *sk_build(const Cfg &k, const char *&why) {
   if (why != nullptr)
     return nullptr;
   const size_t n = (size_t) rows * cols;
-  auto *g = static_cast<Grid *>(calloc(1, sizeof(Grid) + n * 6));
+  auto *g = static_cast<Grid *>(calloc(1, sizeof(Grid) + n * 7));
   if (g == nullptr) {
     why = "Low on memory, try again shortly";
     return nullptr;
@@ -314,6 +354,8 @@ static Grid *sk_build(const Cfg &k, const char *&why) {
   g->wide = k.wide;
   g->r = (uint8_t) (at / cols);
   g->c = (uint8_t) (at % cols);
+  g->mem = g->c;
+  g->stop = k.stop ? 1 : 0;
   return g;
 }
 
@@ -322,8 +364,9 @@ static Grid *sk_build(const Cfg &k, const char *&why) {
 // wide key leaves from the column the grid's rule names: its first, its middle,
 // or the one it was come to by — which is why c is kept for a wide key at all.
 // Never round the edge: an app may wrap there or may leave its keyboard, and
-// neither is something to rely on. Nor off its page onto the next.
-static bool sk_move(const Grid &g, uint8_t r, uint8_t c, uint8_t dir, uint8_t &nr, uint8_t &nc) {
+// neither is something to rely on. Nor off its page onto the next. `mem`: a bar
+// grid's remembered place, where up from its bottom row goes.
+static bool sk_move(const Grid &g, uint8_t r, uint8_t c, uint8_t dir, uint8_t &nr, uint8_t &nc, uint8_t mem = 0xFF) {
   uint8_t c1, c2;
   sk_span(g, r, c, c1, c2);
   int tr = r, tc;
@@ -334,6 +377,8 @@ static bool sk_move(const Grid &g, uint8_t r, uint8_t c, uint8_t dir, uint8_t &n
   } else {
     tr += dir == SK_UP ? -1 : 1;
     tc = g.wide == 0 ? c1 : g.wide == 1 ? (c1 + c2) / 2 : c;
+    if (g.wide == SK_WIDE_BAR && dir == SK_UP && sk_bottom(g, r))
+      tc = mem;   // 0xFF, none, is off the grid
   }
   if (tr < 0 || tr >= g.rows || tc < 0 || tc >= g.cols || g.cell[(size_t) tr * g.cols + tc] == SK_WALL ||
       tr / g.prow != r / g.prow)
@@ -341,7 +386,7 @@ static bool sk_move(const Grid &g, uint8_t r, uint8_t c, uint8_t dir, uint8_t &n
   uint8_t t1, t2;
   sk_span(g, (uint8_t) tr, (uint8_t) tc, t1, t2);
   nr = (uint8_t) tr;
-  nc = g.wide != 2 ? t1 : dir == SK_LEFT ? t2 : dir == SK_RIGHT ? t1 : (uint8_t) tc;
+  nc = g.wide < 2 ? t1 : dir == SK_LEFT ? t2 : dir == SK_RIGHT ? t1 : (uint8_t) tc;
   return true;
 }
 
@@ -351,12 +396,15 @@ static bool sk_move(const Grid &g, uint8_t r, uint8_t c, uint8_t dir, uint8_t &n
 // presses themselves are left in the last quarter of g.work. There are at most
 // 200 places to be, so a place fits a byte. Of two keys that type the same, the
 // nearer: a Space on the page the highlight is on rather than one a page away.
-static int sk_path(Grid &g, uint16_t want, uint8_t &er, uint8_t &ec) {
+// A bar grid's remembered place goes along each way (em: at its end); a place is
+// kept as first reached, which a step down and back up again cannot shorten.
+static int sk_path(Grid &g, uint16_t want, uint8_t &er, uint8_t &ec, uint8_t &em) {
   const int n = g.rows * g.cols;
-  uint8_t *via = g.work, *from = via + n, *todo = from + n, *path = todo + n;
+  uint8_t *via = g.work, *from = via + n, *todo = from + n, *path = todo + n, *mem = path + n;
   memset(via, 0xFF, n);
   const uint8_t start = (uint8_t) (g.r * g.cols + g.c);
   via[start] = 0xFE;
+  mem[start] = g.mem;
   todo[0] = start;
   for (int head = 0, tail = 1; head < tail; head++) {
     const uint8_t at = todo[head], r = at / g.cols, c = at % g.cols;
@@ -371,17 +419,19 @@ static int sk_path(Grid &g, uint16_t want, uint8_t &er, uint8_t &ec) {
         path[--i] = via[p];
       er = r;
       ec = c;
+      em = mem[at];
       return len;
     }
     for (uint8_t dir = 0; dir <= SK_TURN; dir++) {
       uint8_t nr, nc;
-      if (!(dir < SK_TURN ? sk_move(g, r, c, dir, nr, nc) : sk_turn(g, r, c, nr, nc)))
+      if (!(dir < SK_TURN ? sk_move(g, r, c, dir, nr, nc, mem[at]) : sk_turn(g, r, c, nr, nc)))
         continue;
       const uint8_t next = (uint8_t) (nr * g.cols + nc);
       if (via[next] != 0xFF)
         continue;
       via[next] = dir;
       from[next] = at;
+      mem[next] = sk_mem_after(g, c, dir, nr, mem[at]);
       todo[tail++] = next;
     }
   }
@@ -466,11 +516,13 @@ bool EspidfBleKeyboard::get_screen_keys(uint8_t slot, uint8_t index, ScreenKeysC
   std::string blob;
   if (slot >= MAX_HOST_SLOTS || index >= MAX_SCREEN_KEYS || !sk_read(slot, index, blob))
     return false;
-  // name, app, open, gap, wide, start, rows — the last runs to the end.
+  // name, app, open, gap, wide, start, rows — the last runs to the end, or to a
+  // "1" after one more separator for Stop after a Space (written only when it is
+  // on, so a blob without it is as it was before the option).
   std::string *text[7] = {&out.name, &out.app, &out.open, nullptr, nullptr, &out.start, &out.rows};
   size_t p = 0;
   for (int n = 0; n < 7; n++) {
-    const size_t q = n < 6 ? blob.find(SK_FIELD, p) : blob.size();
+    const size_t q = n < 6 ? blob.find(SK_FIELD, p) : std::min(blob.find(SK_FIELD, p), blob.size());
     if (q == std::string::npos)
       return false;
     if (text[n] != nullptr)
@@ -481,6 +533,7 @@ bool EspidfBleKeyboard::get_screen_keys(uint8_t slot, uint8_t index, ScreenKeysC
       out.wide = (uint8_t) atoi(blob.c_str() + p);
     p = q + 1;
   }
+  out.stop = p < blob.size() && blob.compare(p, std::string::npos, "1") == 0;
   return sk_name_ok(out.name);
 }
 
@@ -516,8 +569,8 @@ const char *EspidfBleKeyboard::set_screen_keys(uint8_t slot, const std::string &
     return "Keys: at most 400 characters";
   if (k.gap < 50 || k.gap > 2000)
     return "Press gap: 50 to 2000 ms";
-  if (k.wide > 2)
-    return "Wide keys: 0, 1 or 2";
+  if (k.wide > SK_WIDE_BAR)
+    return "Wide keys: 0 to 3";
   const char *why = k.start.size() > 8 ? "Starts on: one key from Keys, written as it is there" : nullptr;
   Grid *g = why == nullptr ? sk_build(k, why) : nullptr;
   if (g == nullptr)
@@ -546,6 +599,10 @@ const char *EspidfBleKeyboard::set_screen_keys(uint8_t slot, const std::string &
   blob += k.start;
   blob += SK_FIELD;
   blob += k.rows;
+  if (k.stop) {
+    blob += SK_FIELD;
+    blob += '1';
+  }
   if (!sk_write(slot, (uint8_t) at, &blob))
     return "Could not save the screen keyboard to storage";
   if (old >= 0 && own >= 0 && own != old)
@@ -699,9 +756,17 @@ void EspidfBleKeyboard::skb_note_press_(const std::string &pressed) {
     return;
   bool off = false;
   xSemaphoreTake(skb_mutex_, portMAX_DELAY);
-  if (skb_ != nullptr) {
+  if (skb_ != nullptr && skb_->stop == 2) {
+    // Past the Space it stopped after, where the highlight is can't be said: an
+    // arrow is not followed, nor taken as leaving the keys. Enter still picks.
+    skb_used_ms_ = millis();
+    if (dir != SK_TURN)
+      skb_moved_.store(true);
+  } else if (skb_ != nullptr) {
     uint8_t r, c;
-    if (dir == SK_TURN ? sk_turn(*skb_, skb_->r, skb_->c, r, c) : sk_move(*skb_, skb_->r, skb_->c, (uint8_t) dir, r, c)) {
+    if (dir == SK_TURN ? sk_turn(*skb_, skb_->r, skb_->c, r, c)
+                       : sk_move(*skb_, skb_->r, skb_->c, (uint8_t) dir, r, c, skb_->mem)) {
+      skb_->mem = sk_mem_after(*skb_, skb_->c, (uint8_t) dir, r, skb_->mem);
       skb_->r = r;
       skb_->c = c;
       skb_used_ms_ = millis();
@@ -734,7 +799,7 @@ __attribute__((noinline)) void EspidfBleKeyboard::skb_spell_(const std::string &
   }
   // Its own presses are not ones made by hand (skb_note_press_).
   skb_spelling_.store(true);
-  unsigned spelled = 0, skipped = 0;
+  unsigned spelled = 0, skipped = 0, dropped = 0;
   size_t i = 0;
   while (i < text.size()) {
     if (stopping_())  // stop:all reached the spelling
@@ -748,16 +813,23 @@ __attribute__((noinline)) void EspidfBleKeyboard::skb_spell_(const std::string &
     int len = -1;
     uint16_t gap = 0;
     xSemaphoreTake(skb_mutex_, portMAX_DELAY);
+    if (skb_ != nullptr && skb_->stop == 2) {
+      // Stop after a Space: the app greys out keys from there, so nothing more.
+      xSemaphoreGive(skb_mutex_);
+      dropped++;
+      continue;
+    }
     if (skb_ != nullptr) {
       gap = skb_->gap;
       const int goal = sk_find_char(*skb_, cp);
-      uint8_t r, c;
-      if (goal >= 0 && (len = sk_path(*skb_, skb_->cell[goal], r, c)) >= 0) {
+      uint8_t r, c, m;
+      if (goal >= 0 && (len = sk_path(*skb_, skb_->cell[goal], r, c, m)) >= 0) {
         memcpy(path, skb_->work + 3 * skb_->rows * skb_->cols, len);
         // Where it will be once these have gone. A spell cut short is let go
         // of below, so this is never left ahead of the screen.
         skb_->r = r;
         skb_->c = c;
+        skb_->mem = m;
       }
     }
     xSemaphoreGive(skb_mutex_);
@@ -780,6 +852,12 @@ __attribute__((noinline)) void EspidfBleKeyboard::skb_spell_(const std::string &
       sleep_ms_(p < len && path[p] == SK_TURN ? 2u * gap : gap);
     }
     spelled++;
+    if (cp == ' ') {
+      xSemaphoreTake(skb_mutex_, portMAX_DELAY);
+      if (skb_ != nullptr && skb_->stop == 1)
+        skb_->stop = 2;
+      xSemaphoreGive(skb_mutex_);
+    }
   }
   skb_spelling_.store(false);
   skb_used_ms_ = millis();
@@ -787,6 +865,9 @@ __attribute__((noinline)) void EspidfBleKeyboard::skb_spell_(const std::string &
   skb_moved_.store(false);
   if (skipped > 0) {
     ESP_LOGI(TAG, "Spelled %u, skipped %u the grid has no key for", spelled, skipped);
+  }
+  if (dropped > 0) {
+    ESP_LOGI(TAG, "Stopped after a Space: %u more not spelled, until App search opens it again", dropped);
   }
 }
 

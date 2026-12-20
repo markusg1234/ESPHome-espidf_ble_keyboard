@@ -456,7 +456,7 @@ __attribute__((noinline)) static int screen_keys_json(EspidfBleKeyboard *kb, int
     body += std::to_string((unsigned) k.gap);
     body += ",\"wide\":";
     body += std::to_string((unsigned) k.wide);
-    body += "}";
+    body += k.stop ? ",\"stop\":1}" : "}";
   }
   body += "]}";
   return 200;
@@ -481,6 +481,7 @@ __attribute__((noinline)) static const char *screen_keys_save(AsyncWebServerRequ
   const int wide = request->hasArg("wide") ? atoi(request->arg("wide").c_str()) : 0;
   k.gap = (uint16_t) (gap < 0 || gap > 65535 ? 0 : gap);
   k.wide = (uint8_t) (wide < 0 || wide > 255 ? 255 : wide);
+  k.stop = arg("stop") == "1";
   return kb->set_screen_keys((uint8_t) slot, arg("was"), k);
 }
 

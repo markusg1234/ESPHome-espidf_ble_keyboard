@@ -2723,7 +2723,8 @@ A **screen keyboard** describes one app's keys. Make them under **Host Actions �
 | **Keys** | The keys as they are on screen, a line a row, a character a key. `_` is Space, `<` Backspace, `=` more of the key before it (a wide key), `#` a key that is never pressed, `.` no key there. A backslash before one of those means the character itself. Blanks are ignored. Rows of wide keys: `_==<==` is Space and Delete three columns each, as some apps have them over the letters; `_=<=#=` is Space, Delete and Clear two columns each, as others have them along the bottom, Clear being a `#` the highlight moves across but never presses. Make each row add up to the grid's width, matching the screen. A new screen keyboard starts with `_==<==` over `abcdef` to `567890`, starting on `a`. |
 | **Starts on** | The key highlighted when the search screen opens. |
 | **Press gap** | The time between presses, 50–2000 ms. |
-| **Up or down from a wide key** | Where the highlight lands when it leaves a wide key such as Space: under its left end, its middle, or the column it was come from. Apps differ; a new screen keyboard starts on its middle. |
+| **Up or down from a wide key** | Where the highlight lands when it leaves a wide key such as Space: under its left end, its middle, or the column it was come from. Apps differ; a new screen keyboard starts on its middle. The fourth choice is for a bar along the bottom that remembers, below. |
+| **Stop after a Space** | For an app that greys out the keys it doesn't expect once a word is typed, so the highlight jumps where nothing can follow it: text is spelled up to the first Space, which is pressed, and nothing after it until Open search or Use now starts again. Arrows and Enter still go. Search with the first word, then pick from what the app shows. |
 
 **Keys on more than one page.** Many apps keep digits and signs behind a key such as `&123`, with an `ABC` key to come back. Write each page as above, with a line of `===` between them, and `~` for the key that changes to the next page (from the last page it goes back to the first):
 
@@ -2742,6 +2743,20 @@ _=
 ```
 
 Text then changes page whenever the next character is on another one, and a key both pages have, such as Space, is pressed on the page already showing. The highlight is taken to stay where it was when the page changes, as on most apps, so the keys that change page belong in the same place on each page; a page change waits twice the press gap. Once there are pages, `\~` is a key that types a tilde. The drawing shows the page keys as ⇄, which a tap there doesn't press; OK pressed on one with the remote is followed, as the arrows are.
+
+**A bar along the bottom that remembers.** Some apps keep Space, Delete and Clear in a bar of their own under the letters: down from any letter lands on Space, and up from anywhere on the bar goes back to the letter it came down from, however far along the bar it has moved. Draw Space under every key, the bar's other keys beside it with nothing above them, and pick **where it was come from, the bottom row back where it came down**:
+
+```
+.ABCDEFGHIJKLM
+.NOPQRSTUVWXYZ
+~_============<#
+===
+...1234567890
+.+@\#!&-:'/\.,?()
+~_=============<#
+```
+
+After a page change it is taken to remember the new page's first key, as up from the bar then goes under the `1` on the app this was made for.
 
 Open search has a **Record** of its own, which fills it in by doing it, as the Macros card's [Record](#recording-a-macro) does: press it, then the remote's keys that get from the app to its search, then Stop. The steps go in 500 ms apart (750 ms after OK, a second after Home), so lengthen any the app needs more for, such as the one after a key that opens it.
 

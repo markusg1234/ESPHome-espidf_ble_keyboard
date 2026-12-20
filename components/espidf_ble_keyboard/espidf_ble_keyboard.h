@@ -272,7 +272,9 @@ class EspidfBleKeyboard : public Component
     std::string rows;    // the grid: a line a row, a character a key
     std::string start;   // the key highlighted when search opens, as written in rows
     uint16_t gap{250};   // ms between presses
-    uint8_t wide{0};     // Up/Down from a wide key: 0 its first column, 1 its middle, 2 the column it was entered from
+    uint8_t wide{0};     // Up/Down from a wide key: 0 its first column, 1 its middle, 2 the column it was entered from,
+                         // 3 as 2, and up from a page's bottom row back where it came down
+    bool stop{false};    // spell up to the first Space and nothing after it (an app that greys keys out)
   };
   /// The grid of one in use: see screen_keys.cpp. One block, the cells and the
   /// path-finder's working room after it.
@@ -280,9 +282,11 @@ class EspidfBleKeyboard : public Component
     char name[16];
     uint8_t rows, cols, wide, r, c;   // r,c: where the highlight is taken to be
     uint8_t prow;                     // rows a page; its pages lie one under another
+    uint8_t mem;                      // wide 3: the column it last came down onto the bottom row from
+    uint8_t stop;                     // 1: stops after a Space; 2: has, and spells nothing more
     uint16_t gap;
     uint16_t *cell;                   // rows x cols
-    uint8_t *work;                    // 4 x rows x cols
+    uint8_t *work;                    // 5 x rows x cols
   };
   /// The host's screen keyboard in place `index` (0 to MAX_SCREEN_KEYS-1). False
   /// when there is none there. Each is a blob of its own, sk<slot>_<index>.

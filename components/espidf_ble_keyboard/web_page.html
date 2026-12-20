@@ -1295,7 +1295,7 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 <div class="rpt-times">
 <label>Starts on <select id="skb-start" title="The key highlighted when the app's search opens."></select></label>
 <label>Press gap <input id="skb-gap" type="number" min="50" max="2000" step="10" value="250" title="The time between presses. The keyboard cannot see the screen: an app that drops a press puts every letter after it wrong, so raise this until none are lost."> ms</label>
-<label>Up or down from a wide key lands under <select id="skb-wide" title="A key wider than the rest, such as Space: where the highlight goes when it is moved up or down from it.&#10;&#10;Every letter after a space one key over means this does not match the app: try another."><option value="0">its left end</option><option value="1">its middle</option><option value="2">where it was come from</option></select></label>
+<label>Up or down from a wide key lands under <select id="skb-wide" title="A key wider than the rest, such as Space: where the highlight goes when it is moved up or down from it.&#10;&#10;Every letter after a space one key over means this does not match the app: try another."><option value="0">its left end</option><option value="1">its middle</option><option value="2">where it was come from</option><option value="3" title="For an app whose Space, Delete and Clear sit in a bar of their own along the bottom: down from any key lands on the bar, and up from anywhere on it goes back to the key it came down from. Draw Space under every key, with a gap above the bar&rsquo;s other keys.">where it was come from, the bottom row back where it came down</option></select></label><label title="For an app that greys out the keys it doesn&rsquo;t expect once a word is typed, so the highlight jumps: text is spelled up to the first Space, which is pressed, and nothing after it until Open search or Use now starts again. Arrows and Enter still go.&#10;&#10;Search with the first word, then pick from what the app shows."><input type="checkbox" id="skb-stop"> Stop after a Space</label>
 </div>
 <div class="macro-form"><button id="skb-save">Save</button><button id="skb-go" class="cancel" title="Runs Open search on this host and starts spelling, as the App search key does for this one.">Open search</button><button id="skb-use" class="cancel" title="Starts spelling without going anywhere: for when the app's keyboard is already on screen with its highlight on the Starts on key.">Use now</button><button id="skb-off" class="cancel" title="Stops spelling: text is typed as keys again.">Stop</button></div>
 <div id="skb-msg" style="font-size:11px;color:var(--muted);min-height:14px"></div>
@@ -5959,6 +5959,7 @@ function insertStep(el,val){
     // A new one lands under a wide key's middle: what the user's app does, and
     // with "its left end" every letter after a space came out one key over.
     skbEl('wide').value=k?k.wide:1;
+    skbEl('stop').checked=!!(k&&k.stop);
     skbDraw();
     // A new one starts on "a": the example's first key is its Space, and an app's
     // search opens on its first letter.
@@ -6027,7 +6028,7 @@ function insertStep(el,val){
       recStop('skb');   // saved means finished, as in the Macros card
       const p={slot:slot,was:skbWas,name:skbEl('name').value.trim(),app:skbEl('app').value.trim(),
         open:skbEl('open').value.trim(),rows:skbEl('rows').value.replace(/\r/g,'').replace(/[ \t]+$/gm,'').replace(/\n+$/,''),
-        start:skbEl('start').value,gap:skbEl('gap').value,wide:skbEl('wide').value};
+        start:skbEl('start').value,gap:skbEl('gap').value,wide:skbEl('wide').value,stop:skbEl('stop').checked?'1':'0'};
       // One request, whose body the device takes only so much of.
       let len=0;
       for(const k in p)for(const ch of String(p[k]))len+=formLen(ch);
@@ -6067,8 +6068,10 @@ function insertStep(el,val){
       const st=skbEl('start'),offered=[...st.options].some(o=>o.value===k.start);
       const box={name:skbEl('name').value.trim(),app:skbEl('app').value.trim(),open:skbEl('open').value.trim(),
         rows:skbEl('rows').value.replace(/\r/g,'').replace(/[ \t]+$/gm,'').replace(/\n+$/,''),
-        start:offered||st.value?st.value:k.start,gap:Number(skbEl('gap').value),wide:Number(skbEl('wide').value)};
-      const same=x=>x.app===k.app&&x.open===k.open&&x.rows===k.rows&&x.start===k.start&&x.gap===k.gap&&x.wide===k.wide;
+        start:offered||st.value?st.value:k.start,gap:Number(skbEl('gap').value),wide:Number(skbEl('wide').value),
+        stop:skbEl('stop').checked?1:0};
+      const same=x=>x.app===k.app&&x.open===k.open&&x.rows===k.rows&&x.start===k.start&&x.gap===k.gap&&x.wide===k.wide&&
+        !!x.stop===!!k.stop;
       if(box.name!==k.name||!same(box)){skbCopyMsg('Save first: a copy takes the screen keyboard as saved.',true);return}
       skbCopyBusy=true;skbCopySync();skbCopyMsg('Copying…');
       const found=[],done=[];
@@ -6082,7 +6085,7 @@ function insertStep(el,val){
         found.forEach(f=>{
           if(f.items.some(x=>x.name===k.name&&same(x))){done.push(f.t);return}
           chain=chain.then(()=>apiPost('screen_keys_set',{slot:f.t,was:'',name:k.name,app:k.app,open:k.open,rows:k.rows,
-            start:k.start,gap:k.gap,wide:k.wide})).then(r=>{
+            start:k.start,gap:k.gap,wide:k.wide,stop:k.stop?'1':'0'})).then(r=>{
             if(!r.ok)return r.text().then(x=>{throw new Error(skbHost(f.t)+': '+x)});
             done.push(f.t);
           });
@@ -9366,7 +9369,7 @@ function insertStep(el,val){
           (Array.isArray(sk)?sk:[]).forEach(k=>{
             if(!k||typeof k.name!=='string')return;
             c=c.then(()=>post('screen_keys_set',{slot:sl,was:'',name:k.name,app:k.app||'',open:k.open||'',
-              rows:k.rows||'',start:k.start||'',gap:k.gap||250,wide:k.wide||0}));
+              rows:k.rows||'',start:k.start||'',gap:k.gap||250,wide:k.wide||0,stop:k.stop?'1':'0'}));
           });
           return c;
         });
