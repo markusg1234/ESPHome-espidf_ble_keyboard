@@ -1332,7 +1332,7 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 <dt><code>["media",…]</code></dt><dd>A row of small transport buttons.</dd>
 <dt><code>["apps",…]</code></dt><dd>A row of wide pills.</dd>
 <dt><code>["grid",…]</code></dt><dd>Equal rectangles in columns, the layout said once: <code>["grid",{"cols":2,"h":56,"opts":"sq"},["spare1","Copy"],["spare2","Paste"]]</code>. The settings are optional &mdash; <code>cols</code> 1&ndash;8 (2 if left out), <code>h</code> 24&ndash;160 pixels, and <code>opts</code> every key takes. A key's own options add to those, and <code>"|"</code> leaves a cell empty.</dd>
-<dt><code>["lcd",…]</code></dt><dd>A small screen: <code>["lcd",["Room","temp"],["Host","@host"]]</code>. Each line is a label and the value to show &mdash; <code>@host @slot @mac @state @rssi @battery @layout</code> come from the keyboard itself, <code>@last</code> and <code>@station</code> name the button just pressed, <code>@msg</code> shows what an <code>lcd:text</code> action wrote, <code>@timer</code> the time left on the soonest <code>after:</code> timer, and any other name is an entry in the component's <code>sources:</code>. A third entry sizes and justifies one line: <code>sm lg xl</code>, <code>left centre right</code>, a <code>#hex</code> colour, <code>colour:&lt;source&gt;</code> to take the colour a source holds (a template sensor can change it with the reading), and <code>match</code> to draw the label in the value&rsquo;s size and colour. Left alone a line spreads &mdash; label one side, value the other. A settings object in front of the lines sizes the panel itself like a real display: <code>{"cols":16,"rows":2}</code> is 16 characters by 2 lines (4&ndash;40 and 1&ndash;8), and <code>fg bg label border</code> colour that panel alone.</dd>
+<dt><code>["lcd",…]</code></dt><dd>A small screen: <code>["lcd",["Room","temp"],["Host","@host"]]</code>. Each line is a label and the value to show &mdash; <code>@host @slot @mac @state @rssi @battery @layout</code> come from the keyboard itself, <code>@last</code> and <code>@station</code> name the button just pressed, <code>@msg</code> shows what an <code>lcd:text</code> action wrote, <code>@timer</code> the time left on the soonest <code>after:</code> timer, and any other name is an entry in the component's <code>sources:</code>. A third entry sizes and justifies one line: <code>sm lg xl</code>, <code>left centre right</code>, a <code>#hex</code> colour, colour steps that follow the line&rsquo;s reading &mdash; <code>colour:10=#ff3b30,49=#ffb000,#30d158</code> is red up to 10, amber up to 49, green above &mdash; or <code>colour:&lt;source&gt;</code> for the colour a source holds, and <code>match</code> to draw the label in the value&rsquo;s size and colour. Left alone a line spreads &mdash; label one side, value the other. A settings object in front of the lines sizes the panel itself like a real display: <code>{"cols":16,"rows":2}</code> is 16 characters by 2 lines (4&ndash;40 and 1&ndash;8), and <code>fg bg label border</code> colour that panel alone.</dd>
 <dt><code>["slider",…]</code></dt><dd>A track to press or drag to a value, as an analogue pot is turned to one: <code>["slider",{"set":"spare12","label":"Lamp"}]</code> sends <code>spare12=&lt;value&gt;</code> once when let go, and <code>{"level":"tv_volume"}</code> sends the presses of <code>"volume_up","volume_down"</code> (or two actions you list) from that reading. Upright unless <code>"horizontal":true</code> (or <code>"vertical":false</code>); <code>length</code> 30&ndash;480 pixels and <code>width</code> 10&ndash;120 (how thick), <code>thumb</code> 8&ndash;120 (its size, apart from the width), <code>"thumb_shape":"line"</code> for a fader cap, <code>min</code> <code>max</code> <code>inc</code>, <code>show</code>, <code>label</code>, <code>label_at</code> and <code>marks</code> as on a pot. A pot&rsquo;s settings and actions carry over, so changing <code>"pot"</code> to <code>"slider"</code> is all a swap takes: <code>size</code> is the length, and a third action is pressed by a tap on the thumb, as a pot&rsquo;s middle key is.</dd>
 <dt><code>["side",…]</code></dt><dd>Sections side by side instead of one under another: <code>["side",["strip",["Vol","volume_up","volume_down"]],["pot",{"size":100}],["strip",["Ch","channel_up","channel_down"]]]</code> puts a knob between two columns. <code>["side",{"gap":24},…]</code> sets the room between them, 0&ndash;200 pixels (12 unless set).</dd>
 <dt><code>["-"]</code></dt><dd>A divider.</dd>
@@ -2579,14 +2579,51 @@ function knobLevel(root,vals){
     knobShow(k,typeof v==='number'?v:null);
   });
 }
-// Every lcd line coloured by a source (its colour:<key> token), from the same
-// values: a template sensor can then turn a reading red when it runs low. A value
-// that is no colour puts back the one the line was drawn with. Set through the
-// style property, never markup, so whatever the value holds stays text.
+// An lcd line's colour steps, colour:10=#f00,49=#fb0,#0f0: up to and including
+// 10 red, up to 49 amber, above that green. What is wrong with them, or ''.
+const RMT_LCD_STEPS=8;
+function lcdStepsBad(v){
+  const parts=String(v).split(',');
+  if(parts.filter(p=>p.indexOf('=')>=0).length>RMT_LCD_STEPS)return 'has more than '+RMT_LCD_STEPS+' steps';
+  let last=-Infinity;
+  for(let i=0;i<parts.length;i++){
+    const p=parts[i],at=p.indexOf('=');
+    if(at<0){
+      if(i!==parts.length-1||!i)return 'needs each step as <number>=#hex, with a lone #hex only last, for above them';
+      if(!RMT_HEX.test(p))return 'has "'+p+'" for above its steps, which is not a #hex colour';
+      continue;
+    }
+    const n=p.slice(0,at),c=p.slice(at+1);
+    if(!/^-?\d+(\.\d+)?$/.test(n))return 'has "'+n+'" as a step, which is not a number';
+    if(!RMT_HEX.test(c))return 'has "'+c+'" for up to '+n+', which is not a #hex colour';
+    if(+n<=last)return 'has its steps out of order: '+n+' comes after '+last+', and they go up';
+    last=+n;
+  }
+  return '';
+}
+// The colour the steps give a reading, or '' for one above them all with nothing there.
+function lcdStep(v,n){
+  for(const p of String(v).split(',')){
+    const at=p.indexOf('=');
+    if(at<0)return p;
+    if(n<=+p.slice(0,at))return p.slice(at+1);
+  }
+  return '';
+}
+// Every lcd line coloured by a source (its colour:<key> token) or by its own
+// reading (colour steps), from the same values: a template sensor, or the steps,
+// can then turn a reading red when it runs low. A reading is the number at the
+// front of the value, as a level knob's is. Anything else puts back the colour
+// the line was drawn with. Set through the style property, never markup, so
+// whatever the value holds stays text.
 function lcdTint(root,vals){
-  root.querySelectorAll('[data-lcd-c]').forEach(el=>{
+  root.querySelectorAll('[data-lcd-c],[data-lcd-r]').forEach(el=>{
     if(el._c0===undefined)el._c0=el.style.color;
-    const c=vals?String(vals[el.dataset.lcdC]||'').trim():'';
+    let c='';
+    if(el.dataset.lcdR){
+      const n=parseFloat(vals?vals[el.dataset.lcdN]:NaN);
+      if(isFinite(n))c=lcdStep(el.dataset.lcdR,n);
+    }else c=vals?String(vals[el.dataset.lcdC]||'').trim():'';
     el.style.color=c&&c.length<=32&&CSS.supports('color',c)?c:el._c0;
   });
 }
@@ -6836,8 +6873,14 @@ function insertStep(el,val){
             for(const tok of g[2].split(/\s+/)){
               if(!tok)continue;
               if(/^colou?r:/.test(tok)){
-                if(!/^colou?r:[a-z0-9_]{1,16}$/.test(tok))
-                  return 'lcd "'+tok+'" names its colour as a sources key — 1-16 characters of a-z, 0-9 or _';
+                const v=tok.slice(tok.indexOf(':')+1);
+                if(/^[a-z0-9_]{1,16}$/.test(v))continue;
+                // Steps if it has a colour in it; otherwise it was meant as a key.
+                if(v.indexOf('#')<0)
+                  return 'lcd "'+tok+'" names its colour as a sources key — 1-16 characters of a-z, 0-9 or _ — '+
+                         'or as steps, such as colour:10=#ff3b30,49=#ffb000,#30d158';
+                const bad=lcdStepsBad(v);
+                if(bad)return 'lcd "'+tok+'" '+bad;
                 continue;
               }
               if(!RMT_HEX.test(tok)&&RMT_LCD_OPTS.indexOf(tok)<0)
@@ -8014,13 +8057,28 @@ function insertStep(el,val){
       else if((tok==='left'||tok==='right')&&!r.align)r.align=tok;
       else if(['sm','lg','xl'].indexOf(tok)>=0&&!r.size)r.size=tok;
       else if(tok==='match'&&!r.match)r.match=true;
-      else if(/^colou?r:/.test(tok)&&!r.from)r.from=tok.slice(tok.indexOf(':')+1);
+      // A source's key, or the line's colour steps: one colour: token either way.
+      else if(/^colou?r:/.test(tok)&&!r.from&&!r.steps){
+        const v=tok.slice(tok.indexOf(':')+1);
+        if(/^[a-z0-9_]{1,16}$/.test(v))r.from=v;else r.steps=v;
+      }
       else r.rest.push(tok);
     }
     return r;
   }
-  const sbLcdOut=r=>[r.size,r.align,r.colour,r.from?'colour:'+r.from:'',r.match?'match':'']
+  const sbLcdOut=r=>[r.size,r.align,r.colour,r.from?'colour:'+r.from:r.steps?'colour:'+r.steps:'',r.match?'match':'']
                       .concat(r.rest).filter(Boolean).join(' ');
+  // Colour steps as [up to, colour] pairs and the colour above them, and back.
+  function sbStepsIn(v){
+    const o={st:[],above:''};
+    for(const p of String(v||'').split(',')){
+      if(!p)continue;
+      const at=p.indexOf('=');
+      if(at<0)o.above=p;else o.st.push([p.slice(0,at),p.slice(at+1)]);
+    }
+    return o;
+  }
+  const sbStepsOut=o=>o.st.length?o.st.map(x=>x[0]+'='+x[1]).concat(o.above?[o.above]:[]).join(','):'';
   function sbLines(p,s){
     const o=sbO(s);
     for(let j=o;j<s.length;j++){
@@ -8038,11 +8096,33 @@ function insertStep(el,val){
         sbSelect('','ln'+j+'-a',r.align,[['','spread'],['left','left'],['centre','centre'],['right','right']],
                  v=>put((n,q)=>{q.align=v})),
         sbColour('Colour','ln'+j+'-c',r.colour,v=>put((n,q)=>{q.colour=v||''})),
-        sbText('from','ln'+j+'-cf',r.from,v=>put((n,q)=>{q.from=v.trim()}),{max:16,w:'90px',list:'sb-lit',ph:'a source'}),
+        sbText('from','ln'+j+'-cf',r.from,v=>put((n,q)=>{q.from=v.trim();if(q.from)q.steps=''}),
+               {max:16,w:'90px',list:'sb-lit',ph:'a source'}),
+        // Steps start as red up to 10 and green above, to be changed from there.
+        !r.steps&&sbBtn('Colour by value','Colour this line by its reading, in steps','ln'+j+'-rs',
+                        ()=>put((n,q)=>{q.steps='10=#ff3b30,#30d158';q.from=''}),!L[1]),
         sbCheck('Label like the value','ln'+j+'-m',r.match,v=>put((n,q)=>{q.match=v})),
         sbBtn('▲','Move this line up','ln'+j+'-u',()=>sbDo(x=>{const S=sbSec(x,p);[S[j-1],S[j]]=[S[j],S[j-1]]}),j===o),
         sbBtn('▼','Move this line down','ln'+j+'-d',()=>sbDo(x=>{const S=sbSec(x,p);[S[j+1],S[j]]=[S[j],S[j+1]]}),j===s.length-1),
         sbBtn('✕','Remove this line','ln'+j+'-x',()=>sbDo(x=>{sbSec(x,p).splice(j,1)}))]));
+      // The line's colour steps, each a number it is coloured up to and including,
+      // then the colour above them all. Removing the last step stops them.
+      if(r.steps){
+        const st=sbStepsIn(r.steps),kids=['Colour by value:'];
+        const putSt=fn=>put((n,q)=>{const m=sbStepsIn(q.steps);fn(m);q.steps=sbStepsOut(m)});
+        st.st.forEach((x,k)=>{
+          kids.push(sbNum('up to','ln'+j+'-r'+k,x[0],null,null,
+                          v=>putSt(m=>{if(v===undefined)m.st.splice(k,1);else m.st[k][0]=String(v)}),'',true));
+          kids.push(sbColour('','ln'+j+'-rc'+k,x[1],v=>putSt(m=>{if(v)m.st[k][1]=v;else m.st.splice(k,1)})));
+        });
+        kids.push(sbColour('above','ln'+j+'-ra',st.above,v=>putSt(m=>{m.above=v||''})));
+        kids.push(sbBtn('+ step','Add a step above the last','ln'+j+'-r+',()=>putSt(m=>{
+          const t=m.st.length?+m.st[m.st.length-1][0]:0;
+          m.st.push([String((isFinite(t)?t:0)+10),'#ffb000']);
+        })));
+        kids.push(sbBtn('✕','Stop colouring this line by its reading','ln'+j+'-rx',()=>put((n,q)=>{q.steps=''})));
+        sbInsp.appendChild(sbEl('div',{class:'sb-chips'},kids));
+      }
     }
     // Added empty, with the cursor in its Shows box, so the down arrow lists every
     // value there is: a value already in the box would narrow the list to itself.
@@ -11013,7 +11093,7 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
       inner='<div class="rmt-lcd'+(cfg&&cfg.cols?' fixed':'')+'"'+
             (pstyle?' style="'+pstyle+'"':'')+'>'+s.slice(cfg?2:1).map(g=>{
         const lab=g[0]||'',key=g[1]||'';
-        let sz='',align='',css='',match=false,from='';
+        let sz='',align='',css='',match=false,from='',steps='';
         if(typeof g[2]==='string')for(const tok of g[2].split(/\s+/)){
           if(!tok)continue;
           // Same strict hex test the buttons use, and for the same reason: it is
@@ -11024,12 +11104,16 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
           else if(tok==='centre'||tok==='center')align='center';
           else if(tok==='left'||tok==='right')align=tok;
           else if(tok==='match')match=true;
-          // The colour a source holds, filled in with the values (lcdTint); the
-          // line's own #hex, if any, is what it shows until then.
+          // The colour a source holds, or the one the line's own reading falls in
+          // among its steps, filled in with the values (lcdTint); the line's own
+          // #hex, if any, is what it shows until then. Steps reach the attribute
+          // only once lcdStepsBad has passed them: digits, #hex, = , . and -.
           else if(/^colou?r:[a-z0-9_]{1,16}$/.test(tok))from=tok.slice(tok.indexOf(':')+1);
+          else if(/^colou?r:/.test(tok)&&!lcdStepsBad(tok.slice(tok.indexOf(':')+1)))steps=tok.slice(tok.indexOf(':')+1);
           else if(RMT_LCD_OPTS.indexOf(tok)>=0)sz+=' '+tok;
         }
-        const tint=(css?' style="'+css+'"':'')+(from?' data-lcd-c="'+from+'"':'');
+        const tint=(css?' style="'+css+'"':'')+(from?' data-lcd-c="'+from+'"':'')+
+                   (steps&&key?' data-lcd-r="'+steps+'" data-lcd-n="'+esc(key)+'"':'');
         // match draws the label as the value is drawn: the line's size and colour
         // reach it too, so label and value read as one text. Without it the label
         // stays the panel's small caption, as every style before it had.

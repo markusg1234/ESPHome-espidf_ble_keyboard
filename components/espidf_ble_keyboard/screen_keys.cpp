@@ -42,15 +42,21 @@ static const uint16_t SK_BKSP = 0x08;      // "<" — the grid's Backspace
 static const uint16_t SK_SPACE = 0x20;     // "_" — its Space
 static const uint16_t SK_MORE = 0xFFFE;    // "=" — more of the key to its left
 static const uint16_t SK_UNUSED = 0xFFFF;  // "#" — a key, but never one to press
+// "~" in a grid of pages — the key that changes to the next page, such as an
+// app's &123 and ABC. Only there: in a grid of one page "~" is a tilde key, as
+// it was before pages, when no saved grid could hold a line of "=" alone.
+static const uint16_t SK_PAGE = 0x0E;
 
-static const uint8_t SK_MAX_ROWS = 12, SK_MAX_COLS = 40;
+static const uint8_t SK_MAX_ROWS = 12, SK_MAX_COLS = 40;   // a page's
+static const uint8_t SK_MAX_PAGES = 4;
 // A record with every field full: name, app key, action, grid, and the rest.
 static const size_t SK_RECORD_MAX = 720;
 static const char SK_FIELD = '\x1F';
 static const uint32_t SK_IDLE_MS = 600000;
 
-enum : uint8_t { SK_UP, SK_DOWN, SK_LEFT, SK_RIGHT };
-static const char *const SK_DIR[] = {"up", "down", "left", "right"};
+// The four arrows, and OK pressed on a key that changes page: a step of a path.
+enum : uint8_t { SK_UP, SK_DOWN, SK_LEFT, SK_RIGHT, SK_TURN };
+static const char *const SK_DIR[] = {"up", "down", "left", "right", "ok"};
 
 // One codepoint, i moved past it. Lenient: a broken sequence comes back as
 // U+FFFF, which is never a key.
@@ -72,7 +78,8 @@ static uint32_t sk_utf8(const std::string &s, size_t &i) {
 
 // One key as it is written in the Keys box: its cell code, i moved past it.
 // A backslash makes the next character itself, for a grid with a real "_" key.
-static bool sk_symbol(const std::string &s, size_t &i, uint16_t &code) {
+// `paged`: the grid has pages, so "~" is the key that changes page.
+static bool sk_symbol(const std::string &s, size_t &i, uint16_t &code, bool paged = false) {
   uint32_t cp = sk_utf8(s, i);
   if (cp == '\\') {
     if (i >= s.size())
@@ -85,6 +92,12 @@ static bool sk_symbol(const std::string &s, size_t &i, uint16_t &code) {
       case '.': code = SK_WALL; return true;
       case '#': code = SK_UNUSED; return true;
       case '=': code = SK_MORE; return true;
+      case '~':
+        if (paged) {
+          code = SK_PAGE;
+          return true;
+        }
+        break;
     }
   }
   if (cp < 0x21 || cp == 0x7F || cp > 0xFFFD)
@@ -93,15 +106,48 @@ static bool sk_symbol(const std::string &s, size_t &i, uint16_t &code) {
   return true;
 }
 
-static bool sk_types(uint16_t code) { return code != SK_WALL && code != SK_MORE && code != SK_UNUSED; }
+static bool sk_types(uint16_t code) {
+  return code != SK_WALL && code != SK_MORE && code != SK_UNUSED && code != SK_PAGE;
+}
 
-// The Keys box, a line a row, blanks between keys ignored. Without `cell` it is
-// only measured, and refused if it cannot be a grid; with it, the cells are
-// filled in — over gaps, so a short row ends in them. nullptr, or what is wrong.
-static const char *sk_rows(const std::string &text, uint8_t &rows, uint8_t &cols, uint16_t *cell) {
-  uint8_t r = 0, widest = 0;
+// Whether the line from i is "=" alone, blanks aside: the start of the next page.
+// A row cannot begin with "=", so a grid saved before pages never holds one.
+static bool sk_page_line(const std::string &text, size_t i) {
+  bool any = false;
+  for (; i < text.size() && text[i] != '\n'; i++) {
+    if (text[i] == '=')
+      any = true;
+    else if (text[i] != ' ' && text[i] != '\t' && text[i] != '\r')
+      return false;
+  }
+  return any;
+}
+static size_t sk_next_line(const std::string &text, size_t i) {
+  const size_t nl = text.find('\n', i);
+  return nl == std::string::npos ? text.size() : nl + 1;
+}
+
+// The Keys box, a line a row, blanks between keys ignored, a line of "=" alone
+// between pages. Without `cell` it is only measured, and refused if it cannot be
+// a grid; with it, the cells are filled in — over gaps, so a short row ends in
+// them, and a short page in rows of them. The pages lie one under another, each
+// `prow` rows, as tall as the tallest. nullptr, or what is wrong.
+static const char *sk_rows(const std::string &text, uint8_t &rows, uint8_t &cols, uint8_t &prow, uint16_t *cell) {
+  bool paged = false;
+  for (size_t i = 0; i < text.size() && !paged; i = sk_next_line(text, i))
+    paged = sk_page_line(text, i);
+  uint8_t r = 0, widest = 0, page = 0, tall = 0;
   size_t i = 0;
   while (i < text.size()) {
+    if (paged && sk_page_line(text, i)) {
+      if (r == 0)
+        return "Keys: a page with no keys, before a line of = or after one";
+      if (++page >= SK_MAX_PAGES)
+        return "Keys: at most 4 pages";
+      r = 0;
+      i = sk_next_line(text, i);
+      continue;
+    }
     uint8_t c = 0;
     uint16_t before = SK_WALL;
     while (i < text.size() && text[i] != '\n') {
@@ -110,14 +156,14 @@ static const char *sk_rows(const std::string &text, uint8_t &rows, uint8_t &cols
         continue;
       }
       uint16_t code;
-      if (!sk_symbol(text, i, code))
+      if (!sk_symbol(text, i, code, paged))
         return "Keys: a row has something that cannot be a key";
       if (code == SK_MORE && before == SK_WALL)
         return "Keys: = widens the key before it, so it cannot begin a row or follow a gap";
       if (r >= SK_MAX_ROWS || c >= SK_MAX_COLS)
         return "Keys: at most 12 rows of 40 keys";
       if (cell != nullptr)
-        cell[(size_t) r * cols + c] = code;
+        cell[((size_t) page * prow + r) * cols + c] = code;
       before = code;
       c++;
     }
@@ -128,13 +174,18 @@ static const char *sk_rows(const std::string &text, uint8_t &rows, uint8_t &cols
     if (c > widest)
       widest = c;
     r++;
+    if (r > tall)
+      tall = r;
   }
   if (cell == nullptr) {
-    if (r == 0)
+    if (tall == 0)
       return "Keys: the grid is empty";
-    if ((unsigned) r * widest > EspidfBleKeyboard::MAX_SCREEN_CELLS)
+    if (r == 0)
+      return "Keys: a page with no keys, before a line of = or after one";
+    if ((page + 1u) * tall * widest > EspidfBleKeyboard::MAX_SCREEN_CELLS)
       return "Keys: at most 200 keys, gaps counted";
-    rows = r;
+    rows = (uint8_t) ((page + 1u) * tall);
+    prow = tall;
     cols = widest;
   }
   return nullptr;
@@ -164,12 +215,63 @@ static int sk_find_char(const Grid &g, uint32_t cp) {
   return ascii || latin ? sk_find(g, (uint16_t) (cp ^ 0x20)) : -1;
 }
 
+// The columns a key covers: itself, and every "=" after it.
+static void sk_span(const Grid &g, uint8_t r, uint8_t c, uint8_t &c1, uint8_t &c2) {
+  const uint16_t *row = &g.cell[(size_t) r * g.cols];
+  c1 = c;
+  while (c1 > 0 && row[c1] == SK_MORE)
+    c1--;
+  c2 = c;
+  while (c2 + 1 < g.cols && row[c2 + 1] == SK_MORE)
+    c2++;
+}
+
+// Where OK on (r,c) takes the highlight, when it is a key that changes page: to
+// the same place on the next page, the last page's back to the first — where an
+// app's &123 and ABC leave it. False on any other key, which OK leaves it on.
+static bool sk_turn(const Grid &g, uint8_t r, uint8_t c, uint8_t &nr, uint8_t &nc) {
+  uint8_t c1, c2;
+  sk_span(g, r, c, c1, c2);
+  if (g.prow >= g.rows || g.cell[(size_t) r * g.cols + c1] != SK_PAGE)
+    return false;
+  const uint8_t tr = (uint8_t) ((r + g.prow) % g.rows);
+  if (g.cell[(size_t) tr * g.cols + c] == SK_WALL)
+    return false;
+  uint8_t t1, t2;
+  sk_span(g, tr, c, t1, t2);
+  nr = tr;
+  nc = g.wide != 2 ? t1 : c;
+  return true;
+}
+
+// A grid of pages, checked: each page has a key that changes page, and every
+// column such a key covers has a key in the same place on the next page, for
+// the highlight to be on once it has been pressed. nullptr, or what is wrong.
+static const char *sk_pages_bad(const Grid &g) {
+  for (uint8_t top = 0; top < g.rows; top += g.prow) {
+    bool turns = false;
+    for (uint8_t r = top; r < top + g.prow; r++)
+      for (uint8_t c = 0; c < g.cols; c++) {
+        uint8_t c1, c2, nr, nc;
+        sk_span(g, r, c, c1, c2);
+        if (g.cell[(size_t) r * g.cols + c] == SK_WALL || g.cell[(size_t) r * g.cols + c1] != SK_PAGE)
+          continue;
+        turns = true;
+        if (!sk_turn(g, r, c, nr, nc))
+          return "Keys: a ~ has no key in the same place on the next page, where the highlight would be after it";
+      }
+    if (!turns)
+      return "Keys: each page needs a ~, the key that changes to the next page";
+  }
+  return nullptr;
+}
+
 // A grid from what was saved: one block holding it, its cells and the
 // path-finder's working room, the highlight on its start key. nullptr and `why`
 // when it cannot be one. free() lets it go.
 static Grid *sk_build(const Cfg &k, const char *&why) {
-  uint8_t rows = 0, cols = 0;
-  why = sk_rows(k.rows, rows, cols, nullptr);
+  uint8_t rows = 0, cols = 0, prow = 0;
+  why = sk_rows(k.rows, rows, cols, prow, nullptr);
   if (why != nullptr)
     return nullptr;
   const size_t n = (size_t) rows * cols;
@@ -182,19 +284,23 @@ static Grid *sk_build(const Cfg &k, const char *&why) {
   g->work = reinterpret_cast<uint8_t *>(g->cell + n);
   g->rows = rows;
   g->cols = cols;
-  sk_rows(k.rows, rows, cols, g->cell);
+  g->prow = prow;
+  g->wide = k.wide;   // sk_pages_bad follows a page key as sk_turn does
+  sk_rows(k.rows, rows, cols, prow, g->cell);
   int first = -1, at = -1;
   for (int i = 0; i < (int) n && first < 0; i++)
     if (sk_types(g->cell[i]))
       first = i;
   if (first < 0) {
     why = "Keys: none of them types anything";
+  } else if (prow < rows && (why = sk_pages_bad(*g)) != nullptr) {
+    // said
   } else if (k.start.empty()) {
     at = first;
   } else {
     size_t i = 0;
     uint16_t code = SK_WALL;
-    if (sk_symbol(k.start, i, code) && i == k.start.size() && code != SK_WALL && code != SK_MORE)
+    if (sk_symbol(k.start, i, code, prow < rows) && i == k.start.size() && code != SK_WALL && code != SK_MORE)
       at = sk_find(*g, code);
     if (at < 0)
       why = "Starts on: one key from Keys, written as it is there";
@@ -211,23 +317,12 @@ static Grid *sk_build(const Cfg &k, const char *&why) {
   return g;
 }
 
-// The columns a key covers: itself, and every "=" after it.
-static void sk_span(const Grid &g, uint8_t r, uint8_t c, uint8_t &c1, uint8_t &c2) {
-  const uint16_t *row = &g.cell[(size_t) r * g.cols];
-  c1 = c;
-  while (c1 > 0 && row[c1] == SK_MORE)
-    c1--;
-  c2 = c;
-  while (c2 + 1 < g.cols && row[c2 + 1] == SK_MORE)
-    c2++;
-}
-
 // Where one arrow takes the highlight from (r,c), or false when there is no key
 // that way. Across, it steps off the end of the key it is on. Up and down, a
 // wide key leaves from the column the grid's rule names: its first, its middle,
 // or the one it was come to by — which is why c is kept for a wide key at all.
 // Never round the edge: an app may wrap there or may leave its keyboard, and
-// neither is something to rely on.
+// neither is something to rely on. Nor off its page onto the next.
 static bool sk_move(const Grid &g, uint8_t r, uint8_t c, uint8_t dir, uint8_t &nr, uint8_t &nc) {
   uint8_t c1, c2;
   sk_span(g, r, c, c1, c2);
@@ -240,7 +335,8 @@ static bool sk_move(const Grid &g, uint8_t r, uint8_t c, uint8_t dir, uint8_t &n
     tr += dir == SK_UP ? -1 : 1;
     tc = g.wide == 0 ? c1 : g.wide == 1 ? (c1 + c2) / 2 : c;
   }
-  if (tr < 0 || tr >= g.rows || tc < 0 || tc >= g.cols || g.cell[(size_t) tr * g.cols + tc] == SK_WALL)
+  if (tr < 0 || tr >= g.rows || tc < 0 || tc >= g.cols || g.cell[(size_t) tr * g.cols + tc] == SK_WALL ||
+      tr / g.prow != r / g.prow)
     return false;
   uint8_t t1, t2;
   sk_span(g, (uint8_t) tr, (uint8_t) tc, t1, t2);
@@ -249,11 +345,13 @@ static bool sk_move(const Grid &g, uint8_t r, uint8_t c, uint8_t dir, uint8_t &n
   return true;
 }
 
-// The fewest arrows from where the highlight is to the key at cell `goal`,
-// breadth first, and where that leaves it. How many, or -1 for no way there;
-// the arrows themselves are left in the last quarter of g.work. There are at
-// most 200 places to be, so a place fits a byte.
-static int sk_path(Grid &g, int goal, uint8_t &er, uint8_t &ec) {
+// The fewest presses from where the highlight is to a key that types `want`,
+// breadth first, and where that leaves it: arrows, and OK on a key that changes
+// page when the key is on another one. How many, or -1 for no way there; the
+// presses themselves are left in the last quarter of g.work. There are at most
+// 200 places to be, so a place fits a byte. Of two keys that type the same, the
+// nearer: a Space on the page the highlight is on rather than one a page away.
+static int sk_path(Grid &g, uint16_t want, uint8_t &er, uint8_t &ec) {
   const int n = g.rows * g.cols;
   uint8_t *via = g.work, *from = via + n, *todo = from + n, *path = todo + n;
   memset(via, 0xFF, n);
@@ -264,7 +362,7 @@ static int sk_path(Grid &g, int goal, uint8_t &er, uint8_t &ec) {
     const uint8_t at = todo[head], r = at / g.cols, c = at % g.cols;
     uint8_t c1, c2;
     sk_span(g, r, c, c1, c2);
-    if (r * g.cols + c1 == goal) {
+    if (g.cell[r * g.cols + c1] == want) {
       int len = 0;
       for (uint8_t p = at; p != start; p = from[p])
         len++;
@@ -275,9 +373,9 @@ static int sk_path(Grid &g, int goal, uint8_t &er, uint8_t &ec) {
       ec = c;
       return len;
     }
-    for (uint8_t dir = 0; dir < 4; dir++) {
+    for (uint8_t dir = 0; dir <= SK_TURN; dir++) {
       uint8_t nr, nc;
-      if (!sk_move(g, r, c, dir, nr, nc))
+      if (!(dir < SK_TURN ? sk_move(g, r, c, dir, nr, nc) : sk_turn(g, r, c, nr, nc)))
         continue;
       const uint8_t next = (uint8_t) (nr * g.cols + nc);
       if (via[next] != 0xFF)
@@ -582,12 +680,15 @@ void EspidfBleKeyboard::skb_spell_queued_() {
 // A key pressed by hand while a grid is in use — the outermost press only, and
 // never one of a spell's own. An arrow moves the highlight this keyboard
 // believes in; one that would take it off the keys, and any key that leaves a
-// search screen, end the belief.
+// search screen, end the belief. OK on a key that changes page turns to the
+// next page; on any other key it leaves the highlight where it is.
 void EspidfBleKeyboard::skb_note_press_(const std::string &pressed) {
   int dir = -1;
   for (int d = 0; d < 4; d++)
     if (pressed == SK_DIR[d])
       dir = d;
+  if (dir < 0 && pressed == "ok")
+    dir = SK_TURN;
   if (dir < 0) {
     if (pressed == "back" || pressed == "home" || pressed == "exit" || pressed == "remote_power" ||
         is_spare_action(is_long_name(pressed) ? pressed.substr(0, pressed.size() - 5) : pressed))
@@ -600,13 +701,13 @@ void EspidfBleKeyboard::skb_note_press_(const std::string &pressed) {
   xSemaphoreTake(skb_mutex_, portMAX_DELAY);
   if (skb_ != nullptr) {
     uint8_t r, c;
-    if (sk_move(*skb_, skb_->r, skb_->c, (uint8_t) dir, r, c)) {
+    if (dir == SK_TURN ? sk_turn(*skb_, skb_->r, skb_->c, r, c) : sk_move(*skb_, skb_->r, skb_->c, (uint8_t) dir, r, c)) {
       skb_->r = r;
       skb_->c = c;
       skb_used_ms_ = millis();
       skb_moved_.store(true);
     } else {
-      off = true;
+      off = dir != SK_TURN;
     }
   }
   xSemaphoreGive(skb_mutex_);
@@ -651,7 +752,7 @@ __attribute__((noinline)) void EspidfBleKeyboard::skb_spell_(const std::string &
       gap = skb_->gap;
       const int goal = sk_find_char(*skb_, cp);
       uint8_t r, c;
-      if (goal >= 0 && (len = sk_path(*skb_, goal, r, c)) >= 0) {
+      if (goal >= 0 && (len = sk_path(*skb_, skb_->cell[goal], r, c)) >= 0) {
         memcpy(path, skb_->work + 3 * skb_->rows * skb_->cols, len);
         // Where it will be once these have gone. A spell cut short is let go
         // of below, so this is never left ahead of the screen.
@@ -675,7 +776,8 @@ __attribute__((noinline)) void EspidfBleKeyboard::skb_spell_(const std::string &
         return;
       }
       skb_press_(p < len ? SK_DIR[path[p]] : "ok");
-      sleep_ms_(gap);
+      // A page change has the app draw other keys: twice the gap for that.
+      sleep_ms_(p < len && path[p] == SK_TURN ? 2u * gap : gap);
     }
     spelled++;
   }

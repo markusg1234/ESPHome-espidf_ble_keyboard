@@ -482,10 +482,45 @@ function knobLevel(root,vals){
   });
 }
 
+const RMT_LCD_STEPS=8;
+
+function lcdStepsBad(v){
+  const parts=String(v).split(',');
+  if(parts.filter(p=>p.indexOf('=')>=0).length>RMT_LCD_STEPS)return 'has more than '+RMT_LCD_STEPS+' steps';
+  let last=-Infinity;
+  for(let i=0;i<parts.length;i++){
+    const p=parts[i],at=p.indexOf('=');
+    if(at<0){
+      if(i!==parts.length-1||!i)return 'needs each step as <number>=#hex, with a lone #hex only last, for above them';
+      if(!RMT_HEX.test(p))return 'has "'+p+'" for above its steps, which is not a #hex colour';
+      continue;
+    }
+    const n=p.slice(0,at),c=p.slice(at+1);
+    if(!/^-?\d+(\.\d+)?$/.test(n))return 'has "'+n+'" as a step, which is not a number';
+    if(!RMT_HEX.test(c))return 'has "'+c+'" for up to '+n+', which is not a #hex colour';
+    if(+n<=last)return 'has its steps out of order: '+n+' comes after '+last+', and they go up';
+    last=+n;
+  }
+  return '';
+}
+
+function lcdStep(v,n){
+  for(const p of String(v).split(',')){
+    const at=p.indexOf('=');
+    if(at<0)return p;
+    if(n<=+p.slice(0,at))return p.slice(at+1);
+  }
+  return '';
+}
+
 function lcdTint(root,vals){
-  root.querySelectorAll('[data-lcd-c]').forEach(el=>{
+  root.querySelectorAll('[data-lcd-c],[data-lcd-r]').forEach(el=>{
     if(el._c0===undefined)el._c0=el.style.color;
-    const c=vals?String(vals[el.dataset.lcdC]||'').trim():'';
+    let c='';
+    if(el.dataset.lcdR){
+      const n=parseFloat(vals?vals[el.dataset.lcdN]:NaN);
+      if(isFinite(n))c=lcdStep(el.dataset.lcdR,n);
+    }else c=vals?String(vals[el.dataset.lcdC]||'').trim():'';
     el.style.color=c&&c.length<=32&&CSS.supports('color',c)?c:el._c0;
   });
 }
@@ -1678,7 +1713,7 @@ function sectionHtml(s){
       inner='<div class="rmt-lcd'+(cfg&&cfg.cols?' fixed':'')+'"'+
             (pstyle?' style="'+pstyle+'"':'')+'>'+s.slice(cfg?2:1).map(g=>{
         const lab=g[0]||'',key=g[1]||'';
-        let sz='',align='',css='',match=false,from='';
+        let sz='',align='',css='',match=false,from='',steps='';
         if(typeof g[2]==='string')for(const tok of g[2].split(/\s+/)){
           if(!tok)continue;
           // Same strict hex test the buttons use, and for the same reason: it is
@@ -1689,12 +1724,16 @@ function sectionHtml(s){
           else if(tok==='centre'||tok==='center')align='center';
           else if(tok==='left'||tok==='right')align=tok;
           else if(tok==='match')match=true;
-          // The colour a source holds, filled in with the values (lcdTint); the
-          // line's own #hex, if any, is what it shows until then.
+          // The colour a source holds, or the one the line's own reading falls in
+          // among its steps, filled in with the values (lcdTint); the line's own
+          // #hex, if any, is what it shows until then. Steps reach the attribute
+          // only once lcdStepsBad has passed them: digits, #hex, = , . and -.
           else if(/^colou?r:[a-z0-9_]{1,16}$/.test(tok))from=tok.slice(tok.indexOf(':')+1);
+          else if(/^colou?r:/.test(tok)&&!lcdStepsBad(tok.slice(tok.indexOf(':')+1)))steps=tok.slice(tok.indexOf(':')+1);
           else if(RMT_LCD_OPTS.indexOf(tok)>=0)sz+=' '+tok;
         }
-        const tint=(css?' style="'+css+'"':'')+(from?' data-lcd-c="'+from+'"':'');
+        const tint=(css?' style="'+css+'"':'')+(from?' data-lcd-c="'+from+'"':'')+
+                   (steps&&key?' data-lcd-r="'+steps+'" data-lcd-n="'+esc(key)+'"':'');
         // match draws the label as the value is drawn: the line's size and colour
         // reach it too, so label and value read as one text. Without it the label
         // stays the panel's small caption, as every style before it had.
@@ -2179,8 +2218,14 @@ function validateTpl(t){
             for(const tok of g[2].split(/\s+/)){
               if(!tok)continue;
               if(/^colou?r:/.test(tok)){
-                if(!/^colou?r:[a-z0-9_]{1,16}$/.test(tok))
-                  return 'lcd "'+tok+'" names its colour as a sources key — 1-16 characters of a-z, 0-9 or _';
+                const v=tok.slice(tok.indexOf(':')+1);
+                if(/^[a-z0-9_]{1,16}$/.test(v))continue;
+                // Steps if it has a colour in it; otherwise it was meant as a key.
+                if(v.indexOf('#')<0)
+                  return 'lcd "'+tok+'" names its colour as a sources key — 1-16 characters of a-z, 0-9 or _ — '+
+                         'or as steps, such as colour:10=#ff3b30,49=#ffb000,#30d158';
+                const bad=lcdStepsBad(v);
+                if(bad)return 'lcd "'+tok+'" '+bad;
                 continue;
               }
               if(!RMT_HEX.test(tok)&&RMT_LCD_OPTS.indexOf(tok)<0)

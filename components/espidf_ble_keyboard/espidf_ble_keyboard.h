@@ -279,6 +279,7 @@ class EspidfBleKeyboard : public Component
   struct ScreenGrid {
     char name[16];
     uint8_t rows, cols, wide, r, c;   // r,c: where the highlight is taken to be
+    uint8_t prow;                     // rows a page; its pages lie one under another
     uint16_t gap;
     uint16_t *cell;                   // rows x cols
     uint8_t *work;                    // 4 x rows x cols

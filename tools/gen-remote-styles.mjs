@@ -115,7 +115,11 @@ const PARTS = [
   ['function knobHold(', () => balanced('function knobHold(')],
   ['function knobSettle(', () => balanced('function knobSettle(')],
   ['function knobLevel(', () => balanced('function knobLevel(')],
-  // Lines coloured by a source, filled from the same values as the panels.
+  // Lines coloured by a source or by their own reading in steps, filled from the
+  // same values as the panels. The validator and the renderer check the steps.
+  ['const RMT_LCD_STEPS=', () => oneLine('const RMT_LCD_STEPS=')],
+  ['function lcdStepsBad(', () => balanced('function lcdStepsBad(')],
+  ['function lcdStep(', () => balanced('function lcdStep(')],
   ['function lcdTint(', () => balanced('function lcdTint(')],
   ['function knobWire(', () => balanced('function knobWire(')],
   // A group's opening, shutting and sizing, which the card wires its remote with,

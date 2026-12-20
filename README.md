@@ -1517,7 +1517,8 @@ Every key is optional. Without `cols` the panel fills the remote's width and wra
 | `sm` / `lg` / `xl` | 11 / 18 / 24 px instead of the usual 14 |
 | `left` / `centre` / `right` | Push the line's text to that side. `center` spells the same thing. |
 | `#rrggbb` | the value's own colour |
-| `colour:<key>` | The colour a [`sources:`](#lcd-panels) entry holds, `#rrggbb` or a CSS colour name, so it can change with a reading — see below. Until that entry holds a colour, the line's own `#rrggbb` shows, or the panel's. `color:` works too. |
+| `colour:10=#ff3b30,49=#ffb000,#30d158` | A colour that follows the line's own reading: up to and including 10 red, up to 49 amber, above that green. Up to 8 steps, going up, and the lone colour last is for above them all; leave it off and a reading above them keeps the line's colour. See below. |
+| `colour:<key>` | The colour a [`sources:`](#lcd-panels) entry holds, `#rrggbb` or a CSS colour name, worked out however you like. Until that entry holds a colour, the line's own `#rrggbb` shows, or the panel's. `color:` works too, for both. |
 | `match` | The label drawn as the value is: the same size, colour and weight, not in capitals, so `Front Lawn 54 %` reads as one text. On a title line, the line's size and colour reach the title. Without it a label is the panel's small caption. |
 
 Left to itself a line **spreads**: the label sits against the left edge and the value against the right, which is how a real panel reads. An alignment token packs the label and value together and moves the pair as one — so `centre` on a labelled line centres the pair, not the value inside the panel. On a line with no label there is nothing to spread against, so it sits left until you say otherwise:
@@ -1577,33 +1578,30 @@ Each entry names exactly one of `sensor:`, `text_sensor:` or `text:`, by id. At 
 
 > They are declared here rather than picked up from the style because the device never reads a style — it stores the JSON and hands it to the browser untouched, which is what lets a new kind of section be a page change alone. This list is the device's only statement of what is worth reading.
 
-**A colour that follows a reading.** Give a line `colour:<key>` and it takes its colour from that source, so a template text sensor can turn it red when the lawn runs dry:
+**A colour that follows a reading.** Give the line colour steps and it changes colour with the number it shows, with no YAML at all:
+
+```json
+["lcd", ["Front Lawn", "humidity", "colour:10=#ff3b30,49=#ffb000,#30d158 match"]]
+```
+
+That is red up to and including 10 %, amber up to 49 % and green above. The reading is the number at the front of the value, as a [level pot](#pots)'s is, so `54 %` is 54 and `-60 dBm` is −60; steps work on `@battery` and `@rssi` too. With `match` the label changes colour with the value. In the style builder, **Colour by value** on a line adds the steps, each a number and a colour.
+
+For a colour worked out from something else, such as a second sensor or the time of day, a template text sensor can hold it, and the line names that source with `colour:<key>`:
 
 ```yaml
 text_sensor:
   - platform: template
     id: lawn_colour
-    update_interval: 30s
     lambda: |-
-      float h = id(lawn_humidity).state;
-      if (isnan(h)) return {""};          // nothing yet: the line keeps its own colour
-      if (h < 30) return {"#ff5050"};
-      if (h < 60) return {"#ffb000"};
-      return {"#6ee7a0"};
+      return {id(sprinkler).state ? "#4fa3ff" : ""};   // blue while watering; "" keeps the line's colour
 
 espidf_ble_keyboard:
   sources:
-    - key: humidity
-      sensor: lawn_humidity
     - key: lawn_colour
       text_sensor: lawn_colour
 ```
 
-```json
-["lcd", ["Front Lawn", "humidity", "colour:lawn_colour match"]]
-```
-
-With `match` the label changes colour with the value. The colour source takes one of the 8 sources and reaches the card the same way the values do; on the card, `lcd_entities` can point the key at a Home Assistant entity that holds a colour instead.
+It takes one of the 8 sources and reaches the card the same way the values do; on the card, `lcd_entities` can point the key at a Home Assistant entity that holds a colour instead.
 
 **On the Home Assistant card** the same panel needs the values to reach it, and a dashboard on https cannot fetch the device. Add the text sensor:
 

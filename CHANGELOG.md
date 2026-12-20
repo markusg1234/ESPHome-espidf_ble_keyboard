@@ -43,9 +43,10 @@ web control page shows the matching version badge.
   spare key. It shows in Host Actions, the key lists, the macro presets and the style builder,
   and on a spare key a style leaves without a label, on the remote card too with a new text
   sensor. Copying a Host Action to other hosts takes its name along, and backups keep it.
-- **Panel lines that change colour.** A line can take its colour from a source, so a template
-  sensor can turn a reading red when it runs low. A label can also be drawn in its value's size
-  and colour instead of as a small grey caption. The style builder sets both.
+- **Panel lines that change colour.** A line can change colour with the number it shows, in
+  steps such as red up to 10 % and green from 50 %, or take its colour from a source. A label can
+  also be drawn in its value's size and colour instead of as a small grey caption. The style
+  builder sets all of it.
 
 ### Changed
 - **Works with ESPHome 2026.12**, which builds with ESP-IDF 6.1 by default. That ESP-IDF still
