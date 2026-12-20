@@ -43,6 +43,9 @@ web control page shows the matching version badge.
   spare key. It shows in Host Actions, the key lists, the macro presets and the style builder,
   and on a spare key a style leaves without a label, on the remote card too with a new text
   sensor. Copying a Host Action to other hosts takes its name along, and backups keep it.
+- **Screen keyboards with pages.** A screen keyboard can describe an app's other pages of keys,
+  such as the digits and signs behind its &123 key, and spelling changes page as the text needs.
+- **Copying a screen keyboard to other hosts**, from its panel, as Host Actions are copied.
 - **Panel lines that change colour.** A line can change colour with the number it shows, in
   steps such as red up to 10 % and green from 50 %, or take its colour from a source. A label can
   also be drawn in its value's size and colour instead of as a small grey caption. The style
@@ -67,6 +70,9 @@ web control page shows the matching version badge.
   the down arrow lists every value the panel can show.
 
 ### Fixed
+- **A group that visits a host** left Host Actions on the host it opened from, so that host's
+  screen keyboards were the ones shown and tried. It now shows the host visited until the group
+  shuts.
 - **A macro started from a key** whose Host Action runs it sent its keys without their Host
   Actions, so a spare key in it did nothing. It now runs as it does when started by itself.
 - **The Position Finder after a host switch** went on showing the previous host's goto scale, so

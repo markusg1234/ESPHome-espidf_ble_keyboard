@@ -1440,7 +1440,7 @@ Keys you only need now and then — a number pad, app launchers, inputs — can 
 }
 ```
 
-A group opens as a small panel over the key that opens it, in the remote's colours, with the rest of the remote dimmed. Its keys sit on top of the remote's own where they are the same size. From a key in the lower half of the remote it opens upward, its last row on that key's row, and from the upper half downward. A new group starts with two keys that look like the key that opens it, so they line up. With `"full": true` it covers the whole remote instead, like a page of its own. It shuts once one of its keys is pressed, or with a tap on the dimmed remote, or Esc. `"stay": true` keeps it up for a run of presses, such as a channel number. A panel that stays dims nothing, so the rest of the remote keeps working while it is up. A group that stays, or covers the whole remote, also has a ×. `"host": 2` switches the keyboard to that host, numbered as `switch_host:` takes it, while the group is open, and back once it shuts, however it shuts. Closing or reloading the page or window it is open in shuts it too, unless a phone drops the browser without closing the page. Keys pressed while that host reconnects wait for it, and the remote keeps its own style until the group shuts. A group that does not stay is then a visit for one key: there, the key, and back. `"open": "spare12"` and `"close": "spare13"` run those keys' Host Actions as the group opens and as it shuts, as the host it opened on even after a switch, so a spare can make a group do anything; with a `"host"` too, the open key runs before the switch and the close key after the way back. A group takes any section but another group's key. Its keys keep their Host Actions, holds and long presses, a host's hidden keys stay hidden in it, and a group key disappears when all its keys are hidden. In the builder, choose **New group…** as a key's action. Each group is drawn under the remote, and its keys are changed where they are. Clicking its name gives **Name**, **Stays open**, **Whole remote**, **Switches to**, **On open**, **On shut** and **Delete group**. A style holds up to 16 groups, within its 4000 characters.
+A group opens as a small panel over the key that opens it, in the remote's colours, with the rest of the remote dimmed. Its keys sit on top of the remote's own where they are the same size. From a key in the lower half of the remote it opens upward, its last row on that key's row, and from the upper half downward. A new group starts with two keys that look like the key that opens it, so they line up. With `"full": true` it covers the whole remote instead, like a page of its own. It shuts once one of its keys is pressed, or with a tap on the dimmed remote, or Esc. `"stay": true` keeps it up for a run of presses, such as a channel number. A panel that stays dims nothing, so the rest of the remote keeps working while it is up. A group that stays, or covers the whole remote, also has a ×. `"host": 2` switches the keyboard to that host, numbered as `switch_host:` takes it, while the group is open, and back once it shuts, however it shuts. Closing or reloading the page or window it is open in shuts it too, unless a phone drops the browser without closing the page. Keys pressed while that host reconnects wait for it, and the remote keeps its own style until the group shuts. Host Actions, with its Screen Keyboards, shows the host visited meanwhile, as a tap on it in the host bar would, and goes back when the group shuts. A group that does not stay is then a visit for one key: there, the key, and back. `"open": "spare12"` and `"close": "spare13"` run those keys' Host Actions as the group opens and as it shuts, as the host it opened on even after a switch, so a spare can make a group do anything; with a `"host"` too, the open key runs before the switch and the close key after the way back. A group takes any section but another group's key. Its keys keep their Host Actions, holds and long presses, a host's hidden keys stay hidden in it, and a group key disappears when all its keys are hidden. In the builder, choose **New group…** as a key's action. Each group is drawn under the remote, and its keys are changed where they are. Clicking its name gives **Name**, **Stays open**, **Whole remote**, **Switches to**, **On open**, **On shut** and **Delete group**. A style holds up to 16 groups, within its 4000 characters.
 
 #### A key for each host
 
@@ -2725,9 +2725,29 @@ A **screen keyboard** describes one app's keys. Make them under **Host Actions �
 | **Press gap** | The time between presses, 50–2000 ms. |
 | **Up or down from a wide key** | Where the highlight lands when it leaves a wide key such as Space: under its left end, its middle, or the column it was come from. Apps differ; a new screen keyboard starts on its middle. |
 
+**Keys on more than one page.** Many apps keep digits and signs behind a key such as `&123`, with an `ABC` key to come back. Write each page as above, with a line of `===` between them, and `~` for the key that changes to the next page (from the last page it goes back to the first):
+
+```
+ABCDEFG<
+HIJKLMN~
+OPQRSTU
+VWXYZ-'
+_=
+===
+123&\#()<
+456@!?:~
+789\.-\_"
+0/$%+[]
+_=
+```
+
+Text then changes page whenever the next character is on another one, and a key both pages have, such as Space, is pressed on the page already showing. The highlight is taken to stay where it was when the page changes, as on most apps, so the keys that change page belong in the same place on each page; a page change waits twice the press gap. Once there are pages, `\~` is a key that types a tilde. The drawing shows the page keys as ⇄, which a tap there doesn't press; OK pressed on one with the remote is followed, as the arrows are.
+
 Open search has a **Record** of its own, which fills it in by doing it, as the Macros card's [Record](#recording-a-macro) does: press it, then the remote's keys that get from the app to its search, then Stop. The steps go in 500 ms apart (750 ms after OK, a second after Home), so lengthen any the app needs more for, such as the one after a key that opens it.
 
 The panel draws the keys as you type them. **Open search** and **Use now** try the one shown on the active host, and while it is in use a press on a key in the drawing presses it on the TV, which is the quick way to check a grid.
+
+To use the same one on other hosts, tick them under **Copy this one to** and press Copy. It goes as saved, so Save edits first, and a host that already has a different screen keyboard of that name is asked about before it is replaced. Station and Open search go unchanged, so check them on each host: a spare key may do something else there.
 
 Then put the **`screen_search`** key (App search) on the remote: one key for every app. It picks the screen keyboard whose station was pressed last on that host, runs its Open search and starts the spelling. From then on text for that host is spelled instead of typed, whether it comes from the remote's typing box, the paste bar, a macro's `string:` or Home Assistant, and Backspace presses the app's own. A typing box's arrows are then the remote's own arrows, and its Enter is OK once they have moved the highlight — to pick a result, say; straight after typing it is ignored, as it would only press the last letter again. A typing box shows the screen keyboard's name while this is on; a press on the name stops it. It also stops on Back, Home, Exit, Power, another station, a host switch, an arrow that would leave the keys, and after ten minutes unused. On a host with no screen keyboard for the app, `screen_search` is the ordinary `search`.
 

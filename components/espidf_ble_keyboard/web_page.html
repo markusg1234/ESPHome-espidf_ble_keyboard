@@ -125,6 +125,8 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 .skb-grid button{height:26px;min-width:0;padding:0;border:1px solid var(--border);border-radius:5px;background:var(--bg);color:var(--fg);font:12px monospace;cursor:default}
 .skb-grid button.st{border-color:var(--active);box-shadow:inset 0 0 0 1px var(--active)}
 .skb-grid button.un{opacity:.4}
+.skb-grid button.un.pg{opacity:.8;border-style:dashed}
+.skb-grid .skb-page{font-size:11px;color:var(--muted);padding-top:4px}
 .skb-grid.on button:not(.un){cursor:pointer}
 .skb-grid.on button:not(.un):active{background:var(--active);color:#fff}
 .skb-chip{border-color:var(--active);color:var(--active)}
@@ -1284,7 +1286,7 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 <textarea id="skb-open" maxlength="255" rows="2" placeholder="How to reach search from where the app opens, e.g. left | delay:500 | up | ok | delay:1500" title="Open search: the action App search runs before text is spelled. It has to end with the app's keyboard on screen and its highlight on the key chosen under Starts on. Empty: App search only starts the spelling."></textarea>
 <div class="macro-form skb-recrow"><button id="skb-rec" class="cancel" type="button" title="Fill in Open search by doing it, as the Macros card's Record does: press Record, then the remote's keys that get from the app to its search, then Stop. Each press goes in as a step, 500 ms apart (750 ms after OK, a second after Home); lengthen any the app needs more for.">Record</button><span class="rec-status" id="skb-rec-status"></span></div>
 <textarea id="skb-rows" maxlength="400" rows="7" spellcheck="false" autocapitalize="off" style="font-family:monospace;font-size:13px" placeholder="_==&lt;==&#10;abcdef&#10;ghijkl&#10;mnopqr&#10;stuvwx&#10;yz1234&#10;567890" title="The app's keys, a line a row, as they are on the screen."></textarea>
-<div style="font-size:11px;color:var(--muted);margin:4px 0">One line a row, one character a key. <code>_</code> Space &middot; <code>&lt;</code> Backspace &middot; <code>=</code> more of the key before it &middot; <code>#</code> a key never pressed &middot; <code>.</code> no key &middot; <code>\</code> before one of these to mean itself.<br>A row of wide keys: <code>_==&lt;==</code> is Space and Delete, three columns each, as some apps have them over the letters. <code>_=&lt;=#=</code> is Space, Delete and Clear, two columns each, as others have them along the bottom: Clear is <code>#</code>, there to move across but never pressed. Make each row add up to the grid&rsquo;s width, and match the widths to the screen.</div>
+<div style="font-size:11px;color:var(--muted);margin:4px 0">One line a row, one character a key. <code>_</code> Space &middot; <code>&lt;</code> Backspace &middot; <code>=</code> more of the key before it &middot; <code>#</code> a key never pressed &middot; <code>.</code> no key &middot; <code>\</code> before one of these to mean itself.<br>A row of wide keys: <code>_==&lt;==</code> is Space and Delete, three columns each, as some apps have them over the letters. <code>_=&lt;=#=</code> is Space, Delete and Clear, two columns each, as others have them along the bottom: Clear is <code>#</code>, there to move across but never pressed. Make each row add up to the grid&rsquo;s width, and match the widths to the screen.<br>Keys on more than one page, as behind an app&rsquo;s <code>&amp;123</code>: a line of <code>===</code> between pages, and <code>~</code> for the key that changes to the next page, in the same place on each (then <code>\~</code> is a tilde).</div>
 <div id="skb-grid" class="skb-grid"></div>
 <div class="rpt-times">
 <label>Starts on <select id="skb-start" title="The key highlighted when the app's search opens."></select></label>
@@ -1293,6 +1295,8 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 </div>
 <div class="macro-form"><button id="skb-save">Save</button><button id="skb-go" class="cancel" title="Runs Open search on this host and starts spelling, as the App search key does for this one.">Open search</button><button id="skb-use" class="cancel" title="Starts spelling without going anywhere: for when the app's keyboard is already on screen with its highlight on the Starts on key.">Use now</button><button id="skb-off" class="cancel" title="Stops spelling: text is typed as keys again.">Stop</button></div>
 <div id="skb-msg" style="font-size:11px;color:var(--muted);min-height:14px"></div>
+<div class="ov-copy" id="skb-copy" hidden><span>Copy this one to:</span><span class="ov-copy-hosts" id="skb-copy-hosts"></span><button class="mod-btn" id="skb-copy-go" disabled title="Copies the screen keyboard as saved, Station and Open search included: check those on each host, where a key may do something else.">Copy</button></div>
+<div class="ov-copy-note" id="skb-copy-note"></div>
 </div>
 </div>
 <div class="hid-panel" id="tpl-panel">
@@ -3561,6 +3565,15 @@ function visitHeld(d,peer){
 function styleSlot(d){
   if(visitHeld(d,null))return RMT_VISIT.slot;
   return typeof d.style_slot==='number'?d.style_slot:d.active}
+// The host Host Actions shows: the one the remote is drawn for, so a macro's
+// brief visit to another host doesn't drag it there and back. But a group that
+// visits a host is a stay of the user's own, and its keys act there — that
+// host's Host Actions, its screen keyboards — so while one is away it is the
+// host visited, as a tap on the host bar would show it. Not on its way back.
+function cardSlot(d){
+  const drawn=styleSlot(d);
+  return RMT_VISIT&&RMT_VISIT.peer===null&&!RMT_VISIT.until?d.active:drawn;
+}
 // A tab can stay on one style whatever host is active: ?style=<id> in its
 // address, typed or set from Remote Style's This tab row. Per tab on purpose —
 // one tab can hold a style while another beside it follows the host — which is
@@ -4234,8 +4247,9 @@ function hostBtn(s,active,kb){
       // picker can follow. Defined by that card's own block, which runs later.
       // The slot the remote is drawn for, not the live one: a macro visiting
       // another host would otherwise drag the picker there and back, and end
-      // any style preview open at the time.
-      if(window.onHostSwitched)window.onHostSwitched(styleSlot(d));
+      // any style preview open at the time — except while a group is away
+      // visiting one (cardSlot).
+      if(window.onHostSwitched)window.onHostSwitched(cardSlot(d));
       // And that a host's style may have been changed from somewhere else, so its
       // row doesn't go on naming the old one — which + and − would step from.
       if(window.onHostsChanged)window.onHostsChanged(d);
@@ -5150,9 +5164,10 @@ function insertStep(el,val){
   function loadSlots(fresh){
     return hostsJSON(fresh).then(d=>{
       // The slot the remote is drawn for — what this card follows, and what the
-      // style stepper compares against before redrawing the remote live.
-      if(slot===null)slot=styleSlot(d);
-      activeSlot=styleSlot(d);
+      // style stepper compares against before redrawing the remote live — or,
+      // while a group is away visiting a host, that host (cardSlot).
+      if(slot===null)slot=cardSlot(d);
+      activeSlot=cardSlot(d);
       slotSel.innerHTML='';
       d.slots.forEach(s=>{
         const o=document.createElement('option');
@@ -5773,6 +5788,35 @@ function insertStep(el,val){
   const skbEl=id=>document.getElementById('skb-'+id);
   let skbItems=[],skbWas='',skbArmed='';
   const skbMsg=t=>{skbEl('msg').textContent=t||''};
+  // Copying the one shown to this keyboard's other hosts: the hosts ticked, and
+  // whether a copy is under way.
+  let skbTo=new Set(),skbCopyBusy=false;
+  const skbCopyMsg=(m,err)=>{const n=skbEl('copy-note');if(n){n.textContent=m||'';n.style.color=err?'#c44':'var(--muted)'}};
+  const skbHost=t=>hostNames[t]||('Host '+(t+1));
+  // A tick for every host of this keyboard but the one shown, while what is
+  // shown is a saved one: a copy takes it as saved.
+  function skbCopyRender(){
+    const bar=skbEl('copy'),hosts=skbEl('copy-hosts');
+    if(!bar)return;
+    const targets=allSlots.filter(t=>t!==slot);
+    bar.hidden=!skbWas||!targets.length;
+    skbTo=new Set([...skbTo].filter(t=>targets.includes(t)));
+    hosts.textContent='';
+    targets.forEach(t=>{
+      const l=document.createElement('label'),c=document.createElement('input');
+      c.type='checkbox';c.checked=skbTo.has(t);c.dataset.slot=t;
+      c.addEventListener('change',()=>{if(c.checked)skbTo.add(t);else skbTo.delete(t);skbCopySync()});
+      l.appendChild(c);l.appendChild(document.createTextNode(skbHost(t)));
+      hosts.appendChild(l);
+    });
+    skbCopySync();
+  }
+  function skbCopySync(){
+    const go=skbEl('copy-go'),m=skbTo.size;
+    if(!go)return;
+    go.textContent=m?'Copy to '+m+' host'+(m>1?'s':''):'Copy';
+    go.disabled=skbCopyBusy||!m||!skbWas;
+  }
   // What a new screen keyboard's Keys box starts with: a wide Space and Delete
   // over the letters and digits (the user's pick), and the box's own example.
   // Near enough most apps' grids to be edited rather than typed.
@@ -5814,22 +5858,30 @@ function insertStep(el,val){
     sel.value=v;
   }
   // The Keys box as rows of keys, read as the device reads it: ch is what a key
-  // types (null for a gap, '' for a key never pressed), sym how it is written.
+  // types (null for a gap, '' for a key never pressed), sym how it is written,
+  // and each row's pg the page it is on. A line of = alone starts the next page,
+  // and once there is one, ~ is the key that changes page (\~ a tilde key).
   function skbParse(text){
     const SPECIAL={'_':[' ','␣'],'<':['\b','⌫'],'#':['','·']};
+    const lines=text.split('\n'),isPage=l=>/^=+$/.test(l.replace(/[ \t\r]/g,''));
+    const paged=lines.some(isPage);
     const rows=[];
-    text.split('\n').forEach(line=>{
+    let pg=0;
+    lines.forEach(line=>{
+      if(paged&&isPage(line)){pg++;return}
       const row=[],cps=[...line.replace(/[ \t\r]/g,'')];
       for(let i=0;i<cps.length;i++){
         const c=cps[i],last=row[row.length-1];
         if(c==='\\'&&i+1<cps.length)row.push({ch:cps[++i],sym:'\\'+cps[i],w:1});
         else if(c==='='){if(last&&last.ch!==null)last.w++}
         else if(c==='.')row.push({ch:null,w:1});
+        else if(paged&&c==='~')row.push({ch:'',label:'⇄',sym:c,w:1,turn:true});
         else if(SPECIAL[c])row.push({ch:SPECIAL[c][0],label:SPECIAL[c][1],sym:c,w:1});
         else row.push({ch:c,sym:c,w:1});
       }
-      if(row.length)rows.push(row);
+      if(row.length){row.pg=pg;rows.push(row)}
     });
+    rows.paged=paged;
     return rows;
   }
   // The start key marked in the drawing: the one chosen, or the first.
@@ -5846,7 +5898,15 @@ function insertStep(el,val){
     start.length=0;
     start.appendChild(new Option('the first key',''));
     grid.style.gridTemplateColumns='repeat('+cols+',26px)';
-    rows.forEach(r=>{
+    rows.forEach((r,i)=>{
+      // Each page under a line saying which, the way the device lays them.
+      if(rows.paged&&(i===0||rows[i-1].pg!==r.pg)){
+        const pg=document.createElement('div');
+        pg.className='skb-page';
+        pg.style.gridColumn='1 / -1';
+        pg.textContent='Page '+(r.pg+1);
+        grid.appendChild(pg);
+      }
       let used=0;
       r.forEach(k=>{
         used+=k.w;
@@ -5855,7 +5915,8 @@ function insertStep(el,val){
         if(k.ch!==null){
           el.type='button';
           el.textContent=k.label||k.ch;
-          if(k.ch===''){el.className='un';el.title='A key that is never pressed'}
+          if(k.turn){el.className='un pg';el.title='Changes to the next page (~), as an app’s &123 or ABC'}
+          else if(k.ch===''){el.className='un';el.title='A key that is never pressed'}
           else{
             el.dataset.ch=k.ch;el.dataset.sym=k.sym;
             if(![...start.options].some(o=>o.value===k.sym))
@@ -5901,6 +5962,8 @@ function insertStep(el,val){
     if(skbEl('start').selectedIndex<0)skbEl('start').value='';
     skbMark();
     skbState();
+    skbCopyMsg('');
+    skbCopyRender();
   }
   // `pick` names the one to show once read: the one just saved, or '' for a new
   // one. Without it, the one that was showing, else the host's first.
@@ -5986,6 +6049,49 @@ function insertStep(el,val){
     skbEl('grid').addEventListener('click',e=>{
       const k=e.target.closest('button[data-ch]');
       if(k&&skbEl('grid').classList.contains('on'))apiPost('string',{keys:k.dataset.ch}).catch(()=>{});
+    });
+    // Copy: the one shown, as saved, to each host ticked, one write at a time
+    // (each is a flash write). A host that has it already, the same, is left as
+    // it is; one with a different screen keyboard of that name is asked about
+    // first, as the copy replaces it.
+    skbEl('copy-go').addEventListener('click',()=>{
+      const k=skbItems.find(x=>x.name===skbWas),targets=[...skbTo].filter(t=>t!==slot);
+      if(!k||!targets.length)return;
+      // The boxes as Save would send them. If they differ from what is saved,
+      // the copy would not be what is on screen.
+      // A start the list has no line for (a key it doesn't offer) is the saved one.
+      const st=skbEl('start'),offered=[...st.options].some(o=>o.value===k.start);
+      const box={name:skbEl('name').value.trim(),app:skbEl('app').value.trim(),open:skbEl('open').value.trim(),
+        rows:skbEl('rows').value.replace(/\r/g,'').replace(/[ \t]+$/gm,'').replace(/\n+$/,''),
+        start:offered||st.value?st.value:k.start,gap:Number(skbEl('gap').value),wide:Number(skbEl('wide').value)};
+      const same=x=>x.app===k.app&&x.open===k.open&&x.rows===k.rows&&x.start===k.start&&x.gap===k.gap&&x.wide===k.wide;
+      if(box.name!==k.name||!same(box)){skbCopyMsg('Save first: a copy takes the screen keyboard as saved.',true);return}
+      skbCopyBusy=true;skbCopySync();skbCopyMsg('Copying…');
+      const found=[],done=[];
+      let read=Promise.resolve();
+      targets.forEach(t=>{read=read.then(()=>apiGetJSON('screen_keys?'+new URLSearchParams({slot:t}))).then(d=>{found.push({t:t,items:d.items||[]})})});
+      read.then(()=>{
+        const clash=found.filter(f=>f.items.some(x=>x.name===k.name&&!same(x))).map(f=>skbHost(f.t));
+        if(clash.length&&!confirm('These hosts have a different screen keyboard called "'+k.name+'", which copying replaces:\n\n'+
+            clash.join('\n')+'\n\nCopy anyway?')){skbCopyMsg('');return}
+        let chain=Promise.resolve();
+        found.forEach(f=>{
+          if(f.items.some(x=>x.name===k.name&&same(x))){done.push(f.t);return}
+          chain=chain.then(()=>apiPost('screen_keys_set',{slot:f.t,was:'',name:k.name,app:k.app,open:k.open,rows:k.rows,
+            start:k.start,gap:k.gap,wide:k.wide})).then(r=>{
+            if(!r.ok)return r.text().then(x=>{throw new Error(skbHost(f.t)+': '+x)});
+            done.push(f.t);
+          });
+        });
+        return chain.then(()=>{
+          skbCopyMsg('Copied '+k.name+' to '+targets.map(skbHost).join(', ')+'. Check its Station and Open search there.');
+          // Done, so the ticks go; a copy that stops part-way keeps them.
+          skbTo.clear();
+          skbCopyRender();
+        });
+      }).catch(e=>skbCopyMsg((done.length?'Copied to '+done.map(skbHost).join(', ')+', then stopped — ':'Nothing copied — ')+
+          (e&&e.message||'the keyboard did not answer'),true))
+        .then(()=>{skbCopyBusy=false;skbCopySync()});
     });
   }
 
@@ -10265,6 +10371,9 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
     if(steps.length&&leaving)apiPost('press',{action:steps.join('|')},{keepalive:true}).catch(()=>{});
     else if(steps.length)api('press',{action:steps.join('|')});
     if(RMT_VISIT)RMT_VISIT.until=Date.now()+15000;
+    // Host Actions, which followed the group to the host it visited (cardSlot),
+    // comes back with it now rather than when the keyboard has switched back.
+    if(RMT_VISIT&&RMT_VISIT.peer===null&&LOCAL_HOSTS&&window.onHostSwitched)window.onHostSwitched(cardSlot(LOCAL_HOSTS));
   }
   const grp=groupWire(card,body,kbdFit,groupTurn);
   window.visitEnd=()=>{grp.forget();going=null;RMT_VISIT=null};
