@@ -7,8 +7,9 @@ web control page shows the matching version badge.
 ## Unreleased
 
 ### Added
-- **Bigger letters on the remote's keyboard**: the keyboard key's Text size now sizes the letters
-  on the keys it opens, on the web page and the Home Assistant card.
+- **A text size for the keyboard's keys**: the web page's Keyboard card has a size list, kept per
+  browser, and a remote's keyboard key with a Text size draws the keys it opens at that size, on
+  the page and the Home Assistant card.
 - **The hosts as a select entity** in Home Assistant: picking one switches to it, and a switch
   made anywhere else moves it to match.
 - **YAML triggers for the hosts**: `on_connect`, `on_disconnect`, `on_host_switch` and

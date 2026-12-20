@@ -875,9 +875,10 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 .rkb[hidden],.rkb:not([data-open~=keys]) .rkb-keys,.rkb:not([data-open~=type]) .rkb-typerow,
 .rkb:not([data-open~=pad]) .rkb-pad,.rkb-send[hidden]{display:none}
 .rkb-keys .row:last-child{margin-bottom:0}
-/* The keyboard key's Text size (ts:) sizes the letters on the keys it opens. */
-.rkb-keys .k{font-size:var(--rkb-ts,12px)}
-.rkb-keys .k.fk{font-size:var(--rkb-ts,10px)}
+/* The keys' text size (--kb-ts): this browser's pick in the Keyboard card, set on
+   #kb-rows and #rmt-kbd, or a remote keyboard key's ts:, set on the keys it opens. */
+.k{font-size:var(--kb-ts,12px)}
+.k.fk{font-size:var(--kb-ts,10px)}
 /* The box, its auto tick and Send. 16px text: a phone zooms the whole page in on
    a box with anything smaller. As wide as what holds it, and size="1" so it never
    asks a window for more. */
@@ -935,7 +936,7 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 <div class="host-bar" id="host-bar" style="display:none"></div>
 <div id="peer-bars"></div>
 <div class="card" id="keyboard">
-<div class="kb-header"><span class="kb-title">Keyboard<span class="kb-drives" data-why="Typing and pointing go to %s, the keyboard the remote is driving." hidden></span></span><div class="kb-paste"><textarea id="kb-paste-text" rows="1" maxlength="5000" placeholder="Type or paste" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea><button class="kb-paste-btn" id="kb-paste-clip" title="Read clipboard &amp; type it" style="display:none">&#128203;</button><label class="kb-paste-auto" title="Ticked, it goes as you type: Enter, Tab and the arrows go to the host as keys, as in the remote&rsquo;s typing box, and a paste is typed at once. Untick to write first and send it whole with Send or Enter."><input type="checkbox" id="kb-paste-autock">auto</label><button class="kb-paste-btn" id="kb-paste-send">Send</button><button type="button" class="kb-paste-btn skb-chip" hidden title="Text for this host is being spelled on this screen keyboard, with the arrows and OK. Click to stop: text is typed as keys again."></button></div><select id="layoutSel" class="layout-sel" title="The active host's keyboard layout, saved for that host. It has to match the layout the host itself is set to."></select></div>
+<div class="kb-header"><span class="kb-title">Keyboard<span class="kb-drives" data-why="Typing and pointing go to %s, the keyboard the remote is driving." hidden></span></span><div class="kb-paste"><textarea id="kb-paste-text" rows="1" maxlength="5000" placeholder="Type or paste" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea><button class="kb-paste-btn" id="kb-paste-clip" title="Read clipboard &amp; type it" style="display:none">&#128203;</button><label class="kb-paste-auto" title="Ticked, it goes as you type: Enter, Tab and the arrows go to the host as keys, as in the remote&rsquo;s typing box, and a paste is typed at once. Untick to write first and send it whole with Send or Enter."><input type="checkbox" id="kb-paste-autock">auto</label><button class="kb-paste-btn" id="kb-paste-send">Send</button><button type="button" class="kb-paste-btn skb-chip" hidden title="Text for this host is being spelled on this screen keyboard, with the arrows and OK. Click to stop: text is typed as keys again."></button></div><select id="layoutSel" class="layout-sel" title="The active host's keyboard layout, saved for that host. It has to match the layout the host itself is set to."></select><select id="kbTsSel" class="layout-sel" title="The size of the letters on the keys, for this browser. It goes for the keys the remote opens too, unless its keyboard key has a Text size of its own."></select></div>
 <div id="kb-rows"></div>
 </div>
 
@@ -9097,7 +9098,7 @@ function insertStep(el,val){
   // right now, and where it sat) are this browser's business on this screen, and
   // restoring them onto another one would say a window is open that isn't.
   const UI_KEYS=['blekb_theme','blekb_zoom','blekb_sections','blekb_order','blekb_finder_unlocked',
-                 'blekb_paste_auto','blekb_rmt_ontop','blekb_rmt_type_auto','blekb_pad_natural'];
+                 'blekb_paste_auto','blekb_rmt_ontop','blekb_rmt_type_auto','blekb_pad_natural','blekb_kb_ts'];
   const bkSave=document.getElementById('bk-save');
   const bkLoad=document.getElementById('bk-load');
   const bkFile=document.getElementById('bk-file');
@@ -9819,6 +9820,29 @@ addKeyboardRoot(document.getElementById('kb-rows'));
 // Reloading the page is the first thing anyone tries, so make it the cure.
 apiPost('release').catch(()=>{});
 
+// ── Text size of the keys ──
+// This browser's, as the zoom is: on the Keyboard card and on the keys the remote
+// opens, where a keyboard key's own Text size wins (it sets --kb-ts on them).
+(function(){
+  const sel=document.getElementById('kbTsSel');
+  const now=()=>{const v=localStorage.getItem('blekb_kb_ts')||'';return /^\d{1,2}$/.test(v)&&+v>=8&&+v<=40?v:''};
+  const put=v=>['kb-rows','rmt-kbd'].forEach(id=>{const e=document.getElementById(id);
+    if(e){if(v)e.style.setProperty('--kb-ts',v+'px');else e.style.removeProperty('--kb-ts')}});
+  put(now());
+  if(!sel)return;
+  let h='<option value="">Text: auto</option>';
+  for(let n=8;n<=40;n+=2)h+='<option value="'+n+'">Text: '+n+'px</option>';
+  sel.innerHTML=h;
+  sel.value=now();
+  sel.addEventListener('change',()=>{
+    if(sel.value)localStorage.setItem('blekb_kb_ts',sel.value);else localStorage.removeItem('blekb_kb_ts');
+    put(sel.value);
+    if(window.onRemoteResize)window.onRemoteResize();
+  });
+  // Another tab of this page, the popped-out remote's included, picking one.
+  window.addEventListener('storage',e=>{if(e.key==='blekb_kb_ts'){sel.value=now();put(now())}});
+})();
+
 // ── Layout selector ──
 (function(){
   const sel=document.getElementById('layoutSel');
@@ -10424,7 +10448,7 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
     if(part==='keys'){
       // The pressed key's Text size, if it has one, for the letters on the keys.
       const fs=el&&el.style&&el.style.fontSize;
-      if(fs)kbdKeys.style.setProperty('--rkb-ts',fs);else kbdKeys.style.removeProperty('--rkb-ts');
+      if(fs)kbdKeys.style.setProperty('--kb-ts',fs);else kbdKeys.style.removeProperty('--kb-ts');
       addKeyboardRoot(kbdKeys,true);
     }else if(part==='pad'){
       addMouseRoot(kbdPad);
