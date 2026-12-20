@@ -818,6 +818,11 @@ class BleKeyboardCard extends HTMLElement {
          shorter instead (--kb-key-h, set on this element). */
       :host([embedded]) .key {
         min-height: var(--kb-key-h, 34px);
+        font-size: var(--kb-key-fs, 13px);
+      }
+      /* The remote's keyboard key's Text size, when it has one (--kb-key-fs). */
+      :host([embedded]) .key-space, :host([embedded]) .key-fkey {
+        font-size: var(--kb-key-fs, 11px);
       }
       .card {
         background: var(--ha-card-background, var(--card-background-color, #fff));

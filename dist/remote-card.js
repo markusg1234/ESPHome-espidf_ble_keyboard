@@ -2055,7 +2055,7 @@ class BleRemoteCard extends HTMLElement {
         const g = groupOf(kbdEl.dataset.action), h = hostKeyOf(kbdEl.dataset.action);
         if (g) this._grp.open(g, kbdEl);
         else if (h >= 0) { this._hostKey(h); sentEl = kbdEl; }
-        else { this._toggleKbd(kbdEl.dataset.action); sentEl = kbdEl; }
+        else { this._toggleKbd(kbdEl.dataset.action, kbdEl); sentEl = kbdEl; }
       }
       longEl = null; kbdEl = null;
       end();
@@ -2100,7 +2100,7 @@ class BleRemoteCard extends HTMLElement {
     panel.hidden = !open.size;
   }
 
-  _toggleKbd(action) {
+  _toggleKbd(action, el) {
     const panel = this.shadowRoot && this.shadowRoot.getElementById('kbd-panel');
     if (!panel) return;
     const part = KBD_PARTS[action] || 'keys', open = this._kbdParts();
@@ -2112,6 +2112,13 @@ class BleRemoteCard extends HTMLElement {
       open.add(part);
       this._kbdSetParts(open);
       if (part === 'keys') {
+        // The pressed key's Text size, if it has one, for the letters on the keys.
+        const keys = this.shadowRoot.getElementById('kbd-keys');
+        const fs = el && el.style && el.style.fontSize;
+        if (keys) {
+          if (fs) keys.style.setProperty('--kb-key-fs', fs);
+          else keys.style.removeProperty('--kb-key-fs');
+        }
         this._kbdKeys();
       } else if (part === 'pad') {
         this._kbdPad();

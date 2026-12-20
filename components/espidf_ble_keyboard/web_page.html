@@ -875,6 +875,9 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 .rkb[hidden],.rkb:not([data-open~=keys]) .rkb-keys,.rkb:not([data-open~=type]) .rkb-typerow,
 .rkb:not([data-open~=pad]) .rkb-pad,.rkb-send[hidden]{display:none}
 .rkb-keys .row:last-child{margin-bottom:0}
+/* The keyboard key's Text size (ts:) sizes the letters on the keys it opens. */
+.rkb-keys .k{font-size:var(--rkb-ts,12px)}
+.rkb-keys .k.fk{font-size:var(--rkb-ts,10px)}
 /* The box, its auto tick and Send. 16px text: a phone zooms the whole page in on
    a box with anything smaller. As wide as what holds it, and size="1" so it never
    asks a window for more. */
@@ -10315,7 +10318,7 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
     // A key that moves this tab between keyboards, or opens the keyboard under
     // the remote, is acted on here and never sent.
     if(RMT_PAGE_KEYS.indexOf(a)>=0){
-      if(RMT_KB_KEYS.indexOf(a)>=0)kbdToggle(a);
+      if(RMT_KB_KEYS.indexOf(a)>=0)kbdToggle(a,el);
       else if(window.pageKey)window.pageKey(a);
       return;
     }
@@ -10406,7 +10409,7 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
   }
   // Runs inside the press, which is the one moment an always-on-top window may
   // be resized, and when a phone will bring up its keyboard for the box.
-  function kbdToggle(a){
+  function kbdToggle(a,el){
     if(!kbd)return;
     const part=KBD_PART[a]||'keys',open=kbdOpen();
     if(open.has(part)){
@@ -10419,6 +10422,9 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
     open.add(part);
     kbdSet(open);
     if(part==='keys'){
+      // The pressed key's Text size, if it has one, for the letters on the keys.
+      const fs=el&&el.style&&el.style.fontSize;
+      if(fs)kbdKeys.style.setProperty('--rkb-ts',fs);else kbdKeys.style.removeProperty('--rkb-ts');
       addKeyboardRoot(kbdKeys,true);
     }else if(part==='pad'){
       addMouseRoot(kbdPad);
