@@ -297,7 +297,7 @@ const RMT_PAGE_KEYS=['next_keyboard','prev_host_all','next_host_all','keyboard',
 
 const KNOB_SET={};
 
-const RMT_LCD_OPTS=['sm','lg','xl','left','center','centre','right'];
+const RMT_LCD_OPTS=['sm','lg','xl','left','center','centre','right','match'];
 
 const RMT_LCD_COLOURS=['fg','bg','label','border'];
 
@@ -479,6 +479,14 @@ function knobLevel(root,vals){
   root.querySelectorAll('.rmt-knob[data-set]:not([data-level]),.rmt-slider[data-set]:not([data-level])').forEach(k=>{
     const v=KNOB_SET[k.dataset.set];
     knobShow(k,typeof v==='number'?v:null);
+  });
+}
+
+function lcdTint(root,vals){
+  root.querySelectorAll('[data-lcd-c]').forEach(el=>{
+    if(el._c0===undefined)el._c0=el.style.color;
+    const c=vals?String(vals[el.dataset.lcdC]||'').trim():'';
+    el.style.color=c&&c.length<=32&&CSS.supports('color',c)?c:el._c0;
   });
 }
 
@@ -1670,7 +1678,7 @@ function sectionHtml(s){
       inner='<div class="rmt-lcd'+(cfg&&cfg.cols?' fixed':'')+'"'+
             (pstyle?' style="'+pstyle+'"':'')+'>'+s.slice(cfg?2:1).map(g=>{
         const lab=g[0]||'',key=g[1]||'';
-        let sz='',align='',css='';
+        let sz='',align='',css='',match=false,from='';
         if(typeof g[2]==='string')for(const tok of g[2].split(/\s+/)){
           if(!tok)continue;
           // Same strict hex test the buttons use, and for the same reason: it is
@@ -1680,17 +1688,27 @@ function sectionHtml(s){
           // there is still only one class to style.
           else if(tok==='centre'||tok==='center')align='center';
           else if(tok==='left'||tok==='right')align=tok;
+          else if(tok==='match')match=true;
+          // The colour a source holds, filled in with the values (lcdTint); the
+          // line's own #hex, if any, is what it shows until then.
+          else if(/^colou?r:[a-z0-9_]{1,16}$/.test(tok))from=tok.slice(tok.indexOf(':')+1);
           else if(RMT_LCD_OPTS.indexOf(tok)>=0)sz+=' '+tok;
         }
+        const tint=(css?' style="'+css+'"':'')+(from?' data-lcd-c="'+from+'"':'');
+        // match draws the label as the value is drawn: the line's size and colour
+        // reach it too, so label and value read as one text. Without it the label
+        // stays the panel's small caption, as every style before it had.
+        const labTag=match?'<span class="rmt-lcd-label match'+sz+'"'+tint+'>':
+                           '<span class="rmt-lcd-label">';
         // A title has no value to sit opposite, so it centres unless the style
         // said otherwise. Everything else defaults to no alignment class at
         // all, which leaves the label and value spread to opposite edges.
         if(!key)return '<div class="rmt-lcd-line title '+(align||'center')+'">'+
-               '<span class="rmt-lcd-label">'+esc(lab)+'</span></div>';
+               labTag+esc(lab)+'</span></div>';
         return '<div class="rmt-lcd-line'+(align?' '+align:'')+'">'+
-               (lab?'<span class="rmt-lcd-label">'+esc(lab)+'</span>':'')+
+               (lab?labTag+esc(lab)+'</span>':'')+
                '<span class="rmt-lcd-val'+sz+'" data-lcd="'+esc(key)+'"'+
-               (css?' style="'+css+'"':'')+'>--</span></div>';
+               tint+'>--</span></div>';
       }).join('')+'</div>';
     }
     return '<div class="rmt-section">'+inner+'</div>';
@@ -2160,8 +2178,13 @@ function validateTpl(t){
             if(typeof g[2]!=='string')return 'lcd options must be a string, e.g. "lg right"';
             for(const tok of g[2].split(/\s+/)){
               if(!tok)continue;
+              if(/^colou?r:/.test(tok)){
+                if(!/^colou?r:[a-z0-9_]{1,16}$/.test(tok))
+                  return 'lcd "'+tok+'" names its colour as a sources key — 1-16 characters of a-z, 0-9 or _';
+                continue;
+              }
               if(!RMT_HEX.test(tok)&&RMT_LCD_OPTS.indexOf(tok)<0)
-                return 'Unknown lcd option "'+tok+'" — use a #hex colour or '+RMT_LCD_OPTS.join(', ');
+                return 'Unknown lcd option "'+tok+'" — use a #hex colour, colour:<source> or '+RMT_LCD_OPTS.join(', ');
             }
           }
         }
@@ -2477,6 +2500,11 @@ export const RMT_CSS = `
 .rmt-lcd-val.sm{font-size:11px}
 .rmt-lcd-val.lg{font-size:18px}
 .rmt-lcd-val.xl{font-size:24px}
+.rmt-lcd-line .rmt-lcd-label.match{font-size:14px;font-weight:600;letter-spacing:normal;text-transform:none;
+  color:var(--rb-lcd-fg,#6ee7a0);line-height:1.25}
+.rmt-lcd-line .rmt-lcd-label.match.sm{font-size:11px}
+.rmt-lcd-line .rmt-lcd-label.match.lg{font-size:18px}
+.rmt-lcd-line .rmt-lcd-label.match.xl{font-size:24px}
 .rmt-btn.sm{width:36px;height:36px;font-size:11px}
 .rmt-btn.sm svg{width:16px;height:16px}
 .rmt-btn.md{width:42px;height:42px;font-size:12px}
@@ -2511,4 +2539,4 @@ export const RMT_CSS = `
 .rmt-head .macro-edit-btn{margin-left:0}
 `;
 
-export { RI, RMT_BTNS, RMT_VARS, RMT_BUILTIN, RMT_KINDS, RMT_OPTS, RMT_KEY_H, RMT_LCD_OPTS, RMT_LCD_COLOURS, RMT_LCD_KEYS, RMT_LCD_LABELLED, lcdLabel, RMT_HEX, RMT_CLIP, RMT_FETCH, icon, esc, RMT_ICON_NAME, RMT_ICON_LEN, RMT_ICON_MAX, RMT_ICONS, iconBad, useIcons, iconNames, themeValueBad, btnHtml, sectionHtml, validateTpl, knobWire, knobLevel, typeWire, keysSquareWidth, RMT_GROUP_NAME, groupOf, tplGroups, groupsHtml, groupWire, rockerFit, hostKeyOf, hostFaces, spareFaces };
+export { RI, RMT_BTNS, RMT_VARS, RMT_BUILTIN, RMT_KINDS, RMT_OPTS, RMT_KEY_H, RMT_LCD_OPTS, RMT_LCD_COLOURS, RMT_LCD_KEYS, RMT_LCD_LABELLED, lcdLabel, RMT_HEX, RMT_CLIP, RMT_FETCH, icon, esc, RMT_ICON_NAME, RMT_ICON_LEN, RMT_ICON_MAX, RMT_ICONS, iconBad, useIcons, iconNames, themeValueBad, btnHtml, sectionHtml, validateTpl, knobWire, knobLevel, lcdTint, typeWire, keysSquareWidth, RMT_GROUP_NAME, groupOf, tplGroups, groupsHtml, groupWire, rockerFit, hostKeyOf, hostFaces, spareFaces };

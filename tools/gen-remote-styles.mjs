@@ -115,6 +115,8 @@ const PARTS = [
   ['function knobHold(', () => balanced('function knobHold(')],
   ['function knobSettle(', () => balanced('function knobSettle(')],
   ['function knobLevel(', () => balanced('function knobLevel(')],
+  // Lines coloured by a source, filled from the same values as the panels.
+  ['function lcdTint(', () => balanced('function lcdTint(')],
   ['function knobWire(', () => balanced('function knobWire(')],
   // A group's opening, shutting and sizing, which the card wires its remote with,
   // and what keeps a lone key beside a rocker laid across inside the remote.
@@ -142,7 +144,7 @@ const js = PARTS.map(([, take]) => take()).join('\n\n');
 const EXPORTS = ['RI', 'RMT_BTNS', 'RMT_VARS', 'RMT_BUILTIN', 'RMT_KINDS', 'RMT_OPTS', 'RMT_KEY_H',
   'RMT_LCD_OPTS', 'RMT_LCD_COLOURS', 'RMT_LCD_KEYS', 'RMT_LCD_LABELLED', 'lcdLabel', 'RMT_HEX', 'RMT_CLIP', 'RMT_FETCH', 'icon', 'esc',
   'RMT_ICON_NAME', 'RMT_ICON_LEN', 'RMT_ICON_MAX', 'RMT_ICONS', 'iconBad', 'useIcons', 'iconNames',
-  'themeValueBad', 'btnHtml', 'sectionHtml', 'validateTpl', 'knobWire', 'knobLevel', 'typeWire', 'keysSquareWidth',
+  'themeValueBad', 'btnHtml', 'sectionHtml', 'validateTpl', 'knobWire', 'knobLevel', 'lcdTint', 'typeWire', 'keysSquareWidth',
   'RMT_GROUP_NAME', 'groupOf', 'tplGroups', 'groupsHtml', 'groupWire', 'rockerFit', 'hostKeyOf', 'hostFaces',
   'spareFaces'];
 const defined = new Set([...js.matchAll(/(?:^|\n)\s*(?:const|function)\s+([A-Za-z_$][\w$]*)/g)]

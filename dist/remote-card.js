@@ -109,7 +109,7 @@
 // `node tools/gen-remote-styles.mjs` after changing styles in web_page.html.
 import {
   RMT_BUILTIN, RMT_BTNS, RMT_VARS, RMT_CSS, RMT_VER, RMT_LCD_LABELLED, lcdLabel,
-  sectionHtml, validateTpl, themeValueBad, useIcons, knobWire, knobLevel, typeWire, keysSquareWidth,
+  sectionHtml, validateTpl, themeValueBad, useIcons, knobWire, knobLevel, lcdTint, typeWire, keysSquareWidth,
   groupsHtml, groupWire, groupOf, rockerFit, hostKeyOf, hostFaces, spareFaces,
 } from './remote-styles.js?v=1.24.0-dev';
 
@@ -645,7 +645,7 @@ class BleRemoteCard extends HTMLElement {
     const spans = this.shadowRoot.querySelectorAll('[data-lcd]');
     // A style may light a button or point a knob without drawing a panel at
     // all, so the early return has to consider every consumer of the map.
-    if (!spans.length && !this.shadowRoot.querySelector('[data-lit], [data-level], [data-set]')) return;
+    if (!spans.length && !this.shadowRoot.querySelector('[data-lit], [data-level], [data-set], [data-lcd-c]')) return;
 
     // The panel values are this keyboard's readings; a linked keyboard's own
     // are not available here, so its panels keep their dashes.
@@ -689,8 +689,9 @@ class BleRemoteCard extends HTMLElement {
       if (v && RMT_LCD_LABELLED.includes(el.dataset.lcd)) v = lcdLabel(this._drawnStyle, v);
       el.textContent = (v === undefined || v === null || v === '') ? '--' : String(v);
     });
-    // Knobs pointing at a level read the same map.
+    // Knobs pointing at a level read the same map, and so do lines coloured by a source.
     knobLevel(this.shadowRoot, vals);
+    lcdTint(this.shadowRoot, vals);
   }
 
   _initialize() {

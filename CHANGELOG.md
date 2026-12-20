@@ -43,6 +43,9 @@ web control page shows the matching version badge.
   spare key. It shows in Host Actions, the key lists, the macro presets and the style builder,
   and on a spare key a style leaves without a label, on the remote card too with a new text
   sensor. Copying a Host Action to other hosts takes its name along, and backups keep it.
+- **Panel lines that change colour.** A line can take its colour from a source, so a template
+  sensor can turn a reading red when it runs low. A label can also be drawn in its value's size
+  and colour instead of as a small grey caption. The style builder sets both.
 
 ### Changed
 - **Works with ESPHome 2026.12**, which builds with ESP-IDF 6.1 by default. That ESP-IDF still
@@ -59,6 +62,8 @@ web control page shows the matching version badge.
 - **Recording into the middle of a macro.** Record puts its steps where the cursor was left in the
   action box, or on the end, with a wait before and after them. Recorded presses are now 500 ms
   apart, from 200.
+- **A new panel line in the style builder** starts empty, with the cursor in its value box, so
+  the down arrow lists every value the panel can show.
 
 ### Fixed
 - **A macro started from a key** whose Host Action runs it sent its keys without their Host

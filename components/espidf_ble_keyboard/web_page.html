@@ -728,6 +728,14 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 .rmt-lcd-val.sm{font-size:11px}
 .rmt-lcd-val.lg{font-size:18px}
 .rmt-lcd-val.xl{font-size:24px}
+/* A line's match token: its label drawn as its value is, in the same size,
+   weight, case and colour, so the line reads as one text. A colour of the
+   line's own reaches the label inline; a title takes the line's size this way. */
+.rmt-lcd-line .rmt-lcd-label.match{font-size:14px;font-weight:600;letter-spacing:normal;text-transform:none;
+  color:var(--rb-lcd-fg,#6ee7a0);line-height:1.25}
+.rmt-lcd-line .rmt-lcd-label.match.sm{font-size:11px}
+.rmt-lcd-line .rmt-lcd-label.match.lg{font-size:18px}
+.rmt-lcd-line .rmt-lcd-label.match.xl{font-size:24px}
 /* ── Per-button variants ─────────────────────────────────────────
    Size and shape are classes so the cost is paid once however many styles use
    them; only a validated #rrggbb ever reaches an inline style attribute. */
@@ -1324,7 +1332,7 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 <dt><code>["media",…]</code></dt><dd>A row of small transport buttons.</dd>
 <dt><code>["apps",…]</code></dt><dd>A row of wide pills.</dd>
 <dt><code>["grid",…]</code></dt><dd>Equal rectangles in columns, the layout said once: <code>["grid",{"cols":2,"h":56,"opts":"sq"},["spare1","Copy"],["spare2","Paste"]]</code>. The settings are optional &mdash; <code>cols</code> 1&ndash;8 (2 if left out), <code>h</code> 24&ndash;160 pixels, and <code>opts</code> every key takes. A key's own options add to those, and <code>"|"</code> leaves a cell empty.</dd>
-<dt><code>["lcd",…]</code></dt><dd>A small screen: <code>["lcd",["Room","temp"],["Host","@host"]]</code>. Each line is a label and the value to show &mdash; <code>@host @slot @mac @state @rssi @battery @layout</code> come from the keyboard itself, <code>@last</code> and <code>@station</code> name the button just pressed, <code>@msg</code> shows what an <code>lcd:text</code> action wrote, <code>@timer</code> the time left on the soonest <code>after:</code> timer, and any other name is an entry in the component's <code>sources:</code>. A third entry sizes and justifies one line: <code>sm lg xl</code>, <code>left centre right</code>, or a <code>#hex</code> colour. Left alone a line spreads &mdash; label one side, value the other. A settings object in front of the lines sizes the panel itself like a real display: <code>{"cols":16,"rows":2}</code> is 16 characters by 2 lines (4&ndash;40 and 1&ndash;8), and <code>fg bg label border</code> colour that panel alone.</dd>
+<dt><code>["lcd",…]</code></dt><dd>A small screen: <code>["lcd",["Room","temp"],["Host","@host"]]</code>. Each line is a label and the value to show &mdash; <code>@host @slot @mac @state @rssi @battery @layout</code> come from the keyboard itself, <code>@last</code> and <code>@station</code> name the button just pressed, <code>@msg</code> shows what an <code>lcd:text</code> action wrote, <code>@timer</code> the time left on the soonest <code>after:</code> timer, and any other name is an entry in the component's <code>sources:</code>. A third entry sizes and justifies one line: <code>sm lg xl</code>, <code>left centre right</code>, a <code>#hex</code> colour, <code>colour:&lt;source&gt;</code> to take the colour a source holds (a template sensor can change it with the reading), and <code>match</code> to draw the label in the value&rsquo;s size and colour. Left alone a line spreads &mdash; label one side, value the other. A settings object in front of the lines sizes the panel itself like a real display: <code>{"cols":16,"rows":2}</code> is 16 characters by 2 lines (4&ndash;40 and 1&ndash;8), and <code>fg bg label border</code> colour that panel alone.</dd>
 <dt><code>["slider",…]</code></dt><dd>A track to press or drag to a value, as an analogue pot is turned to one: <code>["slider",{"set":"spare12","label":"Lamp"}]</code> sends <code>spare12=&lt;value&gt;</code> once when let go, and <code>{"level":"tv_volume"}</code> sends the presses of <code>"volume_up","volume_down"</code> (or two actions you list) from that reading. Upright unless <code>"horizontal":true</code> (or <code>"vertical":false</code>); <code>length</code> 30&ndash;480 pixels and <code>width</code> 10&ndash;120 (how thick), <code>thumb</code> 8&ndash;120 (its size, apart from the width), <code>"thumb_shape":"line"</code> for a fader cap, <code>min</code> <code>max</code> <code>inc</code>, <code>show</code>, <code>label</code>, <code>label_at</code> and <code>marks</code> as on a pot. A pot&rsquo;s settings and actions carry over, so changing <code>"pot"</code> to <code>"slider"</code> is all a swap takes: <code>size</code> is the length, and a third action is pressed by a tap on the thumb, as a pot&rsquo;s middle key is.</dd>
 <dt><code>["side",…]</code></dt><dd>Sections side by side instead of one under another: <code>["side",["strip",["Vol","volume_up","volume_down"]],["pot",{"size":100}],["strip",["Ch","channel_up","channel_down"]]]</code> puts a knob between two columns. <code>["side",{"gap":24},…]</code> sets the room between them, 0&ndash;200 pixels (12 unless set).</dd>
 <dt><code>["-"]</code></dt><dd>A divider.</dd>
@@ -2323,7 +2331,7 @@ const RMT_GROUP_HOSTS=10;
 // so the two namespaces cannot collide — a key naming a `sources:` entry
 // and one naming device state are told apart by sight, and a typo in either is
 // never silently read as the other.
-const RMT_LCD_OPTS=['sm','lg','xl','left','center','centre','right'];
+const RMT_LCD_OPTS=['sm','lg','xl','left','center','centre','right','match'];
 // Colours a single panel may set for itself, overriding the style-wide lcd_*
 // theme keys. Each is the same --rb-lcd-* custom property the stylesheet
 // already reads, so a panel-level colour needs no CSS of its own.
@@ -2569,6 +2577,17 @@ function knobLevel(root,vals){
   root.querySelectorAll('.rmt-knob[data-set]:not([data-level]),.rmt-slider[data-set]:not([data-level])').forEach(k=>{
     const v=KNOB_SET[k.dataset.set];
     knobShow(k,typeof v==='number'?v:null);
+  });
+}
+// Every lcd line coloured by a source (its colour:<key> token), from the same
+// values: a template sensor can then turn a reading red when it runs low. A value
+// that is no colour puts back the one the line was drawn with. Set through the
+// style property, never markup, so whatever the value holds stays text.
+function lcdTint(root,vals){
+  root.querySelectorAll('[data-lcd-c]').forEach(el=>{
+    if(el._c0===undefined)el._c0=el.style.color;
+    const c=vals?String(vals[el.dataset.lcdC]||'').trim():'';
+    el.style.color=c&&c.length<=32&&CSS.supports('color',c)?c:el._c0;
   });
 }
 // Turning a ["knob",…]: wired once onto whatever holds the remote — this page's
@@ -6816,8 +6835,13 @@ function insertStep(el,val){
             if(typeof g[2]!=='string')return 'lcd options must be a string, e.g. "lg right"';
             for(const tok of g[2].split(/\s+/)){
               if(!tok)continue;
+              if(/^colou?r:/.test(tok)){
+                if(!/^colou?r:[a-z0-9_]{1,16}$/.test(tok))
+                  return 'lcd "'+tok+'" names its colour as a sources key — 1-16 characters of a-z, 0-9 or _';
+                continue;
+              }
               if(!RMT_HEX.test(tok)&&RMT_LCD_OPTS.indexOf(tok)<0)
-                return 'Unknown lcd option "'+tok+'" — use a #hex colour or '+RMT_LCD_OPTS.join(', ');
+                return 'Unknown lcd option "'+tok+'" — use a #hex colour, colour:<source> or '+RMT_LCD_OPTS.join(', ');
             }
           }
         }
@@ -7171,6 +7195,7 @@ function insertStep(el,val){
   let sbSel=null;
   let sbWhy='';        // why the last change was refused, until the next one
   let sbUndoList=[],sbTimer=null;
+  let sbFocus='';      // a field the next redraw puts the cursor in, such as a line just added
   // Whether the builder is open. The box can hold a style without it — from Export,
   // or typed — and then the builder stays shut until Start, ✎ or New.
   let sbOpen=false;
@@ -7478,7 +7503,8 @@ function insertStep(el,val){
   function sbRender(){
     if(!sb||!tplPanel.classList.contains('open'))return;
     const st=sbState,a=document.activeElement;
-    const f=a&&a!==document.body&&sb.contains(a)?a.dataset.f||'':'';
+    const f=sbFocus||(a&&a!==document.body&&sb.contains(a)?a.dataset.f||'':'');
+    sbFocus='';
     const fromDrawing=!!(a&&sbCanvas.contains(a));
     sbStart.hidden=sbOpen;
     sbStartLabel();
@@ -7980,18 +8006,21 @@ function insertStep(el,val){
   }
   // An lcd's lines: what each one says, and how.
   function sbLcdOpts(str){
-    const r={size:'',align:'',colour:'',rest:[]};
+    const r={size:'',align:'',colour:'',from:'',match:false,rest:[]};
     for(const tok of String(str||'').split(/\s+/)){
       if(!tok)continue;
       if(RMT_HEX.test(tok)&&!r.colour)r.colour=tok;
       else if((tok==='centre'||tok==='center')&&!r.align)r.align='centre';
       else if((tok==='left'||tok==='right')&&!r.align)r.align=tok;
       else if(['sm','lg','xl'].indexOf(tok)>=0&&!r.size)r.size=tok;
+      else if(tok==='match'&&!r.match)r.match=true;
+      else if(/^colou?r:/.test(tok)&&!r.from)r.from=tok.slice(tok.indexOf(':')+1);
       else r.rest.push(tok);
     }
     return r;
   }
-  const sbLcdOut=r=>[r.size,r.align,r.colour].concat(r.rest).filter(Boolean).join(' ');
+  const sbLcdOut=r=>[r.size,r.align,r.colour,r.from?'colour:'+r.from:'',r.match?'match':'']
+                      .concat(r.rest).filter(Boolean).join(' ');
   function sbLines(p,s){
     const o=sbO(s);
     for(let j=o;j<s.length;j++){
@@ -8008,13 +8037,17 @@ function insertStep(el,val){
         sbSelect('','ln'+j+'-s',r.size,[['','normal'],['sm','small'],['lg','large'],['xl','larger']],v=>put((n,q)=>{q.size=v})),
         sbSelect('','ln'+j+'-a',r.align,[['','spread'],['left','left'],['centre','centre'],['right','right']],
                  v=>put((n,q)=>{q.align=v})),
-        sbColour('','ln'+j+'-c',r.colour,v=>put((n,q)=>{q.colour=v||''})),
+        sbColour('Colour','ln'+j+'-c',r.colour,v=>put((n,q)=>{q.colour=v||''})),
+        sbText('from','ln'+j+'-cf',r.from,v=>put((n,q)=>{q.from=v.trim()}),{max:16,w:'90px',list:'sb-lit',ph:'a source'}),
+        sbCheck('Label like the value','ln'+j+'-m',r.match,v=>put((n,q)=>{q.match=v})),
         sbBtn('▲','Move this line up','ln'+j+'-u',()=>sbDo(x=>{const S=sbSec(x,p);[S[j-1],S[j]]=[S[j],S[j-1]]}),j===o),
         sbBtn('▼','Move this line down','ln'+j+'-d',()=>sbDo(x=>{const S=sbSec(x,p);[S[j+1],S[j]]=[S[j],S[j+1]]}),j===s.length-1),
         sbBtn('✕','Remove this line','ln'+j+'-x',()=>sbDo(x=>{sbSec(x,p).splice(j,1)}))]));
     }
+    // Added empty, with the cursor in its Shows box, so the down arrow lists every
+    // value there is: a value already in the box would narrow the list to itself.
     sbInsp.appendChild(sbEl('div',{class:'sb-chips'},[sbBtn('+ line','Add a line under the last','add-ln',
-      ()=>sbDo(x=>{sbSec(x,p).push(['','@host'])}))]));
+      ()=>{const j=sbSec(sbT,p).length;if(sbDo(x=>{sbSec(x,p).push(['',''])}))sbFocus='ln'+j+'-v'})]));
   }
 
   // A key's option string as separate choices, and back in a fixed order. A
@@ -10455,8 +10488,9 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
       // a real display does with a reading it hasn't got.
       el.textContent=(v===undefined||v===null||v==='')?'--':v;
     });
-    // Knobs pointing at a level read the same map.
+    // Knobs pointing at a level read the same map, and so do lines coloured by a source.
     knobLevel(card,lastLcdVals);
+    lcdTint(card,lastLcdVals);
   };
 
   // The keys the last status carried values for, which the builder suggests.
@@ -10979,7 +11013,7 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
       inner='<div class="rmt-lcd'+(cfg&&cfg.cols?' fixed':'')+'"'+
             (pstyle?' style="'+pstyle+'"':'')+'>'+s.slice(cfg?2:1).map(g=>{
         const lab=g[0]||'',key=g[1]||'';
-        let sz='',align='',css='';
+        let sz='',align='',css='',match=false,from='';
         if(typeof g[2]==='string')for(const tok of g[2].split(/\s+/)){
           if(!tok)continue;
           // Same strict hex test the buttons use, and for the same reason: it is
@@ -10989,17 +11023,27 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
           // there is still only one class to style.
           else if(tok==='centre'||tok==='center')align='center';
           else if(tok==='left'||tok==='right')align=tok;
+          else if(tok==='match')match=true;
+          // The colour a source holds, filled in with the values (lcdTint); the
+          // line's own #hex, if any, is what it shows until then.
+          else if(/^colou?r:[a-z0-9_]{1,16}$/.test(tok))from=tok.slice(tok.indexOf(':')+1);
           else if(RMT_LCD_OPTS.indexOf(tok)>=0)sz+=' '+tok;
         }
+        const tint=(css?' style="'+css+'"':'')+(from?' data-lcd-c="'+from+'"':'');
+        // match draws the label as the value is drawn: the line's size and colour
+        // reach it too, so label and value read as one text. Without it the label
+        // stays the panel's small caption, as every style before it had.
+        const labTag=match?'<span class="rmt-lcd-label match'+sz+'"'+tint+'>':
+                           '<span class="rmt-lcd-label">';
         // A title has no value to sit opposite, so it centres unless the style
         // said otherwise. Everything else defaults to no alignment class at
         // all, which leaves the label and value spread to opposite edges.
         if(!key)return '<div class="rmt-lcd-line title '+(align||'center')+'">'+
-               '<span class="rmt-lcd-label">'+esc(lab)+'</span></div>';
+               labTag+esc(lab)+'</span></div>';
         return '<div class="rmt-lcd-line'+(align?' '+align:'')+'">'+
-               (lab?'<span class="rmt-lcd-label">'+esc(lab)+'</span>':'')+
+               (lab?labTag+esc(lab)+'</span>':'')+
                '<span class="rmt-lcd-val'+sz+'" data-lcd="'+esc(key)+'"'+
-               (css?' style="'+css+'"':'')+'>--</span></div>';
+               tint+'>--</span></div>';
       }).join('')+'</div>';
     }
     return '<div class="rmt-section">'+inner+'</div>';
