@@ -45,6 +45,9 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 .kb-header{display:flex;align-items:center;justify-content:space-between;margin:0 0 8px;gap:8px;flex-wrap:wrap}
 .kb-title{font-size:15px;font-weight:600;color:var(--accent)}
 .layout-sel{padding:4px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--fg);font-size:12px;font-family:inherit;cursor:pointer}
+/* The keys' text size: Aa, or for a moment after a tap the size it went to. As
+   wide for either, so the header doesn't shift while it shows. */
+.kb-ts-btn{min-width:48px;font-weight:600;white-space:nowrap;user-select:none;-webkit-user-select:none;touch-action:manipulation}
 /* Paste bar sits between the title and the layout dropdown; wraps onto its own
    line on narrow screens instead of crushing them (flex-wrap on .kb-header). */
 .kb-paste{display:flex;align-items:center;gap:6px;flex:1 1 220px;min-width:0}
@@ -936,7 +939,7 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 <div class="host-bar" id="host-bar" style="display:none"></div>
 <div id="peer-bars"></div>
 <div class="card" id="keyboard">
-<div class="kb-header"><span class="kb-title">Keyboard<span class="kb-drives" data-why="Typing and pointing go to %s, the keyboard the remote is driving." hidden></span></span><div class="kb-paste"><textarea id="kb-paste-text" rows="1" maxlength="5000" placeholder="Type or paste" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea><button class="kb-paste-btn" id="kb-paste-clip" title="Read clipboard &amp; type it" style="display:none">&#128203;</button><label class="kb-paste-auto" title="Ticked, it goes as you type: Enter, Tab and the arrows go to the host as keys, as in the remote&rsquo;s typing box, and a paste is typed at once. Untick to write first and send it whole with Send or Enter."><input type="checkbox" id="kb-paste-autock">auto</label><button class="kb-paste-btn" id="kb-paste-send">Send</button><button type="button" class="kb-paste-btn skb-chip" hidden title="Text for this host is being spelled on this screen keyboard, with the arrows and OK. Click to stop: text is typed as keys again."></button></div><select id="layoutSel" class="layout-sel" title="The active host's keyboard layout, saved for that host. It has to match the layout the host itself is set to."></select><select id="kbTsSel" class="layout-sel" title="The size of the letters on the keys, for this browser. It goes for the keys the remote opens too, unless its keyboard key has a Text size of its own."></select></div>
+<div class="kb-header"><span class="kb-title">Keyboard<span class="kb-drives" data-why="Typing and pointing go to %s, the keyboard the remote is driving." hidden></span></span><div class="kb-paste"><textarea id="kb-paste-text" rows="1" maxlength="5000" placeholder="Type or paste" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea><button class="kb-paste-btn" id="kb-paste-clip" title="Read clipboard &amp; type it" style="display:none">&#128203;</button><label class="kb-paste-auto" title="Ticked, it goes as you type: Enter, Tab and the arrows go to the host as keys, as in the remote&rsquo;s typing box, and a paste is typed at once. Untick to write first and send it whole with Send or Enter."><input type="checkbox" id="kb-paste-autock">auto</label><button class="kb-paste-btn" id="kb-paste-send">Send</button><button type="button" class="kb-paste-btn skb-chip" hidden title="Text for this host is being spelled on this screen keyboard, with the arrows and OK. Click to stop: text is typed as keys again."></button></div><select id="layoutSel" class="layout-sel" title="The active host's keyboard layout, saved for that host. It has to match the layout the host itself is set to."></select><button type="button" id="kbTsBtn" class="layout-sel kb-ts-btn">Aa</button></div>
 <div id="kb-rows"></div>
 </div>
 
@@ -9841,24 +9844,35 @@ apiPost('release').catch(()=>{});
 // ── Text size of the keys ──
 // This browser's, as the zoom is: on the Keyboard card and on the keys the remote
 // opens, where a keyboard key's own Text size wins (it sets --kb-ts on them).
+// Set once and left, so one Aa button: each tap goes to the next size and shows
+// it for a moment, and from the last back to auto. A size the steps don't have
+// (the old list's, a Backup's) still applies, and a tap goes on to the next one up.
 (function(){
-  const sel=document.getElementById('kbTsSel');
+  const btn=document.getElementById('kbTsBtn');
+  const STEPS=[14,16,18,20,24];
   const now=()=>{const v=localStorage.getItem('blekb_kb_ts')||'';return /^\d{1,2}$/.test(v)&&+v>=8&&+v<=40?v:''};
   const put=v=>['kb-rows','rmt-kbd'].forEach(id=>{const e=document.getElementById(id);
     if(e){if(v)e.style.setProperty('--kb-ts',v+'px');else e.style.removeProperty('--kb-ts')}});
   put(now());
-  if(!sel)return;
-  let h='<option value="">Text: auto</option>';
-  for(let n=8;n<=40;n+=2)h+='<option value="'+n+'">Text: '+n+'px</option>';
-  sel.innerHTML=h;
-  sel.value=now();
-  sel.addEventListener('change',()=>{
-    if(sel.value)localStorage.setItem('blekb_kb_ts',sel.value);else localStorage.removeItem('blekb_kb_ts');
-    put(sel.value);
+  if(!btn)return;
+  const say=v=>{const z=v?v+'px':'auto';
+    btn.title='The size of the letters on the keys, for this browser: '+z+'. Each tap goes to the next size, '+
+      'then back to auto. It goes for the keys the remote opens too, unless its keyboard key has a Text size of its own.';
+    btn.setAttribute('aria-label','Text size: '+z)};
+  say(now());
+  let back=0;
+  btn.addEventListener('click',()=>{
+    const n=STEPS.find(x=>x>(+now()||0)),v=n?String(n):'';
+    if(v)localStorage.setItem('blekb_kb_ts',v);else localStorage.removeItem('blekb_kb_ts');
+    put(v);
+    say(v);
+    btn.textContent=v?v+'px':'auto';
+    clearTimeout(back);
+    back=setTimeout(()=>{btn.textContent='Aa'},1500);
     if(window.onRemoteResize)window.onRemoteResize();
   });
   // Another tab of this page, the popped-out remote's included, picking one.
-  window.addEventListener('storage',e=>{if(e.key==='blekb_kb_ts'){sel.value=now();put(now())}});
+  window.addEventListener('storage',e=>{if(e.key==='blekb_kb_ts'){put(now());say(now())}});
 })();
 
 // ── Layout selector ──

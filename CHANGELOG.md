@@ -13,6 +13,10 @@ web control page shows the matching version badge.
 - **Home Assistant buttons by name**: `ha_action:button.<name>` presses that button, as
   `ha_action:script.<name>` runs a script, instead of failing in Home Assistant.
 
+### Changed
+- **The Keyboard card's text size is one Aa button** instead of a list: each tap goes to the next
+  size and shows it for a moment, then back to auto. A size picked from the old list still applies.
+
 ## v1.24.0 — 2026-12-21
 
 ### Added
