@@ -942,7 +942,8 @@ class BleMouseCard extends HTMLElement {
       // a slot waiting to be paired.
       const noBle = apiSlot && apiSlot.broadcast === false;
       const addr = apiSlot && apiSlot.occupied && (apiSlot.identity || apiSlot.addr);
-      this._hostAddrEl.textContent = noBle ? 'No BLE' : (addr || 'Empty');
+      // The host on the keyboard's USB port has a cable, not an address.
+      this._hostAddrEl.textContent = apiSlot && apiSlot.usb ? 'USB' : noBle ? 'No BLE' : (addr || 'Empty');
     }
   }
 

@@ -10,7 +10,7 @@ from esphome.components import binary_sensor, button, remote_base, sensor, text,
 from esphome.const import CONF_ID, KEY_CORE, KEY_FRAMEWORK_VERSION
 from esphome.core import CORE, EsphomeError, HexInt
 from esphome.coroutine import coroutine_with_priority
-from esphome import automation
+from esphome import automation, pins
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -78,6 +78,15 @@ CONF_IR_RECEIVER = "ir_receiver"
 CONF_IR_CARRIER_FREQUENCY = "ir_carrier_frequency"
 CONF_PC_HELPER = "pc_helper"
 CONF_PORT = "port"
+# A host slot that is the chip's USB port instead of a Bluetooth host
+# (usb_hid.cpp), and what the port shows the PC it is plugged into.
+CONF_USB = "usb"
+CONF_USB_VBUS_PIN = "usb_vbus_pin"
+USB_MODES = ("keyboard", "mouse", "all")
+# The esp_tinyusb release ESPHome's own tinyusb component pins.
+ESP_TINYUSB_REF = "2.2.1"
+# ESPHome components that drive the same USB port.
+USB_PORT_COMPONENTS = ("tinyusb", "tinyusb_keyboard", "usb_cdc_acm", "usb_host", "usb_audio")
 # How much of Bluedroid's own logging is built in: its BT_… lines, not this
 # component's. Each message is text in flash plus a call where it is printed.
 BLUETOOTH_LOGS = ("warnings", "errors", "none")
@@ -351,6 +360,10 @@ HOST_SCHEMA = cv.Schema({
     # Host Actions' tick and the advertise: verb override it; a reflash that
     # changes it drops that override.
     cv.Optional(CONF_ADVERTISE): cv.boolean,
+    # This slot is the ESP32-S3's USB port, plugged into the host with a cable:
+    # what the PC sees is a keyboard (media keys and power/sleep with it), a
+    # mouse, or all of them. _usb_host has the rules.
+    cv.Optional(CONF_USB): cv.one_of(*USB_MODES, lower=True),
     # This host's own desktop, used in place of the top-level monitors and screen
     # size while it is the active host: for a computer laid out unlike the rest.
     # A size left out is where its monitors reach (_host_screen).
@@ -659,8 +672,97 @@ def _idf_version():
         return CORE.data.get(KEY_CORE, {}).get(KEY_FRAMEWORK_VERSION)
 
 
+def _usb_host(config):
+    """The host whose usb: makes it the chip's USB port. One at most, inside
+    host_slots, and a slot with no Bluetooth to set up. Only an ESP32-S3 or S31
+    has the USB port, the Wi-Fi and the Bluetooth this keyboard needs together."""
+    hosts = [h for h in config.get(CONF_HOSTS, []) if CONF_USB in h]
+    if not hosts:
+        if CONF_USB_VBUS_PIN in config:
+            raise cv.Invalid(
+                f"{CONF_USB_VBUS_PIN} is for the host with usb:, and no host has it",
+                path=[CONF_USB_VBUS_PIN],
+            )
+        return config
+    if len(hosts) > 1:
+        raise cv.Invalid(
+            "Only one host can be the USB port, and usb: is on slots "
+            + " and ".join(str(h[CONF_SLOT]) for h in hosts),
+            path=[CONF_HOSTS],
+        )
+    host = hosts[0]
+    slot = host[CONF_SLOT]
+    if slot >= config[CONF_HOST_SLOTS]:
+        raise cv.Invalid(
+            f"usb: is on slot {slot}, but with host_slots: {config[CONF_HOST_SLOTS]} "
+            f"the slots run from 0 to {config[CONF_HOST_SLOTS] - 1}",
+            path=[CONF_HOSTS],
+        )
+    for key in (CONF_PASSKEY, CONF_APPEARANCE, CONF_ADVERTISE):
+        if key in host:
+            raise cv.Invalid(
+                f"Host slot {slot} is the USB port, which has no Bluetooth, so {key}: "
+                "doesn't apply to it",
+                path=[CONF_HOSTS],
+            )
+    from esphome.components.esp32 import get_esp32_variant
+    from esphome.components.esp32 import const as esp32_const
+
+    variant = get_esp32_variant()
+    if variant not in (esp32_const.VARIANT_ESP32S3, esp32_const.VARIANT_ESP32S31):
+        why = {
+            esp32_const.VARIANT_ESP32S2: "has no Bluetooth",
+            esp32_const.VARIANT_ESP32P4: "has no Wi-Fi or Bluetooth of its own",
+            esp32_const.VARIANT_ESP32H4: "has no Wi-Fi",
+        }.get(variant, "has no USB port of its own")
+        name = esp32_const.VARIANT_FRIENDLY.get(variant, variant)
+        raise cv.Invalid(
+            f"usb: needs an ESP32-S3 or S31, the chips with a USB port, Wi-Fi and "
+            f"Bluetooth together. The {name} {why}",
+            path=[CONF_HOSTS],
+        )
+    if CONF_USB_VBUS_PIN in config and variant == esp32_const.VARIANT_ESP32S31:
+        raise cv.Invalid(
+            f"{CONF_USB_VBUS_PIN} isn't available on the ESP32-S31",
+            path=[CONF_USB_VBUS_PIN],
+        )
+    return config
+
+
+def _usb_final_validate(config):
+    """The USB port is this component's alone, and the logger must not write to it."""
+    if not any(CONF_USB in h for h in config.get(CONF_HOSTS, [])):
+        return config
+    full = fv.full_config.get()
+    clash = [name for name in USB_PORT_COMPONENTS if name in full]
+    if clash:
+        raise cv.Invalid(
+            "usb: drives the USB port itself, so it can't share the port with "
+            f"{', '.join(clash)}: remove {'it' if len(clash) == 1 else 'them'}"
+        )
+    try:
+        from esphome.components import logger
+
+        uart = logger.configured_hardware_uart()
+    except (ImportError, AttributeError):
+        return config
+    if uart == "USB_CDC":
+        raise cv.Invalid(
+            "usb: and logger's hardware_uart: USB_CDC both want the USB port. Set "
+            "hardware_uart: UART0 to log on the board's UART port"
+        )
+    if uart == "USB_SERIAL_JTAG":
+        _LOGGER.warning(
+            "The USB port becomes the keyboard at start-up, so the logger's USB_SERIAL_JTAG "
+            "goes quiet there. For serial logs set hardware_uart: UART0 and use the "
+            "board's UART port; wireless logs are unaffected."
+        )
+    return config
+
+
 def _final_validate(config):
     config = _api_final_validate(config)
+    config = _usb_final_validate(config)
     return _web_final_validate(config)
 
 
@@ -781,6 +883,10 @@ CONFIG_SCHEMA = cv.All(
         cv.Optional(CONF_HIDE_BUTTONS): cv.ensure_list(cv.use_id(button.Button)),
         cv.Optional(CONF_HOST_SLOTS, default=4): cv.int_range(min=1, max=10),
         cv.Optional(CONF_HOSTS): cv.All(cv.ensure_list(cv.All(HOST_SCHEMA, _host_screen))),
+        # A board on its own power: VBUS from the USB cable, through a divider
+        # to 3.3 V, so pulling the cable out reads as unplugged rather than as
+        # the PC asleep.
+        cv.Optional(CONF_USB_VBUS_PIN): pins.internal_gpio_input_pin_number,
         # The Home Assistant cards take host_names, and it gets copied here; say
         # where names go rather than leave ESPHome's bare "invalid option".
         cv.Optional("host_names"): cv.invalid(
@@ -810,6 +916,7 @@ CONFIG_SCHEMA = cv.All(
     }).extend(cv.COMPONENT_SCHEMA),
     _web_control_schema,
     _pc_helper_key_chars,
+    _usb_host,
 )
 
 
@@ -891,6 +998,29 @@ def _bluetooth_logs(config):
             # hand is left with theirs rather than given two.
             if not any(str(key).startswith(stem) for key in user):
                 _sdkconfig_default(f"{stem}_ERROR", True)
+
+
+def _usb_to_code(var, host, config):
+    """The USB port (usb_hid.cpp): Espressif's esp_tinyusb and the HID
+    interfaces usb: asks for. Nothing of it is built for a config without usb:."""
+    from esphome.components.esp32 import add_idf_component, add_idf_sdkconfig_option
+
+    mode = host[CONF_USB]
+    cg.add_define("USE_BLE_KB_USB")
+    if mode in ("keyboard", "all"):
+        cg.add_define("BLE_KB_USB_KEYBOARD")
+    if mode in ("mouse", "all"):
+        cg.add_define("BLE_KB_USB_MOUSE")
+    cg.add(var.set_usb_slot(host[CONF_SLOT]))
+    if CONF_USB_VBUS_PIN in config:
+        cg.add(var.set_usb_vbus_pin(config[CONF_USB_VBUS_PIN]))
+    add_idf_component(name="espressif/esp_tinyusb", ref=ESP_TINYUSB_REF)
+    # A keyboard, a mouse and one more for media keys, power and the absolute
+    # pointer: three interfaces for all, two for either alone.
+    add_idf_sdkconfig_option("CONFIG_TINYUSB_HID_COUNT", 3 if mode == "all" else 2)
+    # The descriptors come from usb_hid.cpp, not esp_tinyusb's Kconfig defaults.
+    add_idf_sdkconfig_option("CONFIG_TINYUSB_DESC_USE_ESPRESSIF_VID", False)
+    add_idf_sdkconfig_option("CONFIG_TINYUSB_DESC_USE_DEFAULT_PID", False)
 
 
 async def to_code(config):
@@ -990,6 +1120,8 @@ async def to_code(config):
                     0xFF if method is None else UNICODE_INPUTS[method]))
             for name, act in host.get(CONF_ACTIONS, {}).items():
                 cg.add(var.set_host_slot_override(host[CONF_SLOT], name, act))
+            if CONF_USB in host:
+                _usb_to_code(var, host, config)
 
     if CONF_CUSTOM_TEXT_ID in config:
         cg.add_define("USE_TEXT")
@@ -1083,6 +1215,8 @@ async def to_code(config):
                 features.add("ir")
             if CONF_PC_HELPER in config:
                 features.add("pc_helper")
+            if any(CONF_USB in h for h in config.get(CONF_HOSTS, [])):
+                features.add("usb")
             html = strip_page_features(html.decode("utf-8"), features).encode("utf-8")
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("The control page's optional parts could not be left out (%s).", err)

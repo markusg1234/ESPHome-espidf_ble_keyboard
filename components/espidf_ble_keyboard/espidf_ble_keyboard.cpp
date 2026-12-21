@@ -960,6 +960,16 @@ static void gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_
             do_start_advertising();
             break;
         case ESP_GATTS_CONNECT_EVT: {
+#ifdef USE_BLE_KB_USB
+            // A host that was already connecting when the switch to the USB port
+            // stopped advertising: the keys are the PC's now, so it goes at once.
+            if (s_instance != nullptr && s_instance->usb_slot_active()) {
+                ESP_LOGW(TAG, "GATTS: A host connected while the USB port is the host; closing it");
+                s_adv_running = false;
+                esp_ble_gatts_close(gatts_if, param->connect.conn_id);
+                break;
+            }
+#endif
             ESP_LOGI(TAG, "GATTS: Connected");
             s_adv_running = false;   // the controller stops advertising on connect
             if (s_instance) {
@@ -1006,6 +1016,14 @@ static void gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_
             break;
         }
         case ESP_GATTS_DISCONNECT_EVT: {
+#ifdef USE_BLE_KB_USB
+            // The host closed just above, while the USB port holds the link: that
+            // link is not this one, so it is left alone.
+            if (s_instance != nullptr && s_instance->usb_linked()) {
+                ESP_LOGD(TAG, "GATTS: A closed host left; the USB port keeps the link");
+                break;
+            }
+#endif
             ESP_LOGI(TAG, "GATTS: Disconnected");
             uint8_t dc_reason = param->disconnect.reason;
             {
@@ -1786,6 +1804,12 @@ void EspidfBleKeyboard::publish_host_mac_() {
         host_mac_sensor_->publish_state("");
         return;
     }
+#ifdef USE_BLE_KB_USB
+    if (usb_linked_.load()) {
+        host_mac_sensor_->publish_state("USB");  // a cable has no address
+        return;
+    }
+#endif
 
     char addr_str[18];
     esp_bd_addr_t identity;
@@ -1810,6 +1834,12 @@ void EspidfBleKeyboard::publish_host_mac_() {
 #ifdef USE_BLE_KB_HOST_EVENTS
 // The connected host the way the host_mac sensor shows it, for on_connect.
 void EspidfBleKeyboard::format_host_mac_(char out[18]) const {
+#ifdef USE_BLE_KB_USB
+    if (usb_linked_.load()) {
+        strcpy(out, "USB");
+        return;
+    }
+#endif
     esp_bd_addr_t identity;
     if (peer_identity_addr(peer_addr_, identity)) format_bd_addr(identity, out);
     else format_bd_addr(peer_addr_, out);
@@ -1819,6 +1849,9 @@ void EspidfBleKeyboard::format_host_mac_(char out[18]) const {
 // host, once a link. A macro that switches away and straight back makes the
 // same link ready again.
 void EspidfBleKeyboard::announce_connect_(uint8_t slot) {
+#ifdef USE_BLE_KB_USB
+    if (!usb_linked_.load())  // the USB port's PC is never a stranger
+#endif
     if (find_slot_for_peer(peer_addr_) != (int8_t) slot) return;  // a stranger about to be refused
     const uint32_t link = link_seq_.load();
     if (announced_slot_ >= 0 && announced_seq_ == link) return;
@@ -2135,6 +2168,10 @@ std::vector<std::pair<std::string, std::string>> EspidfBleKeyboard::lcd_values()
     out.emplace_back("@slot", std::to_string((unsigned) active_slot_));
     // A slot with no radio is not disconnected — there is nothing to connect to,
     // and "Disconnected" on a deliberate IR page reads as a fault.
+#ifdef USE_BLE_KB_USB
+    if (active_slot_ == usb_slot_) out.emplace_back("@state", usb_state_text_());
+    else
+#endif
     out.emplace_back("@state", !slot_broadcasts(active_slot_) ? "No BLE"
                                : (is_paired_ ? "Paired" : (is_connected_ ? "Connected" : "Disconnected")));
     out.emplace_back("@layout", active_layout_id());
@@ -2336,6 +2373,9 @@ void EspidfBleKeyboard::load_broadcast_() {
     broadcast_pick_ = pick;
     broadcast_mask_ = (uint16_t) ((mask & pick) | (yaml_advertise_ & ~pick));
     for (uint8_t s = 0; s < MAX_HOST_SLOTS; s++)
+#ifdef USE_BLE_KB_USB
+        if (s != usb_slot_)  // the USB port, said by usb_setup_()
+#endif
         if (!slot_broadcasts(s))
             ESP_LOGI(TAG, "Host slot %u does not advertise (%s)", s, (pick & (1u << s)) ? "set on the device" : "YAML");
 }
@@ -2351,6 +2391,12 @@ void EspidfBleKeyboard::save_broadcast_() {
 
 bool EspidfBleKeyboard::set_slot_broadcast(uint8_t slot, bool on) {
     if (slot >= MAX_HOST_SLOTS) return false;
+#ifdef USE_BLE_KB_USB
+    if (slot == usb_slot_) {
+        ESP_LOGW(TAG, "Host slot %u is the USB port, which has no Bluetooth to turn on or off", slot);
+        return false;
+    }
+#endif
     const uint16_t bit = (uint16_t) (1u << slot);
     const bool was = (broadcast_mask_ & bit) != 0;
     // The YAML's own value is kept as no choice, so a reflash that changes it
@@ -3461,6 +3507,16 @@ void EspidfBleKeyboard::switch_host(uint8_t slot, bool from_action) {
              host_slot_bonded(slot) ? "yes" : "no",
              !slot_broadcasts(slot) ? "no" : s_directed_adv_pending ? "directed" : "undirected");
 
+#ifdef USE_BLE_KB_USB
+    // Leaving the USB port: its releases above are already queued, and the PC
+    // collects them as the radio starts calling the next host. Picking the USB
+    // slot again while on it links the port again on the next loop pass.
+    if (usb_linked_.load()) {
+        usb_unlink_(false);
+        do_start_advertising();
+        return;
+    }
+#endif
     if (is_connected_) {
         // Disconnect current host; DISCONNECT_EVT will trigger advertising
         esp_ble_gatts_close(s_gatts_if, conn_id_);
@@ -3720,6 +3776,9 @@ void EspidfBleKeyboard::setup() {
 #endif
 #ifdef USE_BLE_KB_PC_HELPER
     pc_helper_setup_();
+#endif
+#ifdef USE_BLE_KB_USB
+    usb_setup_();
 #endif
 
     // The task that runs action strings handed over by the web server. Created
@@ -4137,6 +4196,9 @@ void EspidfBleKeyboard::loop() {
 #ifdef USE_BLE_KB_PC_HELPER
     pc_helper_poll_();
 #endif
+#ifdef USE_BLE_KB_USB
+    usb_loop_();  // the PC on the USB port: plugged in, asleep, or gone
+#endif
 
     if (is_connected_) {
         s_directed_adv_active = false;
@@ -4181,6 +4243,9 @@ void EspidfBleKeyboard::loop() {
 
     // RSSI polling: read signal strength of connected host on configured interval.
     const uint32_t now = millis();
+#ifdef USE_BLE_KB_USB
+    if (!usb_linked_.load())  // a cable has no signal strength
+#endif
     if (rssi_sensor_ != nullptr && !rssi_pending_) {
         if (now - rssi_last_poll_ms_ >= rssi_update_interval_ms_) {
             rssi_last_poll_ms_ = now;
@@ -4298,6 +4363,13 @@ bool EspidfBleKeyboard::tx_clear_(uint32_t now) {
 }
 
 uint16_t EspidfBleKeyboard::tx_room_() {
+#ifdef USE_BLE_KB_USB
+    if (usb_linked_.load()) {
+        const uint16_t usb_room = usb_room_();
+        if (usb_room > tx_room_max_) tx_room_max_ = usb_room;
+        return usb_room;
+    }
+#endif
     const uint16_t room = esp_ble_get_cur_sendable_packets_num(conn_id_);
     if (room > tx_room_max_) tx_room_max_ = room;
     return room;
@@ -4891,6 +4963,9 @@ esp_err_t EspidfBleKeyboard::send_kb_report_(uint8_t extra_mod, uint8_t extra_ke
         for (uint8_t k : held_keys_) if (k == extra_key) dup = true;
         if (!dup) report[slot++] = extra_key;
     }
+#ifdef USE_BLE_KB_USB
+    if (usb_linked_.load()) return usb_send_(USB_KEYS, 0, report, 8);
+#endif
     return send_keyboard_input_report(conn_id_, report, 8);
 }
 
@@ -4933,6 +5008,15 @@ void EspidfBleKeyboard::send_ctrl_alt_del() {
 // One tap on the System Control report (ID 3): a Generic Desktop usage, then
 // the release.
 void EspidfBleKeyboard::send_system_(uint8_t usage) {
+#ifdef USE_BLE_KB_USB
+    if (usb_linked_.load()) {
+        const uint8_t press[1] = {usage}, lift[1] = {0};
+        usb_send_(USB_EXTRA, 3, press, 1);
+        vTaskDelay(pdMS_TO_TICKS(50));
+        usb_send_(USB_EXTRA, 3, lift, 1);
+        return;
+    }
+#endif
     uint8_t report[1] = {usage};
     esp_ble_gatts_send_indicate(s_gatts_if, conn_id_, s_system_report_handle, 1, report, false);
     esp_ble_gatts_set_attr_value(s_system_report_handle, 1, report);
@@ -4973,6 +5057,16 @@ void EspidfBleKeyboard::send_consumer(uint16_t usage) {
     last_consumer_usage_ = usage;
     last_consumer_ms_ = now;
     uint8_t report[2] = {(uint8_t)(usage & 0xFF), (uint8_t)(usage >> 8)};
+#ifdef USE_BLE_KB_USB
+    if (usb_linked_.load()) {
+        usb_send_(USB_EXTRA, 2, report, 2);
+        vTaskDelay(pdMS_TO_TICKS(50));
+        const uint8_t held[2] = {(uint8_t)(held_consumer_ & 0xFF), (uint8_t)(held_consumer_ >> 8)};
+        usb_send_(USB_EXTRA, 2, held, 2);  // what is held goes back down, as below
+        ESP_LOGI(TAG, "Consumer report sent: 0x%04X", usage);
+        return;
+    }
+#endif
     esp_ble_gatts_send_indicate(s_gatts_if, conn_id_, s_consumer_report_handle, 2, report, false);
     esp_ble_gatts_set_attr_value(s_consumer_report_handle, 2, report);
     vTaskDelay(pdMS_TO_TICKS(50));
@@ -5076,6 +5170,13 @@ void EspidfBleKeyboard::consumer_hold(uint16_t usage) {
     if (!has_held()) hold_start_ms_ = millis();
     held_consumer_ = usage;
     uint8_t report[2] = {(uint8_t)(usage & 0xFF), (uint8_t)(usage >> 8)};
+#ifdef USE_BLE_KB_USB
+    if (usb_linked_.load()) {
+        usb_send_(USB_EXTRA, 2, report, 2);
+        ESP_LOGI(TAG, "Consumer hold: 0x%04X", usage);
+        return;
+    }
+#endif
     esp_ble_gatts_send_indicate(s_gatts_if, conn_id_, s_consumer_report_handle, 2, report, false);
     esp_ble_gatts_set_attr_value(s_consumer_report_handle, 2, report);
     ESP_LOGI(TAG, "Consumer hold: 0x%04X", usage);
@@ -5092,6 +5193,14 @@ void EspidfBleKeyboard::release_held() {
         return;
     }
     if (had_keys) send_kb_report_(0, 0);
+#ifdef USE_BLE_KB_USB
+    const bool usb_consumer = had_consumer && usb_linked_.load();
+    if (usb_consumer) {
+        const uint8_t release[2] = {0, 0};
+        usb_send_(USB_EXTRA, 2, release, 2);
+    }
+    if (!usb_consumer)  // the Bluetooth release below is for a Bluetooth host only
+#endif
     if (had_consumer) {
         uint8_t release[2] = {0, 0};
         esp_ble_gatts_send_indicate(s_gatts_if, conn_id_, s_consumer_report_handle, 2, release, false);
@@ -5416,6 +5525,9 @@ void EspidfBleKeyboard::send_mute()              { send_consumer(0x00E2); }
 
 esp_err_t EspidfBleKeyboard::send_mouse_report_(uint8_t buttons, int8_t x, int8_t y, int8_t wheel) {
     uint8_t report[4] = {buttons, static_cast<uint8_t>(x), static_cast<uint8_t>(y), static_cast<uint8_t>(wheel)};
+#ifdef USE_BLE_KB_USB
+    if (usb_linked_.load()) return usb_send_(USB_POINTER, 0, report, sizeof(report));
+#endif
     const esp_err_t ret =
         esp_ble_gatts_send_indicate(s_gatts_if, conn_id_, s_mouse_report_handle, sizeof(report), report, false);
     if (ret == ESP_OK) esp_ble_gatts_set_attr_value(s_mouse_report_handle, sizeof(report), report);
@@ -5553,6 +5665,20 @@ void EspidfBleKeyboard::send_mouse_move_abs(uint16_t x, uint16_t y, uint8_t butt
     uint8_t report[5] = {buttons,
                          static_cast<uint8_t>(x & 0xFF), static_cast<uint8_t>(x >> 8),
                          static_cast<uint8_t>(y & 0xFF), static_cast<uint8_t>(y >> 8)};
+#ifdef USE_BLE_KB_USB
+    if (usb_linked_.load()) {
+        usb_send_(USB_EXTRA, 5, report, 5);
+        if (buttons != 0) {
+            vTaskDelay(pdMS_TO_TICKS(50));
+            const uint8_t release[5] = {0, report[1], report[2], report[3], report[4]};
+            usb_send_(USB_EXTRA, 5, release, 5);
+        }
+        cur_abs_x_ = x;
+        cur_abs_y_ = y;
+        ESP_LOGD(TAG, "Mouse abs move sent: x=%u y=%u buttons=0x%02X", x, y, buttons);
+        return;
+    }
+#endif
     esp_ble_gatts_send_indicate(s_gatts_if, conn_id_, s_abs_mouse_report_handle, 5, report, false);
     esp_ble_gatts_set_attr_value(s_abs_mouse_report_handle, 5, report);
     if (buttons != 0) {
@@ -5858,6 +5984,10 @@ __attribute__((noinline)) void EspidfBleKeyboard::run_once_(const std::string &s
 // encrypted, or already subscribed to a report. Here rather than in the header
 // because the subscription flags are this file's.
 bool EspidfBleKeyboard::host_ready_() const {
+#ifdef USE_BLE_KB_USB
+    // The PC has set the port up, which is what subscribing is to a Bluetooth host.
+    if (usb_linked_.load()) return link_slot_.load() == (int8_t) active_slot_;
+#endif
     return is_connected_ && link_slot_.load() == (int8_t) active_slot_ &&
            (link_secure_.load() || ((report_ccc_val | boot_kb_in_ccc_val | consumer_ccc_val) & 0x0001));
 }
@@ -5889,6 +6019,9 @@ void EspidfBleKeyboard::check_on_connect_() {
 #endif
     if (on_connect_[slot].empty()) return;
     // Not the slot's own host — a stranger in the moment before it is refused.
+#ifdef USE_BLE_KB_USB
+    if (!usb_linked_.load())  // the USB port's PC is never a stranger
+#endif
     if (find_slot_for_peer(peer_addr_) != (int8_t) slot) return;
     if (style_hold_.load() >= 0) {
         ESP_LOGI(TAG, "Slot %u connected mid-action; on-connect skipped",
@@ -5906,6 +6039,9 @@ void EspidfBleKeyboard::check_on_connect_() {
 }
 
 bool EspidfBleKeyboard::wait_host_ready_(uint32_t timeout_ms) {
+#ifdef USE_BLE_KB_USB
+    if (active_slot_ != usb_slot_)  // the USB port connects without a radio
+#endif
     if (!slot_broadcasts(active_slot_)) return false;   // nothing will ever connect
     auto ready = [this]() { return host_ready_(); };
     if (ready()) return true;
@@ -6426,6 +6562,15 @@ void EspidfBleKeyboard::timers_loop_() {
             i++;
             continue;
         }
+#ifdef USE_BLE_KB_USB
+        // The USB port's PC is visited too, though no radio calls it.
+        if (t.slot == (int8_t) usb_slot_ && t.slot != (int8_t) active_slot_ && (has_held() || type_busy_.load())) {
+            t.due_ms = now + 1000;
+            if (1000 < soonest) soonest = 1000;
+            i++;
+            continue;
+        }
+#endif
         jobs[n_jobs++] = std::string(1, TIMER_JOB) + std::to_string((int) t.slot) + ":" + t.action;
         ESP_LOGI(TAG, "Timer%s%s due: %s", t.name[0] ? " " : "", t.name, t.action.c_str());
         drop_timer_(i);   // its place now holds the last one, looked at next
@@ -6470,6 +6615,9 @@ __attribute__((noinline)) void EspidfBleKeyboard::run_timer_job_(const std::stri
         execute_action(todo);
         return;
     }
+#ifdef USE_BLE_KB_USB
+    if (slot != usb_slot_)  // the USB port's PC is visited, as a Bluetooth host is
+#endif
     if (!slot_broadcasts((uint8_t) slot)) {
         execute_action("host_action:" + std::to_string(slot) + ":" + todo);
         return;
@@ -7329,6 +7477,17 @@ void EspidfBleKeyboard::do_ha_action_(const std::string &payload) {
             continue;
         }
         data[key] = trim(record.substr(eq + 1));
+    }
+    // `button.<name>` or `input_button.<name>` alone presses that button. HA
+    // makes each script an action of its own, so `script.<name>` works bare,
+    // but a button's only action is its domain's press. No action shares
+    // those names (input_button.reload aside), so the short form hides none.
+    const std::string domain = service.substr(0, dot), name = service.substr(dot + 1);
+    if (data.count("entity_id") == 0 &&
+        ((domain == "button" && name != "press") ||
+         (domain == "input_button" && name != "press" && name != "reload"))) {
+        data["entity_id"] = service;
+        service = domain + ".press";
     }
     // Our own is_connected() is the BLE host, so ask the API server directly.
     // The call is not queued anywhere — an absent client just loses it.

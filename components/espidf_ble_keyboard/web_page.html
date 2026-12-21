@@ -912,7 +912,7 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 <!-- Carries the release tag, and `-dev` while main is ahead of the last one. Drop
      the suffix when tagging; append a letter (v1.7.0-dev-b) to tell two dev builds
      apart when chasing a "my edit didn't reach the device" problem. -->
-<span id="webver" style="font-size:11px;color:var(--muted);margin-left:6px;letter-spacing:.3px">v1.24.0</span>
+<span id="webver" style="font-size:11px;color:var(--muted);margin-left:6px;letter-spacing:.3px">v1.25.0-dev</span>
 </div>
 <div class="toolbar-right">
 <div class="section-toggles" id="toggle-bar">
@@ -1224,7 +1224,7 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 </datalist>
 <input id="ov-label" placeholder="Its name on this host (optional)" maxlength="31" title="What you call this key on this host, e.g. Monitor on for spare20. Only shown: in this list, the key lists, the macro presets and the style builder, and on a spare key the remote's style leaves without a label of its own. Macros still name the key itself.&#10;&#10;Copy takes it to other hosts along with the action. Empty = no name.">
 
-<textarea id="ov-act" placeholder="Replacement action" maxlength="255" rows="5" title="What this action should do on the selected host.&#10;&#10;Examples:&#10;combo:0x0C:0x15 = Win+Alt+R (Game Bar record)&#10;combo:0x01:0x15 = Ctrl+R (Sound Recorder, needs focus)&#10;consumer:0x00B2 = raw HID usage&#10;play_pause = another named action&#10;string:hello = type text&#10;ha_action:remote.send_command;entity_id=remote.X;command=power = fire a Home Assistant action (needs ha_action: true in YAML, and Allow the device to perform Home Assistant actions in HA)&#10;&#10;Chain steps with a | between them:&#10;combo:0x0C:0x15 | delay:500 | string:rec&#10;&#10;Modifier bits add up: 1=Ctrl, 2=Shift, 4=Alt, 8=Win&#10;so Win+Alt = 12 = 0x0C. Decimal or 0x hex both work."></textarea>
+<textarea id="ov-act" placeholder="Replacement action" maxlength="255" rows="5" title="What this action should do on the selected host.&#10;&#10;Examples:&#10;combo:0x0C:0x15 = Win+Alt+R (Game Bar record)&#10;combo:0x01:0x15 = Ctrl+R (Sound Recorder, needs focus)&#10;consumer:0x00B2 = raw HID usage&#10;play_pause = another named action&#10;string:hello = type text&#10;ha_action:remote.send_command;entity_id=remote.X;command=power = fire a Home Assistant action (needs ha_action: true in YAML, and Allow the device to perform Home Assistant actions in HA)&#10;ha_action:button.X = press a Home Assistant button&#10;&#10;Chain steps with a | between them:&#10;combo:0x0C:0x15 | delay:500 | string:rec&#10;&#10;Modifier bits add up: 1=Ctrl, 2=Shift, 4=Alt, 8=Win&#10;so Win+Alt = 12 = 0x0C. Decimal or 0x hex both work."></textarea>
 <select id="ov-preset"><option value="">Preset...</option></select>
 <button id="ov-save">Save</button>
 </div>
@@ -1955,7 +1955,15 @@ function showStatus(d){
   // second question only when it is asked: waiting for a host, or silent and
   // worth looking into.
   stxt.title=(noBle||c||p)?'':d.advertising===true?'Advertising — waiting for the host':
-                                                   'Not advertising';
+                                                   'Not advertising';/*feature:usb*/
+  // The USB port's PC is the host: plugged in, asleep, or not there.
+  if(d.usb){
+    sdot.className='status-dot'+(d.usb==='off'?'':' paired');
+    stxt.className='status-text'+(d.usb==='off'?'':' on');
+    stxt.textContent=d.usb==='on'?'USB':d.usb==='asleep'?'USB asleep':'USB unplugged';
+    stxt.title=d.usb==='asleep'?'The PC is asleep: a key wakes it':d.usb==='off'?'No PC on the USB port':'';
+  }
+  /*/feature:usb*/
   // Caps Lock on at the host. What the keyboard types follows its labels either
   // way; this says why a real keyboard on that host is typing capitals.
   capsInd.hidden=d.caps!==true;
@@ -4171,7 +4179,8 @@ function hostBtn(s,active,kb){
   // A slot that never advertises has no host and never will, so neither an
   // address nor "Empty" is the truth about it — "Empty" reads as a slot
   // waiting to be paired.
-  addr.textContent=s.broadcast===false?'No BLE':(s.occupied?(s.identity||s.addr):'Empty');
+  addr.textContent=s.broadcast===false?'No BLE':(s.occupied?(s.identity||s.addr):'Empty');/*feature:usb*/
+  if(s.usb)addr.textContent='USB';/*/feature:usb*/
   b.appendChild(addr);
   return b;
 }
@@ -5144,7 +5153,8 @@ function insertStep(el,val){
   let typSlot=null,typDirty=false;
   // Whether each slot advertises, as /hosts last reported it. Kept so the tick
   // can follow the picker without a fetch per slot change.
-  let bcastBySlot={};
+  let bcastBySlot={};/*feature:usb*/
+  let usbSlot=-1;/*/feature:usb*/
   let slot=null;  // null until the first load picks the active slot
   // The slot the device is actually on, which is not necessarily the one being
   // edited — a style change only redraws the remote when the two agree.
@@ -5188,7 +5198,11 @@ function insertStep(el,val){
         o.textContent=label+' — slot '+s.slot+(s.slot===d.active?' (active)':'')+(unbonded?' ⚠ not bonded':'');
         if(unbonded)o.title='The keyboard has no pairing key for this host. Pair it again from the host itself; nothing needs clearing here first.';
         slotSel.appendChild(o);
-        bcastBySlot[s.slot]=s.broadcast!==false;
+        bcastBySlot[s.slot]=s.broadcast!==false;/*feature:usb*/
+        // The USB port's PC connects without a radio, so its on-connect action
+        // and typing stay open, and there is no advertising to tick.
+        if(s.usb){o.textContent+=' (USB)';bcastBySlot[s.slot]=true;usbSlot=s.slot}
+        /*/feature:usb*/
       });
       allSlots=d.slots.map(s=>s.slot);
       slotSel.value=slot;
@@ -5274,7 +5288,8 @@ function insertStep(el,val){
     if(typDelay){
       [typDelay,typUni,typLay,typSave,typReset].forEach(el=>{if(el)el.disabled=quiet});
       typNote.hidden=!quiet;
-    }
+    }/*feature:usb*/
+    {const l=document.getElementById('ov-bcast-lbl');if(l)l.style.display=slot===usbSlot?'none':''}/*/feature:usb*/
     if(!bcastCk)return;
     bcastCk.checked=!quiet;
   }

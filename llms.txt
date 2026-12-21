@@ -342,7 +342,7 @@ These are used in macros, Host Actions, on-connect actions, YAML `button` `actio
 
 **Other**
 - `press_button:<object_id>`: presses another ESPHome button.
-- `ha_action:<domain>.<action>;<key>=<value>;…`: needs `ha_action: true`.
+- `ha_action:<domain>.<action>;<key>=<value>;…`: needs `ha_action: true`. `ha_action:script.<name>` runs a script; `ha_action:button.<name>` (or `input_button.<name>`) presses that button.
 - `ir:<name>[:<times>[:<gap ms>]]`.
 - `lcd:<text>`: up to 64 chars, shown on `@msg` lines.
 - `<key>=<number>`: runs that key's Host Action with `{value}` replaced.
@@ -564,6 +564,7 @@ Hardware and extras:
 - `pc_helper: {key: 16-64 chars, port: 6123}`.
 - IR: `ir_transmitter`, `ir_receiver` (remote_transmitter/remote_receiver ids), `ir_carrier_frequency` (38kHz).
 - `bluetooth_logs` warnings/errors/none, `release_classic_bt_memory` (true).
+- `usb_vbus_pin`: a GPIO reading VBUS, for the USB host on a board with its own power (not on the S31).
 
 `hosts:` entries:
 - `slot` 0-9 (required).
@@ -571,6 +572,7 @@ Hardware and extras:
 - `passkey`, `passkey_mode`, `layout`, `key_delay_ms`, `unicode_input`.
 - `appearance`: keyboard/audio/number.
 - `advertise`: false makes a remote-only page with no host.
+- `usb`: keyboard/mouse/all makes the slot the chip's USB port, a host plugged in with a cable. ESP32-S3 or S31 only, one host at most, and not with `passkey`, `appearance` or `advertise`. `keyboard` includes media keys and power/sleep, so the media remote works over it.
 - `monitors`, `screen_width`, `screen_height`.
 - `actions`: a `{name: action}` map of Host Actions, ≤255 chars each, up to 48.
 

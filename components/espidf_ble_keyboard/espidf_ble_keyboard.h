@@ -615,12 +615,28 @@ class EspidfBleKeyboard : public Component
   // slot go nowhere, because there is nothing connected to send them to. The
   // YAML's advertise: sets it, and the device's own choice wins over that.
   bool slot_broadcasts(uint8_t slot) const {
+#ifdef USE_BLE_KB_USB
+    if (slot == usb_slot_) return false;  // the USB port: a cable, never a radio
+#endif
     return slot >= MAX_HOST_SLOTS || (broadcast_mask_ & (uint16_t) (1u << slot)) != 0;
   }
   /// Persist the choice, and act on it now when it is the active slot — the tick
   /// would otherwise do nothing until the next host switch. The YAML's own value
   /// is stored as no choice, so the YAML has the slot back. False = bad slot.
   bool set_slot_broadcast(uint8_t slot, bool on);
+#ifdef USE_BLE_KB_USB
+  // The USB port (usb_hid.cpp): the host slot that is the PC an ESP32-S3 is
+  // plugged into. _usb_host in __init__.py has the YAML's rules.
+  void set_usb_slot(uint8_t slot) { usb_slot_ = slot; }
+  void set_usb_vbus_pin(int pin) { usb_vbus_pin_ = (int8_t) pin; }
+  uint8_t usb_slot() const { return usb_slot_; }
+  static constexpr uint8_t USB_UNPLUGGED = 0, USB_READY = 1, USB_ASLEEP = 2;
+  /// USB_UNPLUGGED (or not set up yet), USB_READY or USB_ASLEEP.
+  uint8_t usb_state() const { return usb_state_.load(); }
+  /// Whether the keyboard's link is the USB port rather than a Bluetooth host.
+  bool usb_linked() const { return usb_linked_.load(); }
+  bool usb_slot_active() const { return active_slot_ == usb_slot_; }
+#endif
 
   static const uint8_t MAX_STYLE_LEN = 15;
   const std::string &get_remote_style(uint8_t slot) const;
@@ -1824,6 +1840,31 @@ class EspidfBleKeyboard : public Component
   void pc_helper_finish_goto_(int32_t x, int32_t y);
   bool pc_helper_save_cursor_();
   bool pc_helper_restore_cursor_();
+#endif
+#ifdef USE_BLE_KB_USB
+  // The USB port (usb_hid.cpp). Which of its interfaces a report goes to.
+  enum UsbDev : uint8_t { USB_KEYS = 0, USB_POINTER = 1, USB_EXTRA = 2 };
+  // The connection id of a USB link: never one Bluedroid hands out, so a
+  // Bluetooth call given it by mistake fails instead of reaching a host.
+  static constexpr uint16_t USB_CONN_ID = 0xFFFE;
+  // How long a key waits for a sleeping PC to wake before it is dropped.
+  static constexpr uint32_t USB_WAKE_WAIT_MS = 5000;
+  void usb_setup_();
+  void usb_loop_();
+  void usb_link_();
+  void usb_unlink_(bool gone);
+  /// Queue a report for the PC. ESP_OK once queued, or when the port has no such
+  /// device (dropped, said once); ESP_FAIL when the queue is full.
+  esp_err_t usb_send_(UsbDev dev, uint8_t report_id, const uint8_t *data, uint8_t len);
+  /// The queues' room, as tx_room_() gives a Bluetooth link's.
+  uint16_t usb_room_() const;
+  const char *usb_state_text_() const;
+  uint8_t usb_slot_{0xFF};
+  int8_t usb_vbus_pin_{-1};
+  std::atomic<bool> usb_linked_{false};
+  std::atomic<uint8_t> usb_state_{USB_UNPLUGGED};
+  uint32_t usb_wake_ms_{0};
+  uint8_t usb_missing_logged_{0};
 #endif
 
   // Multi-host state

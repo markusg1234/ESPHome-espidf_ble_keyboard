@@ -646,6 +646,12 @@ bool EspidfBleKeyboard::skb_live_() {
     skb_disarm_("its host disconnected");
     return false;
   }
+#ifdef USE_BLE_KB_USB
+  if (active_slot_ == usb_slot_ && !is_connected_) {
+    skb_disarm_("its host disconnected");
+    return false;
+  }
+#endif
   if (millis() - skb_used_ms_ > SK_IDLE_MS) {
     skb_disarm_("unused for ten minutes");
     return false;

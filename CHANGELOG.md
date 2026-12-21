@@ -4,6 +4,15 @@ All notable changes to this project are documented here. This project follows
 [semantic versioning](https://semver.org/); releases are tagged `vX.Y.Z` and the
 web control page shows the matching version badge.
 
+## Unreleased
+
+### Added
+- **A host on the USB port.** On an ESP32-S3, one host slot can be the chip's USB port, plugged
+  into a computer: a keyboard with media keys, a mouse, or both, over the cable. It works in a BIOS
+  screen, wakes a sleeping computer and switches like any other host. Not yet tested on hardware.
+- **Home Assistant buttons by name**: `ha_action:button.<name>` presses that button, as
+  `ha_action:script.<name>` runs a script, instead of failing in Home Assistant.
+
 ## v1.24.0 — 2026-12-21
 
 ### Added

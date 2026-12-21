@@ -111,7 +111,7 @@ import {
   RMT_BUILTIN, RMT_BTNS, RMT_VARS, RMT_CSS, RMT_VER, RMT_LCD_LABELLED, lcdLabel,
   sectionHtml, validateTpl, themeValueBad, useIcons, knobWire, knobLevel, lcdTint, typeWire, keysSquareWidth,
   groupsHtml, groupWire, groupOf, rockerFit, hostKeyOf, hostFaces, spareFaces,
-} from './remote-styles.js?v=1.24.0';
+} from './remote-styles.js?v=1.25.0-dev';
 
 // Which build of this file the browser actually loaded, read from the ?v= its
 // importer wrote rather than from a constant that has to be remembered at
@@ -146,9 +146,9 @@ const KBD_LAYOUTS = ['us', 'uk', 'de', 'be'];
 // running; any other URL would load a second copy, whose define throws. A pop-out
 // window has only this card's module, and loads its own.
 let kbdLoad = null;
-const loadKeyboardCard = () => kbdLoad || (kbdLoad = import('./keyboard-card.js?v=1.24.0').catch(() => {}));
+const loadKeyboardCard = () => kbdLoad || (kbdLoad = import('./keyboard-card.js?v=1.25.0-dev').catch(() => {}));
 let padLoad = null;
-const loadMouseCard = () => padLoad || (padLoad = import('./mouse-card.js?v=1.24.0').catch(() => {}));
+const loadMouseCard = () => padLoad || (padLoad = import('./mouse-card.js?v=1.25.0-dev').catch(() => {}));
 
 // ── Pop-out ──────────────────────────────────────────────────────────────────
 // The remote can leave the dashboard for a window of its own: one that stays
@@ -1932,7 +1932,8 @@ class BleRemoteCard extends HTMLElement {
       // a slot waiting to be paired.
       const noBle = apiSlot && apiSlot.broadcast === false;
       const addr = apiSlot && apiSlot.occupied && (apiSlot.identity || apiSlot.addr);
-      this._hostAddrEl.textContent = noBle ? 'No BLE' : (addr || 'Empty');
+      // The host on the keyboard's USB port has a cable, not an address.
+      this._hostAddrEl.textContent = apiSlot && apiSlot.usb ? 'USB' : noBle ? 'No BLE' : (addr || 'Empty');
     }
   }
 

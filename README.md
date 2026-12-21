@@ -11,6 +11,7 @@ This is a custom [ESPHome](https://esphome.io) component that turns an ESP32 int
 * **Standalone Web Page:** The ESP32 is its own web server: open `http://<device-ip>/ble_keyboard` in any browser on your network for a remote, keyboard and mouse, with no Home Assistant needed. Or use the same controls as Home Assistant dashboard cards. See [Web control](#web-control-standalone--no-home-assistant) and [Installing the cards](#installing-the-cards).
 * **Universal Remote:** A web remote and Home Assistant card, drawn in built-in or your own styles with logos and a small status screen. Any key on any host can fire a Home Assistant action, such as sending an IR command, alongside keys that go over Bluetooth — power over IR and navigation over Bluetooth on the same page, say. A host slot can also have Bluetooth turned off to act purely as a remote page. Styles travel: **Export all** on one keyboard's page and **Import** on another copies every style you have made, logos included, in one paste. See [A slot that never advertises](#a-slot-that-never-advertises) and [Copying styles to another keyboard](#copying-styles-to-another-keyboard).
 * **Linked Keyboards:** A second ESP32 running this component, listed under `peers:`, puts its hosts on this one's web page as a bar of their own — tap one and the remote, keyboard, paste box, mouse and this keyboard's macros drive it over Wi-Fi, for hosts one keyboard's Bluetooth can't reach. Actions reach it with `peer:<name>:<action>` and `to:<name>:<action>`, and a Home Assistant card can step through both keyboards' hosts. See [Linking a second keyboard](#linking-a-second-keyboard).
+* **Wired USB Host:** On an ESP32-S3, one host slot can be the chip's USB port: a keyboard, mouse and media keys over a cable, which also work in a BIOS screen and wake a sleeping computer. See [A slot on the USB port](#a-slot-on-the-usb-port-esp32-s3).
 * **Standard HID Keyboard:** Recognized as a native keyboard by Windows, Android, and iOS — and by a Galaxy Watch, through a slot that shows up as an audio device (see [Pairing with a Galaxy Watch](#pairing-with-a-galaxy-watch)). Full HOGP-compliant BLE HID with Device Information and Battery services. Use `passkey_mode: legacy` for Windows (Just Works for Android), `passkey_mode: secure_connections` for iOS.
 * **Secure Pairing:** Supports a configurable 6-digit static passkey (PIN) for secure bonding on Windows and iOS. Android uses Just Works pairing (no PIN) due to HID compatibility limitations.
 * **Efficient Memory Usage:** Direct API implementation ensures stability even with complex ESPHome configurations.
@@ -355,6 +356,7 @@ binary_sensor:
   * **key** (Required, string): 16–64 characters, the same as in `pc_helper.bat`: any printable ASCII but spaces and quotes, so a base64 key works. Make one of your own ([how](#pc-helper)), not the API's encryption key. It signs everything the PC Helper sends, so nothing else on the network can feed the keyboard readings.
   * **port** (Optional, int): The UDP port to listen on. Defaults to `6123`.
 * **ir_carrier_frequency** (Optional, frequency): What a learned code is sent at. A receiver hears a code with its carrier already taken off, so it can't tell. Defaults to `38kHz`, which most remotes use; 1–500 kHz.
+* **usb_vbus_pin** (Optional, pin): For the host with `usb:` on a board with its own power: a GPIO that reads VBUS from the USB socket through a divider to 3.3 V, so a pulled cable reads as unplugged rather than as the computer asleep. Not on the ESP32-S31.
 * **keyboard_layout** (Optional, string): Default keyboard layout. One of `us` (default), `uk`, `de`, `be`. Controls how `send_string` maps each character to USB HID keycodes — must match the *host's* keyboard layout. A host can have its own: `layout:` in its `hosts:` entry, or one picked for it on the web page. See [Keyboard layouts](#keyboard-layouts) below.
 * **hosts** (Optional, list): Per-slot settings. Each entry has:
   * **slot** (Required, int): Host slot number (0–9).
@@ -366,6 +368,7 @@ binary_sensor:
   * **layout** (Optional, string): This host's keyboard layout, instead of `keyboard_layout`. One picked for it on the web page wins. See [Setting the layout](#setting-the-layout).
   * **appearance** (Optional): What the slot shows up as to a host scanning for it: `keyboard` (default), `audio`, or any Bluetooth appearance number. `audio` lets a watch whose Bluetooth menu lists only audio devices find the slot; paired, it is still a keyboard, mouse and media keys. Only the slot's advertising changes. See [Pairing with a Galaxy Watch](#pairing-with-a-galaxy-watch).
   * **advertise** (Optional, bool): `false` makes the slot [one that never advertises](#a-slot-that-never-advertises). Defaults to `true`. The Host Actions tick and the `advertise:` action override it until set back to this value, or until a reflash changes it.
+  * **usb** (Optional): `keyboard`, `mouse` or `all` makes this slot the ESP32-S3's USB port, plugged into the host with a cable. One host at most. See [A slot on the USB port](#a-slot-on-the-usb-port-esp32-s3).
   * **monitors**, **screen_width** / **screen_height** (Optional): This host's own desktop, used instead of the top-level ones while it is the active host. `monitors` takes the same entries, counted from the top-left of the whole desktop, so none is negative. A size left out is where the monitors reach. A host with none of the three uses the top-level ones. See [A different layout on each host](#a-different-layout-on-each-host).
 
 ### `button` (Platform: `espidf_ble_keyboard`)
@@ -1118,6 +1121,35 @@ What you get is a remote page with no host behind it: a universal-remote page wh
 * It reports **No BLE** wherever a connection state is shown: the web page's host bar, the dashboard cards, and an `@state` line on an [LCD panel](#lcd-panels). "Disconnected" would read as a fault.
 * Tick it back on and the slot is an ordinary host again; it advertises straight away, and a host bonded to it earlier reconnects.
 
+### A Slot on the USB Port (ESP32-S3)
+
+On an ESP32-S3, one host slot can be the chip's own USB port. Plug it into a computer and that slot types, clicks and controls media over the cable instead of Bluetooth. It is a host like any other: it is in the host bar and the cards' switcher, has its own Host Actions, style, layout and typing, and `switch_host` reaches it the same way.
+
+```yaml
+espidf_ble_keyboard:
+  hosts:
+    - slot: 3
+      name: Rack PC
+      usb: all        # keyboard, mouse or all
+```
+
+* **`usb:` picks what the computer sees.**
+  * `keyboard`: a keyboard with media keys and power/sleep. The media remote works with it: its D-pad, Home, Back, volume and playback keys are media keys, and OK, the digits and the channel and colour keys are keyboard keys.
+  * `mouse`: a mouse with a wheel, and the absolute pointer.
+  * `all`: both.
+
+  A key the port doesn't have is left out, and the log says so once. Changing `usb:` needs a reflash, and the computer then sees the keyboard unplugged and plugged in again.
+* **It works in a BIOS or UEFI setup screen**, which a Bluetooth keyboard never does: it is a standard boot keyboard and boot mouse.
+* **A key wakes a sleeping computer** that lets USB devices wake it; Windows does for keyboards. Keys pressed while it wakes wait up to 5 seconds, then are dropped.
+* **Switching to the slot drops the Bluetooth host**, as any switch does. Switching away lets go of anything held on the computer first.
+* **Caps, Num and Scroll Lock** come back from the computer as they do from a Bluetooth host.
+* **Which socket.** On a board with two USB sockets, such as the ESP32-S3-DevKitC-1, plug the one marked USB into the computer, and use the one marked UART for power, serial logs and flashing, with `hardware_uart: UART0` under `logger:`. On a board with only the native socket, that socket becomes the keyboard: flash it by OTA, or hold BOOT while plugging it in, and read the logs wirelessly.
+* **Give the board its own power.** Powered only by the computer, the whole keyboard switches off whenever the computer does, Bluetooth hosts included. On its own power, a pulled cable looks like a computer asleep unless [`usb_vbus_pin`](#configuration-variables) is set; with it, the slot reads unplugged.
+* **One slot can be the USB port.** It has no Bluetooth, so `passkey`, `appearance` and `advertise` don't apply to it, and pairing and Forget do nothing there. The host MAC sensor reads `USB`, and the RSSI sensor has no reading.
+* **The badge** on the web page reads **USB**, **USB asleep** or **USB unplugged**.
+* **It needs an ESP32-S3**, or an S31: the chips with a USB port, Wi-Fi and Bluetooth together. The S2 has no Bluetooth, the H4 no Wi-Fi and the P4 neither.
+* **It takes the place of ESPHome's own USB components** (`tinyusb`, `tinyusb_keyboard`, `usb_cdc_acm`), which can't share the port with it. Theirs hold one key at a time and have no mouse.
+
 ### Protecting a Bonded Host Slot
 
 Once a slot is bonded to a host, only that host can hold it. A different device that pairs while that slot is active is turned away: its bond is removed, it is disconnected, and the slot keeps its original host. To hand a slot to a different machine, forget it first.
@@ -1769,7 +1801,7 @@ The panel is a deliberate 16 characters wide, so it sits inside the 280px body a
 | `"once:[<time>:][<source>:]<action>"` | A step, or several in brackets, that runs only now and then: not again until `<time>` has passed, or an optional source has been switched on since — the OK that picks an app's profile, which it asks for only after a while or a restart of the TV. See [Running a step once in a while](#running-a-step-once-in-a-while). |
 | `"<key>=<number>"` | Run that key's [Host Action](#host-actions-per-host-overrides) with each `{value}` in it replaced by the number — `spare12=40`. What a [pot](#pots) with `set` sends. |
 | `"lcd:<text>"` | Write text to an [LCD panel](#lcd-panels)'s `@msg` line, so a key can name where it just took you — `consumer:0x0223 \| lcd:Netflix`. Up to 64 characters. |
-| `"ha_action:<domain>.<action>;<key>=<value>;…"` | Ask Home Assistant to run one of its own actions — e.g. an IR blaster's `remote.send_command`. Needs `ha_action: true` here and **Allow the device to perform Home Assistant actions** in HA. See [Calling Home Assistant Actions](#calling-home-assistant-actions). |
+| `"ha_action:<domain>.<action>;<key>=<value>;…"` | Ask Home Assistant to run one of its own actions — e.g. an IR blaster's `remote.send_command`. `ha_action:button.<name>` presses that button. Needs `ha_action: true` here and **Allow the device to perform Home Assistant actions** in HA. See [Calling Home Assistant Actions](#calling-home-assistant-actions). |
 
 ---
 
@@ -1971,6 +2003,7 @@ and **Allow the device to perform Home Assistant actions** in the device's ESPHo
 Syntax rules:
 
 * Records split on `;` — the first is the action name (`domain.action`), the rest are data pairs.
+* A script is an action of its own, so `ha_action:script.<name>` runs it. A button is not: `ha_action:button.<name>` and `ha_action:input_button.<name>` are short for `button.press;entity_id=button.<name>` and its `input_button` twin.
 * Pairs split at the **first** `=`, so values may contain `=`. Keys and values are trimmed of surrounding spaces; inner spaces survive.
 * `|` (the chain separator) and `;` cannot appear inside a value, and there is no escaping — the same limitation as every other action string.
 * It chains and alternates like any action: `alternate:consumer:0x30 || ha_action:remote.send_command;entity_id=remote.tv;command=power` sleeps over BLE one press and wakes over IR the next. One caveat: in a chain that runs on ESPHome's main loop — the YAML `run_action` action, or one of the keyboard's own YAML `button:` entities — `ha_action` steps are handed to HA at the **end** (`delay:` blocks the loop they queue on), so space out repeated IR commands there with the action's own data — `num_repeats`, `delay_secs`, `hold_secs` — not with `delay:` between two `ha_action` steps.

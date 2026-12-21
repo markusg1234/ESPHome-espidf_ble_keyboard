@@ -1,8 +1,8 @@
 # espidf_ble_keyboard with every feature switched on, for five hosts. Delete what you don't need.
 # Commented-out blocks need hardware or a second device: linked keyboards, battery, GPIO keys,
-# Wake-on-LAN, an IR LED and receiver, an IR blaster and the PC Helper. Macros, remote styles, on-connect
-# actions, Host Action names, screen keyboards, IR codes and the IRK settings are set on the web page,
-# not here — see the README.
+# Wake-on-LAN, an IR LED and receiver, an IR blaster, the PC Helper and an ESP32-S3's USB port.
+# Macros, remote styles, on-connect actions, Host Action names, screen keyboards, IR codes and the
+# IRK settings are set on the web page, not here — see the README.
 
 substitutions:
   device_name: bluetooth-keyboard
@@ -108,6 +108,7 @@ espidf_ble_keyboard:
       screen_height: 1600
       monitors:
         - { name: screen, x: 0, y: 0, width: 2560, height: 1600, primary: true }
+      # usb: all                 # ESP32-S3 only: this slot is the USB port, plugged in with a cable; keyboard, mouse or all
     - slot: 4                    # Galaxy Watch
       name: "Watch"
       layout: us

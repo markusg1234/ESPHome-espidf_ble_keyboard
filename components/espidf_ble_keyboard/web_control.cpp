@@ -337,6 +337,15 @@ __attribute__((noinline)) static void append_status_json(std::string &json, Espi
   // difference between waiting and going to the host's Bluetooth settings.
   json += ",\"advertising\":";
   json += kb->is_advertising() ? "true" : "false";
+#ifdef USE_BLE_KB_USB
+  // The USB port's PC, while it is the active host: what the badge says instead.
+  if (kb->active_host_slot() == kb->usb_slot()) {
+    static const char *const USB_STATES[] = {"off", "on", "asleep"};
+    json += ",\"usb\":\"";
+    json += USB_STATES[kb->usb_state() % 3];
+    json += "\"";
+  }
+#endif
   // Escaped like every other endpoint's strings. ESPHome restricts device
   // names, so this is consistency rather than a live bug — but a /status
   // that cannot be parsed takes the whole page down with it.
@@ -525,6 +534,9 @@ __attribute__((noinline)) static void append_hosts_json(std::string &json, Espid
     json += h.occupied ? "true" : "false";
     json += ",\"broadcast\":";
     json += kb->slot_broadcasts(i) ? "true" : "false";
+#ifdef USE_BLE_KB_USB
+    if (i == kb->usb_slot()) json += ",\"usb\":true";  // the USB port, not a radio
+#endif
     if (h.occupied) {
       char addr_str[18];
       format_bd_addr(h.addr, addr_str);
@@ -1770,6 +1782,9 @@ class BleKbWebHandler : public AsyncWebHandler {
       json += "},\"broadcast\":{";
       bool first_bcast = true;
       for (uint8_t s = 0; s < kb_->host_slots(); s++) {
+#ifdef USE_BLE_KB_USB
+        if (s == kb_->usb_slot()) continue;  // the USB port: no choice to restore elsewhere
+#endif
         if (kb_->slot_broadcasts(s)) continue;  // the norm; an absent slot restores as advertising
         if (!first_bcast) json += ",";
         first_bcast = false;
