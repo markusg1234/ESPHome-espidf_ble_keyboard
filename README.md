@@ -1,6 +1,6 @@
 # ESP32 BLE HID Keyboard & Remote for ESPHome
 
-This is a custom [ESPHome](https://esphome.io) component that turns an ESP32 into a Bluetooth Low Energy (BLE) HID keyboard and mouse that can switch between up to ten paired hosts. It serves its own web remote and ships Home Assistant dashboard cards. Any key on any host can also fire a Home Assistant action, such as an IR command, so one remote can mix Bluetooth keys and IR on the same page — and a host slot can have Bluetooth turned off entirely to be a pure IR remote, making it a universal remote as well. This component targets **ESP-IDF Bluedroid GATTS** (rather than NimBLE), chosen for the HID behavior and host compatibility validated in this project.
+This is a custom [ESPHome](https://esphome.io) component that turns an ESP32 into a Bluetooth Low Energy (BLE) HID keyboard and mouse that can switch between up to 10 paired hosts. It serves its own web remote and ships Home Assistant dashboard cards. Any key on any host can also fire a Home Assistant action, such as an IR command, so one remote can mix Bluetooth keys and IR on the same page — and a host slot can have Bluetooth turned off entirely to be a pure IR remote, making it a universal remote as well. This component targets **ESP-IDF Bluedroid GATTS** (rather than NimBLE), chosen for the HID behavior and host compatibility validated in this project.
 
 > **AI assistants:** before writing a remote style, a backup file or YAML for this project, read [llms.txt](https://raw.githubusercontent.com/markusg1234/ESPHome-espidf_ble_keyboard/main/llms.txt), which holds every format in one file. People: paste this repository's link, or that file's link, into your AI.
 
@@ -2799,7 +2799,7 @@ The panel draws the keys as you type them. **Open search** and **Use now** try t
 
 To use the same one on other hosts, tick them under **Copy this one to** and press Copy. It goes as saved, so Save edits first, and a host that already has a different screen keyboard of that name is asked about before it is replaced. Station and Open search go unchanged, so check them on each host: a spare key may do something else there.
 
-Then put the **`screen_search`** key (App search) on the remote: one key for every app. It picks the screen keyboard whose station was pressed last on that host, runs its Open search and starts the spelling. From then on text for that host is spelled instead of typed, whether it comes from the remote's typing box, the paste bar, a macro's `string:` or Home Assistant, and Backspace presses the app's own. A typing box's arrows are then the remote's own arrows, and its Enter is OK once they have moved the highlight — to pick a result, say; straight after typing it is ignored, as it would only press the last letter again. A typing box shows the screen keyboard's name while this is on; a press on the name stops it. It also stops on Back, Home, Exit, Power, another station, a host switch, an arrow that would leave the keys, and after ten minutes unused. On a host with no screen keyboard for the app, `screen_search` is the ordinary `search`.
+Then put the **`screen_search`** key (App search) on the remote: one key for every app. It picks the screen keyboard whose station was pressed last on that host, runs its Open search and starts the spelling. From then on text for that host is spelled instead of typed, whether it comes from the remote's typing box, the paste bar, a macro's `string:` or Home Assistant, and Backspace presses the app's own. A typing box's arrows are then the remote's own arrows, and its Enter is OK once they have moved the highlight — to pick a result, say; straight after typing it is ignored, as it would only press the last letter again. A typing box shows the screen keyboard's name while this is on; a press on the name stops it. It also stops on Back, Home, Exit, Power, another station, a host switch, an arrow that would leave the keys, and after 10 minutes unused. On a host with no screen keyboard for the app, `screen_search` is the ordinary `search`.
 
 To open one app's search from a key of its own instead, give that key the Host Action `screen_search:<name>` — for example a spare key mapped to `screen_search:station1`. Open search still goes through the Host Actions then, though a Host Action's own steps otherwise run without them. A spare mapped to plain `screen_search` is an App search key of your own: it picks by station as App search does, and isn't a station itself, so pressing it leaves the station on the app you opened. Both forms are in the action presets, under Screen Keyboards.
 
@@ -3077,7 +3077,7 @@ espidf_ble_keyboard:
   presence_scan: true
 ```
 
-and from then on it listens all the time: short passive scans, ten seconds at a time, listening
+and from then on it listens all the time: short passive scans, 10 seconds at a time, listening
 for about a tenth of it, while the Bluetooth stack checks each address it hears against the paired
 hosts' identity keys.
 
@@ -3442,7 +3442,7 @@ show_mac: true                            # optional, default true
 On the remote card, turning off **Show host switcher** in its settings (`show_host_switcher: false`) hides just the switcher: the card goes on following the active host, which `host_slots: 0` stops as well.
 
 **Or name the hosts you want.** A number is a count, so `4` is the first four. A string picks hosts
-out by the numbers the switcher shows, so a keyboard with ten paired machines can put three of them
+out by the numbers the switcher shows, so a keyboard with 10 paired machines can put three of them
 on the kitchen dashboard and the rest nowhere:
 
 ```yaml
@@ -3523,7 +3523,7 @@ A few things it does on your behalf, so the result is usable rather than literal
 | Consecutive typing merges into one `string:` step, however slowly you type | The keyboard sends one character per keypress, so typing `hello` would otherwise be five steps with delays wedged between the letters. Text keeps accumulating until you press something that isn't text |
 | A held button records once | Held buttons auto-repeat; you want the press, not each repeat |
 | Every press is separated by `delay:500`, or `delay:750` after OK and `delay:1000` after Home | Recording your own hesitation gives ragged values; one predictable number is easier to keep or edit. OK and Home get longer because they usually open something — a menu, an app, a TV's home screen — that needs a moment before the next press lands |
-| Consecutive scrolling accumulates into one step | Scrolling is one continuous gesture, not separate presses. Ten clicks of a 3-notch scroll record as `mouse_scroll:-30`, not ten steps eating 160 characters. Reversing direction starts a new step rather than cancelling out |
+| Consecutive scrolling accumulates into one step | Scrolling is one continuous gesture, not separate presses. 10 clicks of a 3-notch scroll record as `mouse_scroll:-30`, not 10 steps eating 160 characters. Reversing direction starts a new step rather than cancelling out |
 | Cursor movement is not recorded | Dragging the mouse pad streams position continuously and would fill the whole macro |
 
 So performing a monitor power-off — press HID Power, then press OK — records as
