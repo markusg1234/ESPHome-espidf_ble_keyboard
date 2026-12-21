@@ -4,7 +4,7 @@ All notable changes to this project are documented here. This project follows
 [semantic versioning](https://semver.org/); releases are tagged `vX.Y.Z` and the
 web control page shows the matching version badge.
 
-## Unreleased
+## v1.24.0 — 2026-12-21
 
 ### Added
 - **A guide for AI assistants**, `llms.txt`: the style, backup and YAML formats in one file an AI
@@ -24,7 +24,8 @@ web control page shows the matching version badge.
   `on_pair_refused`, on the main component.
 - **IR codes.** With an IR LED and receiver on the ESP32, the web page learns codes from your
   remotes or takes pasted ones, and `ir:<name>` sends them from any key, macro or Host Action.
-  The same hardware can also show up in Home Assistant as an infrared adapter.
+  The same hardware can also show up in Home Assistant as an infrared adapter. Not yet tested on
+  hardware: the parts are on their way.
 - **A PC Helper for Windows**, a tray app with nothing to install, tells the keyboard where the
   cursor really is, the monitor layout, the volume and the app in front. A move to an exact spot
   goes straight there and lands on it without calibrating, the Position Finder follows the real
