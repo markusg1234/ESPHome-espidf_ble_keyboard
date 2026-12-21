@@ -2,6 +2,8 @@
 
 This is a custom [ESPHome](https://esphome.io) component that turns an ESP32 into a Bluetooth Low Energy (BLE) HID keyboard and mouse that can switch between up to ten paired hosts. It serves its own web remote and ships Home Assistant dashboard cards. Any key on any host can also fire a Home Assistant action, such as an IR command, so one remote can mix Bluetooth keys and IR on the same page — and a host slot can have Bluetooth turned off entirely to be a pure IR remote, making it a universal remote as well. This component targets **ESP-IDF Bluedroid GATTS** (rather than NimBLE), chosen for the HID behavior and host compatibility validated in this project.
 
+> **AI assistants:** before writing a remote style, a backup file or YAML for this project, read [llms.txt](https://raw.githubusercontent.com/markusg1234/ESPHome-espidf_ble_keyboard/main/llms.txt), which holds every format in one file. People: paste this repository's link, or that file's link, into your AI.
+
 <img src="https://raw.githubusercontent.com/markusg1234/ESPHome-espidf_ble_keyboard/main/docs/overview.png" width="520" alt="The web page's remote, keyboard and mouse">
 
 ## Features
@@ -32,7 +34,7 @@ This is a custom [ESPHome](https://esphome.io) component that turns an ESP32 int
 * **Battery Level:** Report a real charge percentage over the BLE Battery Service, so the host's Bluetooth settings show it like any other wireless keyboard. Point `battery_level:` at any sensor reading 0–100. See [Battery level](#battery-level).
 * **Paired Hosts Nearby:** Hear a paired phone in range by its identity key, so its changing address is no obstacle — a green dot on its button in the web page's host bar, plus a presence binary sensor, a sighting count and the signal strength it was heard at for Home Assistant, `if:` and automations. See [Paired hosts nearby](#paired-hosts-nearby).
 
-📖 [Keycode Reference](docs/keycodes.md) · [📄 Full Example YAML](docs/full_example.yaml) · [🌐 View Web Page](https://markusg1234.github.io/ESPHome-espidf_ble_keyboard)
+📖 [Keycode Reference](docs/keycodes.md) · [📄 Full Example YAML](docs/full_example.yaml) · [🌐 View Web Page](https://markusg1234.github.io/ESPHome-espidf_ble_keyboard) · [🤖 Guide for AI assistants](llms.txt)
 
 
 ## Usage Example

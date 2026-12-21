@@ -7,6 +7,9 @@ web control page shows the matching version badge.
 ## Unreleased
 
 ### Added
+- **A guide for AI assistants**, `llms.txt`: the style, backup and YAML formats in one file an AI
+  reads whole, so it can write or edit a remote style, a backup or a config. The README's first
+  lines point AI assistants to it, so the repository's link is enough.
 - **Screen keyboards with a bar that remembers**: a fourth choice for moving off a wide key, for apps
   whose Space, Delete and Clear sit in a bar along the bottom that goes back up to where the
   highlight came down.

@@ -1,0 +1,617 @@
+# espidf_ble_keyboard: guide for AI assistants
+
+> A one-file reference for writing this project's **remote styles** (JSON), **backup files** (JSON) and **ESPHome YAML**. It is written for language models and is complete for those three tasks. The README holds everything else (see "Reading further" at the end).
+
+- Repository: https://github.com/markusg1234/ESPHome-espidf_ble_keyboard
+- This file, raw: https://raw.githubusercontent.com/markusg1234/ESPHome-espidf_ble_keyboard/main/llms.txt
+
+## 1. What the project is
+
+An ESPHome external component (`espidf_ble_keyboard`, ESP-IDF framework, Bluedroid) that turns an ESP32 into a Bluetooth LE keyboard, mouse and media remote.
+
+- It pairs with up to 10 hosts (PCs, phones, TVs, set-top boxes, monitors) and switches between them.
+- It serves its own web page at `http://<device>/ble_keyboard`, with a remote, keyboard, mouse, macros and per-host settings. Three Home Assistant dashboard cards draw the same controls.
+- Any key can run a chain of actions: HID keys, media keys, mouse, text, macros, timers, Home Assistant actions, IR codes, other ESPHome buttons.
+
+## 2. Where each setting lives, and how the user applies what you write
+
+| What | Lives in | How the user applies it |
+|---|---|---|
+| Firmware config: hosts, passkeys, sensors, sources, YAML buttons, per-host YAML `actions:` | ESPHome YAML | Edit the device's YAML in ESPHome and install (flash) |
+| Remote styles (custom, up to 8) | Device storage (NVS) | Web page → Host Actions card → **Remote Style** → paste into the JSON box → **Import**. Import adds a new id or replaces the same id. It takes one style object or a list of them (an "Export all" list), and nothing else is touched |
+| Which style each host uses | Device storage | Remote Style stepper/dropdown, or `remote_styles` in a backup |
+| Macros, Host Actions (per-host overrides) and their names, on-connect actions, typing settings, hidden/repeat/hold key lists, screen keyboards, button icons, IR codes, mouse calibration, host slot addresses | Device storage | Their panels on the web page, or **Restore** of a backup file |
+| A style on the Home Assistant remote card | Card YAML `remote_style_json` | Paste a style (or Export all list) there and set `remote_style: custom` or `auto` |
+
+**Restore replaces everything.** A backup file is applied section by section, and a section or slot missing from the file is cleared or reset on the device. To add one thing, edit the user's own exported backup. To add or change styles alone, give them a style for **Import** instead of a backup.
+
+## 3. Rules for your answer
+
+1. Ask for the user's current style JSON (Remote Style → **Export**, or **Export all**) or backup file when they want an edit. Change only what they asked for and keep the rest byte-for-byte.
+2. Give the result in one fenced code block: `json` for styles and backups, `yaml` for YAML. Say which button or box it goes into (section 2).
+3. Check every limit in section 4.9. Import refuses an unknown key name, token, setting or section kind outright. It does not ignore them.
+4. Never use a built-in style id (`default`, `style1` … `style6`) as a custom `id`.
+5. For an app or a function with no standard key, use a spare key (`spare1` … `spare32`) with a label in the style, plus a Host Action for that spare on the host (section 7). Spares send nothing until a host gives them an action. A style cannot carry Host Actions, so list them after the style. They go in the Host Actions card on the web page, under the host's `actions:` in YAML, or in a backup's `overrides`.
+6. Do not invent HID codes. Use the named actions in section 6, or take codes from `docs/keycodes.md` (section 11).
+7. Colours: either set every theme colour or none. Any colour left out follows the page's light/dark toggle and can clash with the rest.
+
+## 4. Remote style JSON
+
+### 4.1 Top level
+
+```
+{
+  "id": "lounge",            // required: 1-15 chars of a-z 0-9 _, not a built-in id
+  "name": "Lounge box",      // required: 1-24 chars, shown in the style list
+  "keyboard": "uk",          // optional: layout of the keys the "keyboard" key opens: us, uk, de, be
+  "theme": { … },            // optional: section 4.8
+  "sections": [ … ],         // required, non-empty: drawn top to bottom
+  "groups": { … },           // optional: section 4.7
+  "icons": { … }             // optional: logos carried with the style (section 5); Export adds them
+}
+```
+
+Each entry in `sections` is an array whose first element is its kind (section 4.4).
+
+### 4.2 Keys
+
+A key appears in a section in one of three forms:
+
+- `"mute"`: the action name alone. The face shows its built-in icon or text.
+- `["spare1", "Movies"]`: action plus label (0-16 chars). The label replaces the face, and the tooltip still names the action. `""` keeps the icon.
+- `["spare1", "Movies", "lg squircle icon:movies"]`: action, label, then space-separated tokens (section 4.3).
+
+**Valid key names (anything else is refused):**
+
+- Power and navigation: `remote_power`, `search`, `screen_search`, `info`, `mute`, `do_not_disturb`, `home`, `back`
+- D-pad: `up`, `left`, `ok`, `right`, `down`
+- Volume and channel: `volume_up`, `volume_down`, `channel_up`, `channel_down`, `brightness_up`, `brightness_down`
+- Transport: `prev_track`, `rewind`, `play_pause`, `play`, `pause`, `stop`, `fast_forward`, `next_track`, `record`
+- Colour keys (F1-F4): `color_red`, `color_green`, `color_yellow`, `color_blue`
+- App launch keys: `app_explorer`, `app_browser`, `app_email`, `app_calc`
+- TV keys: `menu`, `exit`, `guide`, `voice`, `captions`, `tv`
+- Keypad: `num0` `num1` `num2` `num3` `num4` `num5` `num6` `num7` `num8` `num9`, `backspace`
+- Spares: `spare1` through `spare32`, which send nothing until a host gives them a Host Action
+- Host stepping: `prev_host`, `next_host`, `last_host`
+- Linked keyboards (web page only): `next_keyboard`, `prev_host_all`, `next_host_all`
+- Panels that open under the remote: `keyboard` (on-screen keys), `typing` (a box the phone's own keyboard types into), `touchpad`
+- `group:<name>` opens one of the style's groups (section 4.7). The group must exist.
+- `host:<slot>` (`host:0` … `host:9`) switches to that host. It shows the host's name and lights while that host is active.
+
+`screen_search` (shown as "App search") opens the search of the app last opened on that host and spells typed text on the app's own on-screen letters, using a screen keyboard set up under Host Actions.
+
+### 4.3 Key tokens (third element)
+
+| Token | Effect |
+|---|---|
+| `#rrggbb` | the key's own colour (`#rgb` to `#rrggbbaa` accepted) |
+| `light` | inverted key: light face, dark glyph |
+| `sm` / `md` / `lg` / `xl` | 36 / 42 / 56 / 64 px instead of 48 |
+| `s:<px>` | own size 24-160, width and height (`s:50`); with `h:` it sets the width alone |
+| `h:<px>` | height 24-160; with `fill` makes rectangles |
+| `wide` | auto-width pill |
+| `sq` | square-ish corners |
+| `squircle` | app-tile shape, usually with a size: `lg squircle` |
+| `fill` | share the row's width equally with the other `fill` keys in it |
+| `ih:<px>` | icon height 8-160 |
+| `ts:<px>` | label text size 6-60 |
+| `lit:<source>` / `lit:<source>:#hex` | light the key while that source reads `on` (a `sources:` key from the YAML). It uses theme `lit_bg`/`lit_fg`, or the given colour |
+| `icon:<name>` | an imported logo (section 5) or a built-in icon id. The label shows if the icon is missing |
+
+Built-in icon ids for `icon:`: power search info mute dnd home back up left right down plus minus prev rew play pause stop ff next rec menu exit guide mic cc tv bspace bright_up bright_dn host_prev host_next host_last kb_next all_prev all_next kb_show text_in pad_show grp_show search_app
+
+### 4.4 Section kinds
+
+A settings object, where a kind takes one, always comes right after the kind name. Every setting is optional unless stated. Pixel values are whole numbers.
+
+| Kind | Form and settings |
+|---|---|
+| `row` | `["row", key, …]`: a centred row of round keys. `"\|"` inserts a stretching gap (row and grid only), e.g. power pushed to the left: `["row","remote_power","\|","search","mute"]` |
+| `dpad` | `["dpad"]` (no settings needed, as with `["ring"]` and `["cross"]`), or exactly five keys `["dpad","up","left","ok","right","down"]` (up, left, centre, right, down) |
+| `ring` | Circular nav ring with a centre key, same five optional keys. `{"size":120-320 (168), "center":40-200 (84), "radius":0-160}`. The centre must be ≤ size − 80. `radius` squares off its corners |
+| `cross` | Plus-shaped d-pad, same five optional keys. `{"size":72-320 (150), "center":16-200}`. The centre must be ≤ 2 × (floor(size/3) − 10) |
+| `strip` | `["strip", ["Vol","volume_up","volume_down"], ["Ch","channel_up","channel_down"]]`: labelled vertical columns. A label is up to 8 chars, `""` for none |
+| `rocker` | One-piece rocker keys: `["rocker", ["Vol","volume_up","volume_down"], ["","mute"], ["Ch","channel_up","channel_down"]]`. Each group has 3 entries (label, up, down), or 2 for a single key at rocker height. Optional first `{"width":24-160, "h":24-160, "horizontal":true}`. Horizontal lays them across, − VOL + |
+| `media` | `["media", key, …]`: smaller transport-sized keys |
+| `apps` | `["apps", key, …]`: wide pill keys |
+| `grid` | `["grid", {"cols":1-8 (2), "h":24-160, "opts":"tokens for every key"}, key, …]`: equal rectangles in columns. `"\|"` leaves a cell empty. At least one key |
+| `lcd` | A status screen (section 4.5) |
+| `pot` | A dial (section 4.6) |
+| `slider` | A slider (section 4.6) |
+| `side` | `["side", {"gap":0-200 (12)}, section, section, …]`: two or more sections side by side, e.g. a pot between two strips. No `-` and no `side` inside |
+| `-` | `["-"]`: a horizontal divider |
+
+### 4.5 LCD panels
+
+```
+["lcd", {"cols":16, "rows":2, "fg":"#7fd4ff", "bg":"#0e1014", "label":"#5a6b78", "border":"#303341"},
+        ["Room", "temp"], ["", "@host", "centre"], ["", "@state", "sm right"]]
+```
+
+- **Settings:**
+  - `cols` 4-40: the width in characters, with an ellipsis past it.
+  - `rows` 1-8: a fixed height, and also the line limit.
+  - Colours `fg`, `bg`, `label` and `border` (#hex) override the theme's `lcd_*` keys.
+- **Lines:** `["Label", "value"]` or `["Label", "value", "tokens"]`. Up to 8 lines, or up to `rows`.
+  - The label is 0-16 chars.
+  - A value of `""` makes the line a title.
+- **Values:**
+  - `@host` (active host's name), `@slot` (0-based), `@mac`, `@state` (Paired/Connected/Disconnected) and `@rssi` need no setup.
+  - So do `@battery`, `@layout` and `@last` (last key pressed, by its label).
+  - So do `@station` (last spare pressed, per host), `@keys` (text being spelled on a screen keyboard), `@msg` (set by the `lcd:<text>` action) and `@timer` (time left on the soonest `after:` timer: `29 min`, then seconds in the last minute).
+  - These four start blank and show `--` until set.
+  - Anything else is a `sources:` key from the YAML (1-16 chars, a-z 0-9 _). The device formats it with unit and decimals. An unknown key shows `--`.
+- **Line tokens:**
+  - `sm`/`lg`/`xl` (11/18/24 px) and `left`/`centre`/`center`/`right`.
+  - `#hex`: the value's colour.
+  - `colour:10=#ff3b30,49=#ffb000,#30d158`: colour by reading, with up to 8 ascending `number=#hex` steps and an optional lone colour last for above them.
+  - `colour:<sourcekey>`: a colour held by a source. `color:` is accepted too.
+  - `match`: the label drawn like the value.
+
+### 4.6 Pots and sliders
+
+A **pot** is a dial: `["pot", {settings}, turnUp, turnDown, middleKey]`. `["pot"]` alone is `volume_up`, `volume_down` and `mute`.
+
+- **Actions:** list 2 or 3 actions, or none. Turn actions are bare names or `["action","Label"]`, with no tokens, and cannot be `group:`/`host:` keys.
+- **Settings:**
+  - `size` 32-320 (150).
+  - `center` 16-280 (half the size, and ≤ size − 16).
+  - `step` 10-90 degrees (30).
+  - `show`: a reading written as text in the middle, named like an LCD value.
+  - `label`: up to 16 chars. `label_at`: `"top"`/`"bottom"`, which needs a label.
+  - `marks`: true/false.
+  - `level`: a reading that sets the pointer's position, named like an LCD value. The same key can be given to both `show` and `level`.
+  - `min`/`max`: numbers, 0/100 by default, max > min.
+  - `sweep` 90-360 (270).
+  - `inc`: > 0, how much one step moves the level.
+  - `analogue`: true/false (`analog` also accepted).
+  - `set`: a key name, normally a spare, whose Host Action takes `{value}`.
+  - `fill`: #hex.
+  - `min`, `max`, `sweep`, `inc`, `analogue` and `fill` need `level` or `set`.
+- **With `set`:** the pot sends `spare12=40` once, which runs spare12's Host Action with `{value}` replaced by 40. It may list one action at most, the middle key.
+  - Example Host Action: `ha_action:light.turn_on;entity_id=light.lamp;brightness_pct={value}`.
+
+A **slider** is `["slider", {settings}, up, down, extraKey]`.
+
+- **Required:** it needs `set` or `level`.
+- **Actions:** without `set` it takes 2 or 3 actions (default `volume_up`/`volume_down`). With `set` it takes 1 at most, a key tapped on the thumb.
+- **Settings:**
+  - `set`, `level`, `show`, `label`, `label_at`, `marks`, `min`, `max`, `inc` and `fill`, as on the pot.
+  - `horizontal`/`vertical`: true/false.
+  - `length` 30-480 (160), `width` 10-120 (28), `thumb` 8-120.
+  - `thumb_shape`: `"round"`/`"line"`.
+
+### 4.7 Groups
+
+Keys used now and then wait behind one key: `["group:apps","Apps"]`.
+
+```
+"groups": {
+  "apps": {"sections": [["grid", {"cols":3}, ["spare1","Movies"], ["spare2","Music"], ["spare3","News"]]]},
+  "num":  {"stay": true, "sections": [["grid", {"cols":3}, "num1","num2","num3","num4","num5","num6","num7","num8","num9","|","num0","backspace"]]}
+}
+```
+
+- **Names:** 1-15 chars of a-z 0-9 _, starting with a letter or digit. Up to 16 groups.
+- **Allowed keys:** only `sections` (required, non-empty), `stay`, `full`, `host`, `open` and `close`.
+  - `stay: true` keeps the group open for several presses.
+  - `full: true` makes it cover the whole remote.
+  - `host: 0-9` switches to that host while the group is open, and back when it shuts.
+  - `open` and `close` name a key (e.g. `"spare12"`) whose Host Action runs as the group opens or shuts.
+- **Restrictions:** a group cannot hold another `group:` key. Groups count toward the 4000 characters.
+
+### 4.8 Theme
+
+Every value is a string, used as CSS. Keys not listed here are ignored.
+
+- **Colours:** `bg`, `border`, `btn_bg`, `btn_fg`, `btn_border`, `ok_bg`, `ok_fg` (centre key), `ring_bg`, `ring_fg`, `light_bg`, `light_fg`, `label`, `divider`
+  - LCD: `lcd_bg`, `lcd_fg`, `lcd_label`, `lcd_border`
+  - `lit:` keys and host keys: `lit_bg`, `lit_fg`
+  - Pot and slider track: `level`
+- **Geometry:** `pad` (e.g. `"22px 12px"`), `maxw` (body width, e.g. `"260px"`), `radius` (full CSS grammar, including the `/` two-axis form), `btn_radius`, `shadow`, `clip` (only a `polygon(…)`), `zoom` (whole remote scale, e.g. `"1.25"`), `lcd_radius`, `label_size` (e.g. `"12px"`).
+- **Allowed and refused:** `bg` and `btn_bg` take gradients (`"linear-gradient(180deg,#2b2b33,#141418)"`). `url(`, `image-set(` and backslashes are refused anywhere.
+
+### 4.9 Limits, and what Import refuses
+
+- **Style id:** 1-15 chars of `[a-z0-9_]`, never `default` or `style1`…`style6`.
+- **Name:** 1-24 chars.
+- **Size:** at most **4000 characters**, measured as the compact JSON of `{id, name, keyboard, theme, sections, groups}`. Carried icons are not counted. The device holds **8** custom styles.
+- **Key labels:** 0-16 chars. Strip and rocker group labels: 0-8. LCD and pot labels: 0-16.
+- **Refused outright:** unknown key names, tokens, section kinds and settings; values out of range; a `group:` key naming no group.
+- **Repaired on paste:** the web page fixes simple JSON slips such as curly quotes or a missing comma, and says what it assumed.
+
+### 4.10 Examples
+
+A slab with a nav ring, rockers, a status screen and eight app tiles on spares. The screen needs nothing configured.
+
+```json
+{"id":"media_lcd","name":"Media box + screen",
+ "theme":{"bg":"#17181d","border":"#2a2c33","radius":"34px","pad":"22px 12px","maxw":"280px",
+  "btn_bg":"#232630","btn_fg":"#e8e8ec","btn_border":"#303341","ring_bg":"#232630","ring_fg":"#e8e8ec",
+  "ok_bg":"#454a5c","ok_fg":"#ffffff","label":"#8a8d99","divider":"#303341"},
+ "sections":[
+  ["row","remote_power","|","search","mute"],
+  ["ring"],
+  ["row","back","home","menu"],
+  ["media","rewind","play_pause","fast_forward"],
+  ["rocker",["Vol","volume_up","volume_down"],["Ch","channel_up","channel_down"]],
+  ["-"],
+  ["lcd",{"cols":16,"rows":2,"fg":"#7fd4ff","bg":"#0e1014","label":"#5a6b78","border":"#303341"},
+   ["","@host","centre"],["","@state","sm centre"]],
+  ["apps",["spare1","Movies","icon:movies lg squircle"],["spare2","Series","icon:series lg squircle"],
+   ["spare3","Music","icon:music lg squircle"],["spare4","Kids","icon:kids lg squircle"]],
+  ["apps",["spare5","News","icon:news lg squircle"],["spare6","Sport","icon:sport lg squircle"],
+   ["spare7","Radio","icon:radio lg squircle"],["spare8","TV","icon:tv lg squircle"]]]}
+```
+
+A light-bulb dimmer and a TV volume dial side by side, a host picker group and a number pad group:
+
+```json
+{"id":"living","name":"Living room",
+ "theme":{"bg":"#101418","border":"#263040","btn_bg":"#1c232c","btn_fg":"#e6edf3","btn_border":"#2c3644",
+  "ok_bg":"#2f6fde","ok_fg":"#ffffff","ring_bg":"#1c232c","ring_fg":"#e6edf3","light_bg":"#e6edf3",
+  "light_fg":"#101418","label":"#8b98a8","divider":"#263040","lit_bg":"#2e7d32","lit_fg":"#ffffff",
+  "level":"#43a047","maxw":"260px","radius":"28px"},
+ "sections":[
+  ["row",["remote_power","","lit:tv_on"],"|",["group:hosts","Hosts"],["group:num","123"]],
+  ["ring",{"size":180,"center":80}],
+  ["row","back","home","menu"],
+  ["side",["slider",{"set":"spare12","label":"Lamp","max":100,"inc":5}],
+          ["pot",{"level":"tv_volume","inc":1,"label":"Volume","size":120},"volume_up","volume_down","mute"]]],
+ "groups":{
+  "hosts":{"sections":[["row","host:0","host:1",["host:2","Laptop"]]]},
+  "num":{"stay":true,"sections":[["grid",{"cols":3},"num1","num2","num3","num4","num5","num6","num7","num8","num9","|","num0","backspace"]]}}}
+```
+
+That example expects `sources:` keys `tv_on` (a binary_sensor) and `tv_volume` in the YAML. It also expects a Host Action `spare12 → ha_action:light.turn_on;entity_id=light.lamp;brightness_pct={value}`, and `ha_action: true` in the YAML.
+
+An Export all list is a JSON array of style objects: `[{"id":"a",…},{"id":"b",…}]`.
+
+## 5. Icons (logos on keys)
+
+Users import an SVG on the web page (Host Actions → Button Icons). The page converts it to this record, which is also how a style carries icons in `"icons"` and how a backup stores them:
+
+```
+{"vb": "0 0 24 24", "p": [{"d": "M4 4h16v16H4z", "f": "#e53935"}, {"d": "M8 8h8v8H8z", "f": "none", "s": "#ffffff", "w": 2}]}
+```
+
+- **`vb`:** the viewBox, four numbers.
+- **`p`:** 1-256 paths. Path fields:
+  - `d`: path commands and numbers only.
+  - `f` fill and `s` stroke: `#hex`, `none` or `currentColor`. With no fill, the shape draws in the key's text colour.
+  - `w`: stroke width 0-10000.
+  - `o`: opacity 0-1.
+  - `r`: `1` = evenodd.
+  - `t`: a transform, only `matrix`/`translate`/`scale`/`rotate`/`skewX`/`skewY` with numbers.
+  - `c`: cap, `round`/`square`.
+  - `j`: join, `round`/`bevel`.
+- **Names:** 1-15 chars of a-z 0-9 _, not a built-in icon id.
+- **Limits:** up to 16 icons, each at most 4200 chars as compact JSON.
+- **Simple glyphs:** you may write one yourself as a path. For real logos, tell the user to import the brand's SVG file themselves.
+
+## 6. Action strings
+
+These are used in macros, Host Actions, on-connect actions, YAML `button` `action:`, `espidf_ble_keyboard.run_action`, the Home Assistant `run_action` service and the REST `press` endpoint.
+
+- `|` separates steps: `home | delay:500 | down | ok`.
+- `||` separates branches in `alternate:` and `if:`.
+- Text that is not an action name is typed. `\n` is Enter. `string:<text>` types text explicitly inside a chain.
+
+**Keys**
+- `combo:<mod>:<key>`: modifier and HID keycode in hex. Modifiers: 0x01 Ctrl, 0x02 Shift, 0x04 Alt, 0x08 Win/GUI, 0x10 RCtrl, 0x20 RShift, 0x40 AltGr, 0x80 RGUI. Add them together for several. Examples: `combo:0x08:0x15` is Win+R, `combo:0x00:0x28` is Enter.
+- `consumer:<usage hex>`, e.g. `consumer:0x00E9` (volume up).
+- Named keys, each from section 4.2: `remote_power` (consumer Power 0x30), `power`, `sleep`, `hibernate`, `restart`, `shutdown`, `ctrl_alt_del`, the media, d-pad, TV, colour, app and `num0`…`num9` names, `backspace`, `caps_lock`, `caps_lock:on`/`:off`/`:toggle`.
+  - `ok` sends Enter.
+  - `channel_up`/`channel_down` send Page Up/Down.
+  - `spare1`…`spare32` send nothing.
+
+**Hold and release**
+- `key_hold:<mod>:<key>`, `consumer_hold:<usage>` and `hold:<action>` hold a key down.
+- `release` (or `key_release`) lets everything go.
+- `left_click_hold`, `right_click_hold`, `middle_click_hold` and `mouse_hold:<mask>` hold mouse buttons. `mouse_release` lets them go.
+
+**Mouse**
+- Clicks: `left_click`, `right_click`, `middle_click`, `mouse_click:<mask>` (1 left, 2 right, 4 middle).
+- Relative: `mouse_move:<x>:<y>` (−127…127), `mouse_scroll:<n>`.
+- Absolute: `mouse_abs:<x%>:<y%>`, `mouse_abs_px:<x>:<y>`, `mouse_abs_mon:<idx>:<x%>:<y%>`, `mouse_abs_save`, `mouse_abs_restore`.
+- `mouse_goto:<x>:<y>`: Windows virtual-desktop pixels.
+- `pc_click:<x>:<y>[:look|:<app>]`: needs the PC Helper.
+
+**Flow**
+- `delay:<ms>` (max 10000).
+- `wait:connected[:<ms>]`.
+- `repeat:<n>:<action>` (max 1000).
+- `macro:<name>`: runs a stored macro, by name.
+- `alternate:<a> || <b> || …`: one branch per press, in turn.
+- `if:<source>: <when on> || <when off>`.
+  - Sources are `sources:` keys, `pc_mute`, and `pc_app=<name>[,<name>]`.
+  - Nothing runs until the source has a state.
+- `once:[<time>:][<source>:]<action or (a | b)>`: runs only when due, e.g. `once:20h:(delay:750 | ok)`.
+- `after:[<name>:]<time>:<action>`, `after:<name>:cancel`, `after:cancel`.
+  - Time is seconds or `90s`, `30m`, `2h` or `1h30m`, up to 24 days.
+  - The name is optional. Setting a named timer again replaces it, which suits a sleep timer: `after:sleep:30m:remote_power`.
+- `again:[<name>:]<time>`: re-runs the macro this step is in.
+- `stop:<macro name>`, `stop:all`.
+
+**Hosts**
+- `switch_host:<0-9>`, `switch_host:next`, `switch_host:prev`, `switch_host:back`.
+- `host_action:<slot>:<name>`: runs another host's Host Action without switching.
+- `forget_host:<slot>`.
+- `advertise:[<slot>:]on|off|toggle`.
+- `peer:<name>:<action>` and `to:<name>:<action>`: for linked keyboards.
+
+**Other**
+- `press_button:<object_id>`: presses another ESPHome button.
+- `ha_action:<domain>.<action>;<key>=<value>;…`: needs `ha_action: true`.
+- `ir:<name>[:<times>[:<gap ms>]]`.
+- `lcd:<text>`: up to 64 chars, shown on `@msg` lines.
+- `<key>=<number>`: runs that key's Host Action with `{value}` replaced.
+- `screen_search`, `screen_search:<name>`, `screen_keys:<name>`, `screen_keys:off`.
+- `send_custom_text[:N]`.
+
+**Limits**
+- Macros: 32 of them, names 1-31 chars, unique, without `|`.
+- An action is at most 1,000 chars, and all macros together at most 9,216.
+- Macros may call each other up to 4 deep.
+
+## 7. Host Actions (per-host overrides)
+
+A Host Action makes a named key do something else on one host: `record` → `combo:0x0C:0x15` on a PC, `ok` → `consumer:0x0041` on a set-top box, `spare1` → `consumer:0x0223 | lcd:Movies` on a TV.
+
+To run a Home Assistant script from a style key, put a spare in the style (`["spare9","Audio TV"]`) and give it the Host Action `spare9` → `ha_action:script.audio_tv` on each host that shows it. This needs `ha_action: true` in the YAML, plus HA's "Allow the device to perform Home Assistant actions".
+
+- **What can be overridden:** only named actions (those without `:`). Every key in section 4.2 except the `num` keys, `group:` and `host:`.
+- **Long press:** `<key>@long` (e.g. `back@long` → `home`) adds a second action on a half-second press.
+- **Order of precedence:** web-page override, then YAML `hosts: - actions:`, then built-in behaviour. A body runs with overrides off, so `record: "record"` is safe.
+- **Limits:**
+  - Names are 1-31 chars, with no `=`, `|` or whitespace.
+  - Actions are at most 255 chars.
+  - 48 per host, and 8000 chars across all hosts.
+  - A name shown for a Host Action (its label) is up to 31 chars.
+
+## 8. Backup file
+
+The **Backup** button saves the backup as `ble-kb-backup-<device>.json` and **Restore** applies it. Slots are host slot numbers as **string keys** (`"0"`…`"9"`). Every section is optional except `schema`.
+
+```json
+{
+  "schema": 1,
+  "device": "ESP32 BLE KB",
+  "layout": "us",
+  "macros": [{"name": "Movie night", "action": "switch_host:1 | wait:connected | spare1"}],
+  "overrides": {"1": {"spare1": "consumer:0x0223 | lcd:Movies", "ok": "consumer:0x0041", "back@long": "home"}},
+  "labels": {"1": {"spare1": "Movies"}},
+  "hidden": {"1": ["app_explorer", "app_browser", "app_email", "app_calc"]},
+  "repeat": {"1": {"delay": 400, "rate": 180, "buttons": ["up", "down", "left", "right", "volume_up", "volume_down"]}},
+  "hold": {"0": ["voice"]},
+  "remote_styles": {"1": "lounge"},
+  "broadcast": {"3": false},
+  "on_connect": {"1": "home"},
+  "typing": {"0": [40, "windows", "uk"]},
+  "goto_scale": {"0": {"x": 1.0, "y": 1.0}},
+  "hosts": [{"slot": 0, "addr": "AA:BB:CC:DD:EE:01", "type": 0, "bonded": true}],
+  "remote_templates": [{"index": 0, "tpl": "{\"id\":\"lounge\",\"name\":\"Lounge box\",\"theme\":{},\"sections\":[[\"row\",\"remote_power\",\"|\",\"search\",\"mute\"],[\"dpad\"],[\"row\",\"back\",\"home\"]]}"}],
+  "icons": {"movies": {"vb": "0 0 24 24", "p": [{"d": "M4 6h16v12H4z", "f": "#e53935"}]}},
+  "screen_keys": {"1": [{"name": "station1", "app": "spare1", "open": "left | delay:500 | up | ok | delay:1500", "rows": "_==<==\nabcdef\nghijkl\nmnopqr\nstuvwx\nyz1234\n567890", "start": "a", "gap": 250, "wide": 1, "stop": 1}]},
+  "ir": {"tv_power": "38000:9000,-4500,560,-560,560,-1690"},
+  "ui": {"blekb_theme": "dark"}
+}
+```
+
+| Key | Shape and meaning | On Restore |
+|---|---|---|
+| `schema` | `1`. Required, or the file is refused | — |
+| `device`, `layout` | The device name and active layout when saved. Informational only | not applied |
+| `macros` | `[{name, action}]` in order | all macros deleted, then these added |
+| `overrides` | `{slot: {name: action}}`: saved Host Actions. YAML ones are left out on purpose | every saved override on every slot cleared, then these set |
+| `labels` | `{slot: {name: label}}`: what the host calls its Host Actions | set with the overrides |
+| `hidden` | `{slot: [key names]}`: keys removed from the remote, up to 96 | every slot set; a missing slot shows every key |
+| `repeat` | `{slot: {delay 100-2000, rate 50-2000, buttons: [names]}}` | a missing slot goes back to defaults (d-pad, volume, channel, rewind and fast forward repeat; 400/180 ms) |
+| `hold` | `{slot: [names]}`: press-and-hold keys, up to 96. **A name must not be in both `hold` and `repeat` for the same slot** | cleared, then set |
+| `remote_styles` | `{slot: style id}`. A missing slot gets the full remote | every slot set |
+| `broadcast` | `{slot: false}`: slots that never advertise (remote-only pages) | a missing slot advertises |
+| `on_connect` | `{slot: action}`: runs when that host connects, up to 255 chars | a missing slot gets none |
+| `typing` | `{slot: [delayMs or 0, "fold"\|"windows"\|"linux"\|"", "us"\|"uk"\|"de"\|"be"\|""]}`. `0` and `""` mean the default | a missing slot gets the defaults |
+| `goto_scale` | `{slot: {x, y}}`: `mouse_goto` calibration | only listed slots written |
+| `hosts` | `[{slot, addr "XX:XX:XX:XX:XX:XX", type 0/1, bonded}]` | **only if the user confirms a second prompt.** Restores addresses only: pairing keys cannot be backed up, so a host whose bond is gone must pair again |
+| `remote_templates` | `[{index 0-7, tpl: "<style JSON as a string>"}]`: the custom styles | all 8 custom slots deleted, then these written |
+| `icons` | `{name: icon record}` (section 5) | all deleted, then these uploaded; an invalid one is skipped |
+| `screen_keys` | `{slot: [{name, app, open, rows, start, gap 50-2000, wide, stop}]}`, up to 6 per host. Details below | per slot: existing ones deleted, these saved |
+| `ir` | `{name: "<carrier Hz>:<mark µs>,-<space µs>,…"}` (raw timings), up to 32 | all deleted, then these uploaded |
+| `ui` | Browser preferences (`blekb_theme`, `blekb_zoom`, `blekb_sections`, `blekb_order`, …) as strings | written to this browser, then the page reloads |
+
+**Screen keyboard fields:**
+- `app`: the key that opens the app (e.g. `spare1`, or `spare3@long`). Empty means any app.
+- `open`: the action that reaches the app's search screen.
+- `rows`: the on-screen keys, one line per row and one character per key, with `\n` between rows.
+  - `_` is Space, `<` is Backspace, `=` widens the key before it, `#` is a key that is never pressed, `.` means no key there, and `\` escapes the character after it.
+  - A line `===` separates pages, and `~` is the key that turns to the next page.
+- `start`: the key highlighted first.
+- `wide`: how the highlight leaves a wide key going up or down. `0` = under its left end, `1` = its middle, `2` = the column it was come from, `3` = a bottom bar that remembers.
+- `stop`: `1` stops spelling after the first Space.
+
+**Restore is not atomic.** It replays the file step by step through the same endpoints the page uses. If a step fails it stops there, and re-running it from the same file finishes the job.
+
+## 9. ESPHome YAML
+
+A minimal working config. Replace the substitution values. For another chip change only `board:` (e.g. `esp32-c3-devkitm-1`, `esp32-c6-devkitm-1`). The `sdkconfig_options` stay the same on every chip.
+
+```yaml
+substitutions:
+  device_name: bluetooth-keyboard
+  friendly_name: "Bluetooth keyboard"
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      CONFIG_BT_ENABLED: y
+      CONFIG_BT_CONTROLLER_ENABLED: y
+      CONFIG_BT_BLUEDROID_ENABLED: y
+      CONFIG_BT_NIMBLE_ENABLED: n
+      CONFIG_BT_BLE_ENABLED: y
+      CONFIG_BT_GATTS_ENABLE: y
+      CONFIG_BT_BLE_42_FEATURES_SUPPORTED: y
+      CONFIG_BT_BLE_50_FEATURES_SUPPORTED: n
+      CONFIG_BT_BLE_42_ADV_EN: y
+      CONFIG_BT_BLE_42_SCAN_EN: y
+      CONFIG_BT_BLE_SMP_ENABLE: y
+      CONFIG_BT_ACL_CONNECTIONS: "4"
+
+logger:
+  level: INFO
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+
+external_components:
+  - source:
+      type: git
+      url: https://github.com/markusg1234/ESPHome-espidf_ble_keyboard.git
+      ref: main
+      path: components
+    components: [ espidf_ble_keyboard ]
+
+web_server:          # required by web_control
+  port: 80
+  # auth:            # recommended: anyone who reaches the page can type on the paired host
+  #   username: !secret web_username
+  #   password: !secret web_password
+
+espidf_ble_keyboard:
+  id: my_keyboard
+  device_name: "ESP32 BLE KB"
+  web_control: true        # the web page at http://<device>/ble_keyboard
+  api_services: true       # Home Assistant services the dashboard cards use
+  host_slots: 3
+  hosts:
+    - slot: 0
+      name: PC
+      passkey: 123456      # Windows: legacy passkey works; Android pairs without one
+      layout: uk
+      actions:
+        record: "combo:0x0C:0x15"
+    - slot: 1
+      name: TV
+    - slot: 2
+      name: Phone
+
+button:
+  - platform: espidf_ble_keyboard
+    keyboard_id: my_keyboard
+    name: "Win + R"
+    action: "combo:0x08:0x15"
+
+text_sensor:
+  - platform: espidf_ble_keyboard
+    keyboard_id: my_keyboard
+    type: remote_style       # lets the HA remote card follow each host's style
+    name: "Remote Style"
+```
+
+**`espidf_ble_keyboard:` options** (all optional except `id`)
+
+General:
+- `device_name` (≤29 chars, default "ESP32 BLE KB").
+- `host_slots` 1-10 (4).
+- `keyboard_layout` us/uk/de/be (us).
+- `key_delay_ms` 2-10000 (80).
+- `unicode_input` fold/windows/linux (fold).
+- `max_key_hold_ms` (0 = never auto-release).
+
+Pairing:
+- `passkey` 000000-999999.
+- `passkey_mode` legacy/secure_connections. Use secure_connections for iOS.
+
+Web page:
+- `web_control` (needs `web_server:`).
+- `web_host_check` (true), `web_allowed_hosts`, `web_allow_framing` (false).
+- `expose_buttons` (true): lists every ESPHome button on the page. `hide_buttons`: ids to keep off it.
+
+Home Assistant:
+- `api_services`: registers `run_action`, `run_macro`, `run_macro_name`, `send_string`, `send_key`, `send_consumer`, mouse services, `switch_host`, `forget_host` and `set_battery_level`, as `esphome.<device>_<service>`.
+- `ha_action`: allows `ha_action:` steps. It also needs HA's "Allow the device to perform Home Assistant actions".
+
+Sources:
+- `sources`: up to 8 entities for styles, `if:` and `lit:`. Each entry has exactly one of `sensor:`, `text_sensor:`, `text:` or `binary_sensor:` (by id).
+- Optional per entry: `key:` (1-16 chars of a-z 0-9 _, defaults to the id), and `unit:` and `decimals:` 0-6 for a sensor.
+
+Mouse:
+- `mouse_sensitivity`, `mouse_acceleration`, `mouse_max_speed`, `scroll_sensitivity`.
+- `screen_width`, `screen_height`.
+- `monitors`: a list of `{name, x, y, width, height, primary}`.
+- `mouse_goto_scale`, `mouse_goto_scale_x`, `mouse_goto_scale_y`.
+
+Hardware and extras:
+- `custom_text_id`: a list of `text` ids.
+- `battery_level`: a sensor id reading 0-100.
+- `presence_scan`: hears paired phones nearby.
+- `peers`: up to 4 linked keyboards, each `{name, url, username, password}`.
+- `pc_helper: {key: 16-64 chars, port: 6123}`.
+- IR: `ir_transmitter`, `ir_receiver` (remote_transmitter/remote_receiver ids), `ir_carrier_frequency` (38kHz).
+- `bluetooth_logs` warnings/errors/none, `release_classic_bt_memory` (true).
+
+`hosts:` entries:
+- `slot` 0-9 (required).
+- `name` 1-120 chars.
+- `passkey`, `passkey_mode`, `layout`, `key_delay_ms`, `unicode_input`.
+- `appearance`: keyboard/audio/number.
+- `advertise`: false makes a remote-only page with no host.
+- `monitors`, `screen_width`, `screen_height`.
+- `actions`: a `{name: action}` map of Host Actions, ≤255 chars each, up to 48.
+
+Triggers on the component:
+- `on_connect`, `on_disconnect`, `on_host_switch`, `on_pair_refused`.
+- `on_rssi_above` / `on_rssi_below` with `threshold:` −127…0.
+
+YAML actions: `espidf_ble_keyboard.run_action` (`id`, `action`), `.hold_action` (`action`), `.key_hold` (`modifier`, `key`), `.key_release`, `.set_battery_level` (`level`).
+
+**Platforms** (each takes `keyboard_id: my_keyboard`):
+- `button`: `action:` is an action string, or a mapping such as `{type: switch_host, slot: 1}`. Other types are combo, consumer, mouse_click, mouse_move, mouse_scroll, mouse_abs, mouse_abs_px, mouse_abs_mon, mouse_goto, forget_host and advertise.
+- `binary_sensor` `type`:
+  - `paired` (default): on while a host is connected and paired. With `slot:`, on only while that host is.
+  - `num_lock`, `caps_lock`, `scroll_lock`.
+  - `presence` (`slot:` required, optional `timeout:`; needs `presence_scan: true`).
+- `sensor` `type`:
+  - `rssi` (default, `update_interval` 10s), `active_host`.
+  - `presence_count`, `presence_rssi` (`slot:` required; need `presence_scan`).
+- `text_sensor` `type`, for the HA cards:
+  - `hidden_buttons` (default), `hold_buttons`, `repeat_buttons`, `remote_style`, `key_names`.
+  - `lcd` (LCD values for the card), `host_mac`.
+- `select` `type`: `active_host` (default), the hosts as a drop-down that switches.
+
+`docs/full_example.yaml` (section 11) switches on every feature at once and is the reference for anything not shown here.
+
+## 10. Home Assistant cards
+
+The cards are installed from the HA Marketplace (or HACS) using the repo link. They need `api_services: true` and use the device name with underscores.
+
+| Card | Main options |
+|---|---|
+| `type: custom:ble-remote-card` | `device`, `name`, `zoom` 0.25-3, `remote_style` (`auto`, `default`, `style1`…`style6`, `custom`), `remote_style_json` (a style or Export all list), `host_slots` (count or `'1-3, 5'`), `host_names`, `show_host_switcher`, `show_forget_host`, `show_numpad`, `show_apps`, `show_color`, `lcd_entities` (`{key: entity_id}`), `keyboard_layout`, `popout` (on_top/window/false), `peer_hosts` |
+| `type: custom:ble-keyboard-card` | `device`, `name`, `zoom`, `layout` us/uk/de/be, `show_fkeys`, `show_paste`, `host_slots`, `host_names`, `show_mac`, `show_forget_host` |
+| `type: custom:ble-mouse-card` | `device`, `name`, `zoom`, `sensitivity`, `mouse_acceleration`, `mouse_max_speed`, `scroll_sensitivity`, `tap_to_click`, `gestures`, `natural_scroll`, `host_slots`, `host_names`, `show_forget_host` |
+
+`remote_style: auto` follows each host's style through the `remote_style` text sensor. A custom style must also be pasted into `remote_style_json` for the card to draw it.
+
+## 11. Reading further
+
+- README (320 KB; search it by heading): https://raw.githubusercontent.com/markusg1234/ESPHome-espidf_ble_keyboard/main/README.md
+  - Useful headings: "Making your own" (styles), "Groups of keys", "LCD panels", "Pots", "Sliders", "Logos on buttons", "Action Types", "Action Reference", "Host Actions (Per-Host Overrides)", "Typing on an app's own keyboard", "Backup and restore", "REST API", "Configuration Variables", "Calling Home Assistant Actions", "IR Codes", "PC Helper", "Linking a second keyboard".
+- Every-feature YAML: https://raw.githubusercontent.com/markusg1234/ESPHome-espidf_ble_keyboard/main/docs/full_example.yaml
+- HID keycodes and consumer codes: https://raw.githubusercontent.com/markusg1234/ESPHome-espidf_ble_keyboard/main/docs/keycodes.md
+- The style checker the device page runs on Import (`validateTpl`) and the built-in styles: https://raw.githubusercontent.com/markusg1234/ESPHome-espidf_ble_keyboard/main/dist/remote-styles.js
