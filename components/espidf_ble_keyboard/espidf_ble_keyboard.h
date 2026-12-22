@@ -651,12 +651,12 @@ class EspidfBleKeyboard : public Component
   // Kept in NVS only, as icons are: the device never needs the bytes itself, so
   // a style is read when a page asks for the list and dropped once it is sent,
   // and the list goes out one style at a time rather than built in one block.
-  // That is what lets a style run to 4000 characters — a style with groups of
+  // That is what lets a style run to 5000 characters — a style with groups of
   // keys takes room — when eight of them held in RAM, at 1500 each, already
   // stood against the ~23 KB free-heap trough. What a read needs is one block
   // the size of the largest style.
   static const uint8_t MAX_CUSTOM_TEMPLATES = 8;
-  static const uint16_t MAX_TEMPLATE_LEN = 4000;
+  static const uint16_t MAX_TEMPLATE_LEN = 5000;
   /// Stored length of the style in slot `index`; 0 when that slot is free.
   uint16_t get_custom_template_size(uint8_t index) const;
   /// One style's JSON, straight from NVS. False = a free slot, or a read failure.

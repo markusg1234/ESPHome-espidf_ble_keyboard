@@ -3595,7 +3595,7 @@ const RMT_BUILTIN=[
 // RMT_CUSTOM_LOADED says whether the device has been asked yet, which is what
 // separates "this style hasn't arrived" from "this style is gone" — see the
 // unknown-id branch in applyTemplate.
-let RMT_CUSTOM=[],RMT_CUSTOM_MAX=8,RMT_CUSTOM_LEN=4000,RMT_CUSTOM_LOADED=false;
+let RMT_CUSTOM=[],RMT_CUSTOM_MAX=8,RMT_CUSTOM_LEN=5000,RMT_CUSTOM_LOADED=false;
 function allTemplates(){return RMT_BUILTIN.concat(RMT_CUSTOM)}
 function tplById(id){
   for(const t of allTemplates())if(t.id===id)return t;

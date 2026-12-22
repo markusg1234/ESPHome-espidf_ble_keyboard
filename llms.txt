@@ -198,7 +198,7 @@ Keys used now and then wait behind one key: `["group:apps","Apps"]`.
   - `full: true` makes it cover the whole remote.
   - `host: 0-9` switches to that host while the group is open, and back when it shuts.
   - `open` and `close` name a key (e.g. `"spare12"`) whose Host Action runs as the group opens or shuts.
-- **Restrictions:** a group cannot hold another `group:` key. Groups count toward the 4000 characters.
+- **Restrictions:** a group cannot hold another `group:` key. Groups count toward the 5000 characters.
 
 ### 4.8 Theme
 
@@ -215,7 +215,7 @@ Every value is a string, used as CSS. Keys not listed here are ignored.
 
 - **Style id:** 1-15 chars of `[a-z0-9_]`, never `default` or `style1`…`style6`.
 - **Name:** 1-24 chars.
-- **Size:** at most **4000 characters**, measured as the compact JSON of `{id, name, keyboard, theme, sections, groups}`. Carried icons are not counted. The device holds **8** custom styles.
+- **Size:** at most **5000 characters**, measured as the compact JSON of `{id, name, keyboard, theme, sections, groups}`. Carried icons are not counted. The device holds **8** custom styles.
 - **Key labels:** 0-16 chars. Strip and rocker group labels: 0-8. LCD and pot labels: 0-16.
 - **Refused outright:** unknown key names, tokens, section kinds and settings; values out of range; a `group:` key naming no group.
 - **Repaired on paste:** the web page fixes simple JSON slips such as curly quotes or a missing comma, and says what it assumed.

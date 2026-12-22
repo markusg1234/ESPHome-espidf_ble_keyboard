@@ -14,6 +14,10 @@ web control page shows the matching version badge.
   `ha_action:script.<name>` runs a script, instead of failing in Home Assistant.
 
 ### Changed
+- **A custom remote style can be 5,000 characters**, up from 4,000, for a remote with many groups of
+  keys. Long styles also take less memory to save and load than before. If you go back to older
+  firmware, a style over 4,000 is hidden until you update again, and saving a new style there can
+  replace it.
 - **The Keyboard card's text size is one Aa button** instead of a list: each tap goes to the next
   size and shows it for a moment, then back to auto. A size picked from the old list still applies.
 

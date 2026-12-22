@@ -2607,7 +2607,12 @@ uint16_t EspidfBleKeyboard::get_custom_template_size(uint8_t index) const {
 }
 
 bool EspidfBleKeyboard::read_custom_template(uint8_t index, std::string &out) const {
+    // Whatever `out` held goes back first. A string made to outgrow its block asks
+    // for twice as much, with the old one still held: reading one long style after
+    // another took up to 3x the largest, not the one block checked for beforehand
+    // (style_send_need).
     out.clear();
+    out.shrink_to_fit();
     if (index >= MAX_CUSTOM_TEMPLATES || custom_template_sizes_[index] == 0) return false;
     nvs_handle_t handle;
     if (nvs_open("espidf_ble_kb", NVS_READONLY, &handle) != ESP_OK) return false;
@@ -2642,11 +2647,21 @@ bool EspidfBleKeyboard::stage_chunk_(uint16_t seq, const std::string &data, uint
         staging_kind_ = kind;
     }
     if (kind != staging_kind_ || seq != tpl_next_seq_) return false;
-    if (tpl_staging_.size() + data.size() > cap) return false;
+    const size_t want = tpl_staging_.size() + data.size();
+    if (want > cap) return false;
     // Control characters would break the JSON this is handed back inside, and
     // the page only ever sends compacted JSON, which contains none.
     for (char c : data) {
         if ((unsigned char) c < 0x20) return false;
+    }
+    if (want > tpl_staging_.capacity()) {
+        // Doubled as it fills, but never past the cap, where appending would go on
+        // to a block of nearly twice that. In a new string, since reserve() on one
+        // that has grown doubles as well.
+        std::string grown;
+        grown.reserve(std::min<size_t>(cap, std::max(want, 2 * tpl_staging_.capacity())));
+        grown += tpl_staging_;
+        tpl_staging_.swap(grown);
     }
     tpl_staging_ += data;
     tpl_next_seq_++;
