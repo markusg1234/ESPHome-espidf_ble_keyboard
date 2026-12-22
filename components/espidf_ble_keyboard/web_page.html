@@ -236,6 +236,9 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 .sb-canvas>*:hover,.sb-glist>*:hover{outline:1px dashed var(--muted);outline-offset:3px}
 .sb-canvas>.sb-group:hover{outline:none}
 .sb-group{margin-top:14px;padding-top:8px;border-top:1px dashed var(--rb-divider,var(--border))}
+/* A group that opens as a panel is drawn as wide as that panel: its list takes the
+   panel's own rules, all but its frame and its place over the remote. */
+.sb-group .sb-gpop{position:static;margin:0 auto;padding:0 8px;border-width:0 1px;border-color:transparent;background:none;box-shadow:none}
 .sb-ghead{font-size:11px;font-weight:600;color:var(--rb-label,var(--muted));margin:0 0 8px}
 .sb-ghead:hover{text-decoration:underline}
 .sb-canvas .sb-on{outline:2px dashed var(--accent);outline-offset:3px}
@@ -436,9 +439,6 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 .rmt-popping:not(.rmt-popfull):not(.rmt-poppin)::after{content:"";position:absolute;top:0;right:0;bottom:0;left:0;z-index:2;background:rgba(0,0,0,.35);border-radius:inherit}
 .rmt-pop{position:absolute;z-index:3;width:max-content;max-width:calc(100% - 28px);padding:8px;border:1px solid var(--rb-btn-border,var(--border));border-radius:16px;background:var(--rb-bg,var(--card));box-shadow:0 8px 28px rgba(0,0,0,.5)}
 .rmt-pop[hidden]{display:none}
-/* A panel is only as wide as its keys, which a grid's would shrink to their
-   labels: a key's width at the least. */
-.rmt-pop:not(.full) .rmt-grid .rmt-btn{min-width:48px}
 .rmt-pop-x{position:absolute;top:-12px;right:-12px;width:30px;height:30px;padding:0;border:1px solid var(--rb-btn-border,var(--border));border-radius:50%;background:var(--rb-btn-bg,var(--bg));color:var(--rb-btn-fg,var(--fg));font:inherit;font-size:20px;line-height:1;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.4)}
 /* A finger's worth to hit, more than it shows. */
 .rmt-pop-x::before{content:"";position:absolute;top:-8px;right:-8px;bottom:-8px;left:-8px;border-radius:50%}
@@ -470,7 +470,7 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
    take a rectangle's corners unless the style says otherwise — before the
    shape tokens below, so sq, wide and squircle on a key still win. */
 .rmt-grid{display:grid;gap:8px}
-.rmt-grid .rmt-btn{border-radius:var(--rb-btn-radius,10px)}
+.rmt-grid .rmt-btn{border-radius:var(--rb-btn-radius,var(--rb-grid-r,10px))}
 .rmt-btn.app{width:auto;height:38px;border-radius:19px;padding:0 14px;font-size:11px}
 /* ── Circular D-pad ──────────────────────────────────────────────
    The nav ring most remotes actually have, as an alternative to the square
@@ -768,6 +768,23 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 /* A grid key fills its cell the way a fill key fills its share of a row. After
    the size and shape rules, whose fixed widths it replaces; their heights stay. */
 .rmt-grid .rmt-btn{width:auto;min-width:0;padding:0 6px;overflow:hidden;text-align:center;line-height:1.2}
+/* In a side section or a group's panel a grid is only as wide as its keys, so a key
+   with a size has no cell to fill: it takes that size both ways, centred, and is
+   round as it is off a grid. h: still sets another height, and fill or wide leaves
+   its width to the column. Never wider than its cell, so keys too big for the room
+   share it rather than overlap. --rb-px is the size, which s:<px> sets inline. */
+.rmt-btn.sm{--rb-px:36px}
+.rmt-btn.md{--rb-px:42px}
+.rmt-btn.lg{--rb-px:56px}
+.rmt-btn.xl{--rb-px:64px}
+:is(.rmt-side,.rmt-pop:not(.full)) .rmt-grid .rmt-btn:is(.sm,.md,.lg,.xl,.rmt-px):not(.wide):not(.fill){--rb-grid-r:50%;width:var(--rb-px);max-width:100%;justify-self:center}
+/* A key without a size is as wide there as its label, and at least 48, a key's width.
+   A strut in the key says so, 48 less its border and padding, and not a min-width:
+   short of room the column can still be narrower, where a min-width would push the
+   key over the next one. */
+.rmt-side .rmt-grid .rmt-btn,.rmt-pop:not(.full) .rmt-grid .rmt-btn{flex-direction:column}
+.rmt-side .rmt-grid .rmt-btn::before,.rmt-pop:not(.full) .rmt-grid .rmt-btn::before{content:"";width:34px}
+.rmt-side .rmt-grid .rmt-btn.col::before,.rmt-pop:not(.full) .rmt-grid .rmt-btn.col::before{width:36px}
 /* An app tile: a rounded square whose corners run on into its sides, the shape
    TV launchers draw apps in, on the round side: superellipse(2) is the classic
    squircle and 1 a circle. Where the browser has corner-shape it draws the true
@@ -1342,7 +1359,7 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 <dt><code>["rocker",…]</code></dt><dd>The same groups as one-piece rocker keys. <code>["","mute"]</code> is a single key of the same height. A rocker is as wide as its keys; <code>["rocker",{"width":60,"h":48},…]</code> sets each column's width and each half's height instead, 24&ndash;160 pixels. <code>"horizontal":true</code> lays the rockers across, &minus;&nbsp;VOL&nbsp;+, one to a line; a single key sits beside the rocker before it.</dd>
 <dt><code>["media",…]</code></dt><dd>A row of small transport buttons.</dd>
 <dt><code>["apps",…]</code></dt><dd>A row of wide pills.</dd>
-<dt><code>["grid",…]</code></dt><dd>Equal rectangles in columns, the layout said once: <code>["grid",{"cols":2,"h":56,"opts":"sq"},["spare1","Copy"],["spare2","Paste"]]</code>. The settings are optional &mdash; <code>cols</code> 1&ndash;8 (2 if left out), <code>h</code> 24&ndash;160 pixels, and <code>opts</code> every key takes. A key's own options add to those, and <code>"|"</code> leaves a cell empty.</dd>
+<dt><code>["grid",…]</code></dt><dd>Equal rectangles in columns, the layout said once: <code>["grid",{"cols":2,"h":56,"opts":"sq"},["spare1","Copy"],["spare2","Paste"]]</code>. The settings are optional &mdash; <code>cols</code> 1&ndash;8 (2 if left out), <code>h</code> 24&ndash;160 pixels, and <code>opts</code> every key takes. A key's own options add to those, and <code>"|"</code> leaves a cell empty. A size sets a key's height, and its width too in a side section or a group's panel, where the grid is only as wide as its keys.</dd>
 <dt><code>["lcd",…]</code></dt><dd>A small screen: <code>["lcd",["Room","temp"],["Host","@host"]]</code>. Each line is a label and the value to show &mdash; <code>@host @slot @mac @state @rssi @battery @layout</code> come from the keyboard itself, <code>@last</code> and <code>@station</code> name the button just pressed, <code>@msg</code> shows what an <code>lcd:text</code> action wrote, <code>@timer</code> the time left on the soonest <code>after:</code> timer, and any other name is an entry in the component's <code>sources:</code>. A third entry sizes and justifies one line: <code>sm lg xl</code>, <code>left centre right</code>, a <code>#hex</code> colour, colour steps that follow the line&rsquo;s reading &mdash; <code>colour:10=#ff3b30,49=#ffb000,#30d158</code> is red up to 10, amber up to 49, green above &mdash; or <code>colour:&lt;source&gt;</code> for the colour a source holds, and <code>match</code> to draw the label in the value&rsquo;s size and colour. Left alone a line spreads &mdash; label one side, value the other. A settings object in front of the lines sizes the panel itself like a real display: <code>{"cols":16,"rows":2}</code> is 16 characters by 2 lines (4&ndash;40 and 1&ndash;8), and <code>fg bg label border</code> colour that panel alone.</dd>
 <dt><code>["slider",…]</code></dt><dd>A track to press or drag to a value, as an analogue pot is turned to one: <code>["slider",{"set":"spare12","label":"Lamp"}]</code> sends <code>spare12=&lt;value&gt;</code> once when let go, and <code>{"level":"tv_volume"}</code> sends the presses of <code>"volume_up","volume_down"</code> (or two actions you list) from that reading. Upright unless <code>"horizontal":true</code> (or <code>"vertical":false</code>); <code>length</code> 30&ndash;480 pixels and <code>width</code> 10&ndash;120 (how thick), <code>thumb</code> 8&ndash;120 (its size, apart from the width), <code>"thumb_shape":"line"</code> for a fader cap, <code>min</code> <code>max</code> <code>inc</code>, <code>show</code>, <code>label</code>, <code>label_at</code> and <code>marks</code> as on a pot. A pot&rsquo;s settings and actions carry over, so changing <code>"pot"</code> to <code>"slider"</code> is all a swap takes: <code>size</code> is the length, and a third action is pressed by a tap on the thumb, as a pot&rsquo;s middle key is.</dd>
 <dt><code>["side",…]</code></dt><dd>Sections side by side instead of one under another: <code>["side",["strip",["Vol","volume_up","volume_down"]],["pot",{"size":100}],["strip",["Ch","channel_up","channel_down"]]]</code> puts a knob between two columns. <code>["side",{"gap":24},…]</code> sets the room between them, 0&ndash;200 pixels (12 unless set).</dd>
@@ -7900,8 +7917,12 @@ function insertStep(el,val){
       // A host's name is the user's own text, and this is markup.
       (Number.isInteger(g.host)?' · switches to '+String(slotNames[g.host]||'slot '+g.host)
         .replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';'):'')+
-      (groupHook(g.open)?' · on open '+g.open:'')+(groupHook(g.close)?' · on shut '+g.close:'')+'</div><div class="sb-glist">'+
+      (groupHook(g.open)?' · on open '+g.open:'')+(groupHook(g.close)?' · on shut '+g.close:'')+'</div><div class="sb-glist'+(g.full===true?'':' rmt-pop sb-gpop')+'">'+
       draw(g.sections)+'</div></div>').join('');
+    // A panel may be as wide as the remote, padding included, less 28 px; a
+    // percentage in here leaves the padding out.
+    const cs=getComputedStyle(sbCanvas),pad=parseFloat(cs.paddingLeft)+parseFloat(cs.paddingRight);
+    sbCanvas.querySelectorAll('.sb-gpop').forEach(p=>{p.style.maxWidth='calc(100% + '+(pad-28)+'px)'});
     // Host keys named as this keyboard's hosts are, none of them lit: the drawing
     // is the style, not the host the keyboard is on.
     hostFaces(sbCanvas,n=>slotNames[n]||'',-1);
@@ -8468,9 +8489,15 @@ function insertStep(el,val){
     // among its sections finds them in its list as one on the remote does in the
     // remote's.
     const gb=e.target.closest('.sb-group'),gl=gb&&gb.querySelector('.sb-glist');
-    if(gb&&!gl.contains(e.target)){sbGrp=gb.dataset.g;sbSel={head:true};sbRenderSoon();return}
-    const host=gb?gl:sbCanvas;
     let top=e.target;
+    // A panel's sections are no wider than the panel, so a click beside one counts
+    // as on it: whichever is in the middle of the drawing at that height.
+    if(gb&&(top===gb||top===gl)){
+      const r=sb.getBoundingClientRect();
+      top=document.elementFromPoint(r.left+r.width/2,e.clientY);
+    }
+    if(gb&&!gl.contains(top)){sbGrp=gb.dataset.g;sbSel={head:true};sbRenderSoon();return}
+    const host=gb?gl:sbCanvas;
     while(top&&top.parentElement!==host)top=top.parentElement;
     const i=top?[...host.children].indexOf(top):-1;
     // The body around the sections: nothing.

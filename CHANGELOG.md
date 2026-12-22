@@ -17,6 +17,17 @@ web control page shows the matching version badge.
 - **The Keyboard card's text size is one Aa button** instead of a list: each tap goes to the next
   size and shows it for a moment, then back to auto. A size picked from the old list still applies.
 
+### Fixed
+- **A key's size in a grid beside other sections, or in a group's panel**, set only its height. It
+  now sets the width too, and the key is round unless given another shape; **fill** keeps the old
+  look. A grid on its own line still stretches its keys across the remote.
+- **A key with no size in a grid beside other sections** came out as narrow as its icon. It is now at
+  least 48 pixels wide, as in a group's panel.
+- **Keys in a group's panel ran into each other** when a grid had more columns than a narrow remote
+  has room for. They now shrink to share it.
+- **The style builder draws a group as wide as its panel opens**, instead of stretching its keys
+  across the remote.
+
 ## v1.24.0 — 2026-12-21
 
 ### Added

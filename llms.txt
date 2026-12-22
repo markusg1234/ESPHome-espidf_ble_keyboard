@@ -114,7 +114,7 @@ A settings object, where a kind takes one, always comes right after the kind nam
 | `rocker` | One-piece rocker keys: `["rocker", ["Vol","volume_up","volume_down"], ["","mute"], ["Ch","channel_up","channel_down"]]`. Each group has 3 entries (label, up, down), or 2 for a single key at rocker height. Optional first `{"width":24-160, "h":24-160, "horizontal":true}`. Horizontal lays them across, − VOL + |
 | `media` | `["media", key, …]`: smaller transport-sized keys |
 | `apps` | `["apps", key, …]`: wide pill keys |
-| `grid` | `["grid", {"cols":1-8 (2), "h":24-160, "opts":"tokens for every key"}, key, …]`: equal rectangles in columns. `"\|"` leaves a cell empty. At least one key |
+| `grid` | `["grid", {"cols":1-8 (2), "h":24-160, "opts":"tokens for every key"}, key, …]`: equal rectangles in columns. `"\|"` leaves a cell empty. At least one key. Keys fill their cells, so a size (`sm`-`xl`, `s:`) sets only the height; inside a `side`, or in a group without `full`, it sets both and the key is round, a key without a size is label-wide and at least 48, and `fill` keeps a sized key as wide as its column |
 | `lcd` | A status screen (section 4.5) |
 | `pot` | A dial (section 4.6) |
 | `slider` | A slider (section 4.6) |

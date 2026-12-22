@@ -2352,7 +2352,6 @@ export const RMT_CSS = `
 .rmt-popping:not(.rmt-popfull):not(.rmt-poppin)::after{content:"";position:absolute;top:0;right:0;bottom:0;left:0;z-index:2;background:rgba(0,0,0,.35);border-radius:inherit}
 .rmt-pop{position:absolute;z-index:3;width:max-content;max-width:calc(100% - 28px);padding:8px;border:1px solid var(--rb-btn-border,var(--border));border-radius:16px;background:var(--rb-bg,var(--card));box-shadow:0 8px 28px rgba(0,0,0,.5)}
 .rmt-pop[hidden]{display:none}
-.rmt-pop:not(.full) .rmt-grid .rmt-btn{min-width:48px}
 .rmt-pop-x{position:absolute;top:-12px;right:-12px;width:30px;height:30px;padding:0;border:1px solid var(--rb-btn-border,var(--border));border-radius:50%;background:var(--rb-btn-bg,var(--bg));color:var(--rb-btn-fg,var(--fg));font:inherit;font-size:20px;line-height:1;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.4)}
 .rmt-pop-x::before{content:"";position:absolute;top:-8px;right:-8px;bottom:-8px;left:-8px;border-radius:50%}
 .rmt-pop[data-x=tl] .rmt-pop-x{right:auto;left:-12px}
@@ -2378,7 +2377,7 @@ export const RMT_CSS = `
 .rmt-btn.blue{background:#1e88e5}
 .rmt-app-row{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}
 .rmt-grid{display:grid;gap:8px}
-.rmt-grid .rmt-btn{border-radius:var(--rb-btn-radius,10px)}
+.rmt-grid .rmt-btn{border-radius:var(--rb-btn-radius,var(--rb-grid-r,10px))}
 .rmt-btn.app{width:auto;height:38px;border-radius:19px;padding:0 14px;font-size:11px}
 .rmt-ring{position:relative;width:168px;height:168px;margin:10px auto;border-radius:var(--rb-ring-r,50%);
   background:var(--rb-ring-bg,var(--rb-btn-bg,var(--bg)));border:1px solid var(--rb-btn-border,var(--border))}
@@ -2563,6 +2562,14 @@ export const RMT_CSS = `
 .rmt-btn.sq{border-radius:10px}
 .rmt-btn.fill{flex:1 1 0;width:auto;min-width:0;padding:0 8px;overflow:hidden;text-align:center;line-height:1.2}
 .rmt-grid .rmt-btn{width:auto;min-width:0;padding:0 6px;overflow:hidden;text-align:center;line-height:1.2}
+.rmt-btn.sm{--rb-px:36px}
+.rmt-btn.md{--rb-px:42px}
+.rmt-btn.lg{--rb-px:56px}
+.rmt-btn.xl{--rb-px:64px}
+:is(.rmt-side,.rmt-pop:not(.full)) .rmt-grid .rmt-btn:is(.sm,.md,.lg,.xl,.rmt-px):not(.wide):not(.fill){--rb-grid-r:50%;width:var(--rb-px);max-width:100%;justify-self:center}
+.rmt-side .rmt-grid .rmt-btn,.rmt-pop:not(.full) .rmt-grid .rmt-btn{flex-direction:column}
+.rmt-side .rmt-grid .rmt-btn::before,.rmt-pop:not(.full) .rmt-grid .rmt-btn::before{content:"";width:34px}
+.rmt-side .rmt-grid .rmt-btn.col::before,.rmt-pop:not(.full) .rmt-grid .rmt-btn.col::before{width:36px}
 .rmt-btn.squircle{border-radius:42%}
 @supports (corner-shape:superellipse(1.4)){.rmt-btn.squircle{border-radius:50%;corner-shape:superellipse(1.4)}}
 .rmt-btn svg.rmt-ico{width:auto;max-width:78%;height:20px}
