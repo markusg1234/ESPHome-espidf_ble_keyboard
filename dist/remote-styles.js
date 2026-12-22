@@ -1348,8 +1348,15 @@ function btnHtml(item,inner){
         else if(RMT_OPTS.indexOf(tok)>=0)cls+=' '+tok;
       }
     }
-    // A custom property the .rmt-px rules read, which also size its icon.
-    if(sz){cls+=' rmt-px';css+=(css?';':'')+'--rb-px:'+sz+'px'}
+    // A size of its own, in place of a named one: a custom property the .rmt-px rules
+    // read, which also size its icon. Its text is that of the named size that big,
+    // whose class brings it, so a key reads the same either way: sm's below 42 and
+    // xl's from 64. md's differs from a normal key's only on an app or OK key, so it
+    // counts at its own 42 alone and the sizes above it read as a normal key.
+    if(sz){
+      cls=cls.replace(/ (sm|md|lg|xl)\b/g,'')+' rmt-px'+(sz<42?' sm':sz===42?' md':sz<64?'':' xl');
+      css+=(css?';':'')+'--rb-px:'+sz+'px';
+    }
     // Last, so a colour token written after it cannot replace it.
     if(hgt)css+=(css?';':'')+'height:'+hgt+'px';
     // A custom property the .rmt-ih rules read, so every key size and shape
@@ -1678,9 +1685,14 @@ function sectionHtml(s){
               if(it==='|')return '<div></div>';
               const arr=Array.isArray(it);
               // The key's own options come after the grid's, so its colour or
-              // height is the one that lands.
+              // height is the one that lands. A size, a shape and a width are
+              // classes, which the stylesheet's order would settle instead, so
+              // the key's own takes the place of the grid's.
               const own=arr&&typeof it[2]==='string'?it[2]:'';
-              return btnHtml([arr?it[0]:it,arr?it[1]:'',(shared+' '+own).trim()]);
+              let base=shared;
+              for(const one of [/(^|\s)(sm|md|lg|xl|s:\d+)(?!\S)/g,/(^|\s)(sq|squircle)(?!\S)/g,/(^|\s)(wide|fill)(?!\S)/g])
+                if(own.search(one)>=0)base=base.replace(one,'');
+              return btnHtml([arr?it[0]:it,arr?it[1]:'',(base+' '+own).trim()]);
             }).join('')+'</div>';
     }else if(k==='lcd'){
       // The panel is drawn empty and filled in afterwards: the device page puts
@@ -2561,7 +2573,7 @@ export const RMT_CSS = `
 .rmt-btn.wide{width:auto;min-width:56px;padding:0 14px;border-radius:22px}
 .rmt-btn.sq{border-radius:10px}
 .rmt-btn.fill{flex:1 1 0;width:auto;min-width:0;padding:0 8px;overflow:hidden;text-align:center;line-height:1.2}
-.rmt-grid .rmt-btn{width:auto;min-width:0;padding:0 6px;overflow:hidden;text-align:center;line-height:1.2}
+.rmt-grid .rmt-btn{width:auto;min-width:0;padding:0 6px;overflow:hidden;text-align:center;line-height:1.2;align-self:center}
 .rmt-btn.sm{--rb-px:36px}
 .rmt-btn.md{--rb-px:42px}
 .rmt-btn.lg{--rb-px:56px}

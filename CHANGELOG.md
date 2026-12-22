@@ -23,6 +23,11 @@ web control page shows the matching version badge.
   look. A grid on its own line still stretches its keys across the remote.
 - **A key with no size in a grid beside other sections** came out as narrow as its icon. It is now at
   least 48 pixels wide, as in a group's panel.
+- **Giving a key its size in pixels changed its text size.** Going from xl to 64 pixels made the label
+  smaller; it now stays the same.
+- **A key's own size in a grid was ignored** when the grid gives every key a bigger one, or one in
+  pixels. The key's own now wins, as do its own shape and width, and the style builder shows what a
+  key gets from its grid. Keys of different heights in one line are centred, as in a row.
 - **Keys in a group's panel ran into each other** when a grid had more columns than a narrow remote
   has room for. They now shrink to share it.
 - **The style builder draws a group as wide as its panel opens**, instead of stretching its keys

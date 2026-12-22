@@ -766,8 +766,9 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
    sets any other. */
 .rmt-btn.fill{flex:1 1 0;width:auto;min-width:0;padding:0 8px;overflow:hidden;text-align:center;line-height:1.2}
 /* A grid key fills its cell the way a fill key fills its share of a row. After
-   the size and shape rules, whose fixed widths it replaces; their heights stay. */
-.rmt-grid .rmt-btn{width:auto;min-width:0;padding:0 6px;overflow:hidden;text-align:center;line-height:1.2}
+   the size and shape rules, whose fixed widths it replaces; their heights stay,
+   and a key shorter than others in its line sits in the middle, as in a row. */
+.rmt-grid .rmt-btn{width:auto;min-width:0;padding:0 6px;overflow:hidden;text-align:center;line-height:1.2;align-self:center}
 /* In a side section or a group's panel a grid is only as wide as its keys, so a key
    with a size has no cell to fill: it takes that size both ways, centred, and is
    round as it is off a grid. h: still sets another height, and fill or wide leaves
@@ -1359,7 +1360,7 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 <dt><code>["rocker",…]</code></dt><dd>The same groups as one-piece rocker keys. <code>["","mute"]</code> is a single key of the same height. A rocker is as wide as its keys; <code>["rocker",{"width":60,"h":48},…]</code> sets each column's width and each half's height instead, 24&ndash;160 pixels. <code>"horizontal":true</code> lays the rockers across, &minus;&nbsp;VOL&nbsp;+, one to a line; a single key sits beside the rocker before it.</dd>
 <dt><code>["media",…]</code></dt><dd>A row of small transport buttons.</dd>
 <dt><code>["apps",…]</code></dt><dd>A row of wide pills.</dd>
-<dt><code>["grid",…]</code></dt><dd>Equal rectangles in columns, the layout said once: <code>["grid",{"cols":2,"h":56,"opts":"sq"},["spare1","Copy"],["spare2","Paste"]]</code>. The settings are optional &mdash; <code>cols</code> 1&ndash;8 (2 if left out), <code>h</code> 24&ndash;160 pixels, and <code>opts</code> every key takes. A key's own options add to those, and <code>"|"</code> leaves a cell empty. A size sets a key's height, and its width too in a side section or a group's panel, where the grid is only as wide as its keys.</dd>
+<dt><code>["grid",…]</code></dt><dd>Equal rectangles in columns, the layout said once: <code>["grid",{"cols":2,"h":56,"opts":"sq"},["spare1","Copy"],["spare2","Paste"]]</code>. The settings are optional &mdash; <code>cols</code> 1&ndash;8 (2 if left out), <code>h</code> 24&ndash;160 pixels, and <code>opts</code> every key takes. A key's own options add to those, its own size, shape or width in place of the grid's, and <code>"|"</code> leaves a cell empty. A size sets a key's height, and its width too in a side section or a group's panel, where the grid is only as wide as its keys.</dd>
 <dt><code>["lcd",…]</code></dt><dd>A small screen: <code>["lcd",["Room","temp"],["Host","@host"]]</code>. Each line is a label and the value to show &mdash; <code>@host @slot @mac @state @rssi @battery @layout</code> come from the keyboard itself, <code>@last</code> and <code>@station</code> name the button just pressed, <code>@msg</code> shows what an <code>lcd:text</code> action wrote, <code>@timer</code> the time left on the soonest <code>after:</code> timer, and any other name is an entry in the component's <code>sources:</code>. A third entry sizes and justifies one line: <code>sm lg xl</code>, <code>left centre right</code>, a <code>#hex</code> colour, colour steps that follow the line&rsquo;s reading &mdash; <code>colour:10=#ff3b30,49=#ffb000,#30d158</code> is red up to 10, amber up to 49, green above &mdash; or <code>colour:&lt;source&gt;</code> for the colour a source holds, and <code>match</code> to draw the label in the value&rsquo;s size and colour. Left alone a line spreads &mdash; label one side, value the other. A settings object in front of the lines sizes the panel itself like a real display: <code>{"cols":16,"rows":2}</code> is 16 characters by 2 lines (4&ndash;40 and 1&ndash;8), and <code>fg bg label border</code> colour that panel alone.</dd>
 <dt><code>["slider",…]</code></dt><dd>A track to press or drag to a value, as an analogue pot is turned to one: <code>["slider",{"set":"spare12","label":"Lamp"}]</code> sends <code>spare12=&lt;value&gt;</code> once when let go, and <code>{"level":"tv_volume"}</code> sends the presses of <code>"volume_up","volume_down"</code> (or two actions you list) from that reading. Upright unless <code>"horizontal":true</code> (or <code>"vertical":false</code>); <code>length</code> 30&ndash;480 pixels and <code>width</code> 10&ndash;120 (how thick), <code>thumb</code> 8&ndash;120 (its size, apart from the width), <code>"thumb_shape":"line"</code> for a fader cap, <code>min</code> <code>max</code> <code>inc</code>, <code>show</code>, <code>label</code>, <code>label_at</code> and <code>marks</code> as on a pot. A pot&rsquo;s settings and actions carry over, so changing <code>"pot"</code> to <code>"slider"</code> is all a swap takes: <code>size</code> is the length, and a third action is pressed by a tap on the thumb, as a pot&rsquo;s middle key is.</dd>
 <dt><code>["side",…]</code></dt><dd>Sections side by side instead of one under another: <code>["side",["strip",["Vol","volume_up","volume_down"]],["pot",{"size":100}],["strip",["Ch","channel_up","channel_down"]]]</code> puts a knob between two columns. <code>["side",{"gap":24},…]</code> sets the room between them, 0&ndash;200 pixels (12 unless set).</dd>
@@ -8309,25 +8310,28 @@ function insertStep(el,val){
   const sbOptsOut=r=>[r.icon&&'icon:'+r.icon,r.size,r.px&&'s:'+r.px,r.shape,r.width,r.light&&'light',r.colour,r.h&&'h:'+r.h,
     r.ih&&'ih:'+r.ih,r.ts&&'ts:'+r.ts,r.lit&&'lit:'+r.lit+(r.litc?':'+r.litc:'')].concat(r.rest).filter(Boolean).join(' ');
   // How a key looks, as fields. put(fn) runs fn on the parsed options and writes
-  // them back; a grid's options for every key use the same fields.
-  function sbLook(o,put,fp){
+  // them back; a grid's options for every key use the same fields. For a key in a
+  // grid, all is what those give it, which a field it leaves alone then shows.
+  function sbLook(o,put,fp,all){
+    all=all||{};
+    const apx=all.px||SB_SIZE_PX[all.size],its=(v,d)=>v?'the grid’s ('+v+')':d;
     return [
       sbText('Icon',fp+'ic',o.icon,v=>put(r=>{r.icon=v.trim()}),{list:'sb-icons',max:15,w:'90px',ph:'none'}),
       // One of the four sizes, or px and a number: a key carries one or the other.
       // px starts from the size the key had, so switching changes nothing yet.
-      sbSelect('Size',fp+'sz',o.px?'px':o.size,[['','normal (48)'],['sm','sm (36)'],['md','md (42)'],['lg','lg (56)'],
+      sbSelect('Size',fp+'sz',o.px?'px':o.size,[['',its(apx,'normal (48)')],['sm','sm (36)'],['md','md (42)'],['lg','lg (56)'],
                                       ['xl','xl (64)'],['px','px — your own']],
-               v=>put(r=>{if(v==='px'){r.px=r.px||String(SB_SIZE_PX[r.size]||48);r.size=''}else{r.size=v;r.px=''}})),
+               v=>put(r=>{if(v==='px'){r.px=r.px||String(SB_SIZE_PX[r.size]||apx||48);r.size=''}else{r.size=v;r.px=''}})),
       o.px?sbNum('',fp+'px',o.px,RMT_KEY_H,null,v=>put(r=>{r.px=v===undefined?'':String(v)}),'px'):null,
-      sbSelect('Shape',fp+'sh',o.shape,[['','round'],['sq','sq — squarer'],['squircle','squircle — app tile']],
+      sbSelect('Shape',fp+'sh',o.shape,[['',its(all.shape,'round')],['sq','sq — squarer'],['squircle','squircle — app tile']],
                v=>put(r=>{r.shape=v})),
-      sbSelect('Width',fp+'wd',o.width,[['','its own'],['wide','wide — a pill'],['fill','fill — shares the row']],
+      sbSelect('Width',fp+'wd',o.width,[['',its(all.width,'its own')],['wide','wide — a pill'],['fill','fill — shares the row']],
                v=>put(r=>{r.width=v})),
       sbCheck('Light',fp+'lt',o.light,v=>put(r=>{r.light=v})),
       sbColour('Colour',fp+'co',o.colour,v=>put(r=>{r.colour=v||''})),
-      sbNum('Height',fp+'h',o.h,RMT_KEY_H,'auto',v=>put(r=>{r.h=v===undefined?'':String(v)}),'px'),
-      sbNum('Icon height',fp+'ih',o.ih,RMT_ICON_H,'auto',v=>put(r=>{r.ih=v===undefined?'':String(v)}),'px'),
-      sbNum('Text size',fp+'ts',o.ts,RMT_TEXT_PX,'auto',v=>put(r=>{r.ts=v===undefined?'':String(v)}),'px'),
+      sbNum('Height',fp+'h',o.h,RMT_KEY_H,all.h||'auto',v=>put(r=>{r.h=v===undefined?'':String(v)}),'px'),
+      sbNum('Icon height',fp+'ih',o.ih,RMT_ICON_H,all.ih||'auto',v=>put(r=>{r.ih=v===undefined?'':String(v)}),'px'),
+      sbNum('Text size',fp+'ts',o.ts,RMT_TEXT_PX,all.ts||'auto',v=>put(r=>{r.ts=v===undefined?'':String(v)}),'px'),
       sbText('Lights with',fp+'li',o.lit,v=>put(r=>{r.lit=v.trim();if(!r.lit)r.litc=''}),
              {list:'sb-lit',max:16,w:'90px',ph:'a source'}),
       o.lit?sbColour('lit colour',fp+'lc',o.litc,v=>put(r=>{r.litc=v||''})):null];
@@ -8465,9 +8469,12 @@ function insertStep(el,val){
     if(hostKeyOf(K.a)>=0)sbInsp.appendChild(sbEl('div',{class:'sb-hint'},
       ['Switches the keyboard to this host, as its button in the host bar does, and lights up while that host is '+
        'the active one. With no label it shows the host’s name.']));
+    // What a grid gives its keys: its options, and its key height over one in them.
+    const gc=k==='grid'?sbCfg(s):null,all=gc?sbOpts(gc.opts):null;
+    if(gc&&gc.h)all.h=String(gc.h);
     sbInsp.appendChild(sbEl('div',{class:'sb-row'},sbLook(sbOpts(K.o),fn=>put(c=>{
       const r=sbOpts(c.o);fn(r);c.o=sbOptsOut(r);
-    }),'k-')));
+    }),'k-',all)));
     if(/^spare\d+$/.test(K.a))sbInsp.appendChild(sbEl('div',{class:'sb-hint'},
       ['A spare does nothing until a host gives it a Host Action.']));
     // The layout of the keys it opens. Kept on the style ("keyboard"), not the
@@ -10923,8 +10930,15 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
         else if(RMT_OPTS.indexOf(tok)>=0)cls+=' '+tok;
       }
     }
-    // A custom property the .rmt-px rules read, which also size its icon.
-    if(sz){cls+=' rmt-px';css+=(css?';':'')+'--rb-px:'+sz+'px'}
+    // A size of its own, in place of a named one: a custom property the .rmt-px rules
+    // read, which also size its icon. Its text is that of the named size that big,
+    // whose class brings it, so a key reads the same either way: sm's below 42 and
+    // xl's from 64. md's differs from a normal key's only on an app or OK key, so it
+    // counts at its own 42 alone and the sizes above it read as a normal key.
+    if(sz){
+      cls=cls.replace(/ (sm|md|lg|xl)\b/g,'')+' rmt-px'+(sz<42?' sm':sz===42?' md':sz<64?'':' xl');
+      css+=(css?';':'')+'--rb-px:'+sz+'px';
+    }
     // Last, so a colour token written after it cannot replace it.
     if(hgt)css+=(css?';':'')+'height:'+hgt+'px';
     // A custom property the .rmt-ih rules read, so every key size and shape
@@ -11256,9 +11270,14 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
               if(it==='|')return '<div></div>';
               const arr=Array.isArray(it);
               // The key's own options come after the grid's, so its colour or
-              // height is the one that lands.
+              // height is the one that lands. A size, a shape and a width are
+              // classes, which the stylesheet's order would settle instead, so
+              // the key's own takes the place of the grid's.
               const own=arr&&typeof it[2]==='string'?it[2]:'';
-              return btnHtml([arr?it[0]:it,arr?it[1]:'',(shared+' '+own).trim()]);
+              let base=shared;
+              for(const one of [/(^|\s)(sm|md|lg|xl|s:\d+)(?!\S)/g,/(^|\s)(sq|squircle)(?!\S)/g,/(^|\s)(wide|fill)(?!\S)/g])
+                if(own.search(one)>=0)base=base.replace(one,'');
+              return btnHtml([arr?it[0]:it,arr?it[1]:'',(base+' '+own).trim()]);
             }).join('')+'</div>';
     }else if(k==='lcd'){
       // The panel is drawn empty and filled in afterwards: the device page puts
