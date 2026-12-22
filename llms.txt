@@ -87,7 +87,7 @@ A key appears in a section in one of three forms:
 | `#rrggbb` | the key's own colour (`#rgb` to `#rrggbbaa` accepted) |
 | `light` | inverted key: light face, dark glyph |
 | `sm` / `md` / `lg` / `xl` | 36 / 42 / 56 / 64 px instead of 48 |
-| `s:<px>` | own size 24-160, width and height (`s:50`); with `h:` it sets the width alone. Icon and, above 56, label text grow with it (`ts:` sets the text) |
+| `s:<px>` | own size 24-160, width and height (`s:50`); with `h:` it sets the width alone. Icon and, above 56, label text grow with it (`ts:` sets the text); a ring's, cross's or pot's middle key's text above its size there |
 | `h:<px>` | height 24-160; with `fill` makes rectangles |
 | `wide` | auto-width pill |
 | `sq` | square-ish corners |
@@ -107,7 +107,7 @@ A settings object, where a kind takes one, always comes right after the kind nam
 | Kind | Form and settings |
 |---|---|
 | `row` | `["row", key, …]`: a centred row of round keys. `"\|"` inserts a stretching gap (row and grid only), e.g. power pushed to the left: `["row","remote_power","\|","search","mute"]` |
-| `dpad` | `["dpad"]` (no settings needed, as with `["ring"]` and `["cross"]`), or exactly five keys `["dpad","up","left","ok","right","down"]` (up, left, centre, right, down) |
+| `dpad` | `["dpad"]` (no settings needed, as with `["ring"]` and `["cross"]`), or exactly five keys `["dpad","up","left","ok","right","down"]` (up, left, centre, right, down). Grows to fit keys over 48 px |
 | `ring` | Circular nav ring with a centre key, same five optional keys. `{"size":120-320 (168), "center":40-200 (84), "radius":0-160}`. The centre must be ≤ size − 80. `radius` squares off its corners |
 | `cross` | Plus-shaped d-pad, same five optional keys. `{"size":72-320 (150), "center":16-200}`. The centre must be ≤ 2 × (floor(size/3) − 10) |
 | `strip` | `["strip", ["Vol","volume_up","volume_down"], ["Ch","channel_up","channel_down"]]`: labelled vertical columns. A label is up to 8 chars, `""` for none |

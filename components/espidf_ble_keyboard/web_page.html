@@ -410,8 +410,11 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
    background shorthand. .long rings the key when that action goes. */
 .rmt-btn.has-long{background-image:radial-gradient(circle at 50% calc(100% - 6px),var(--accent) 0 2px,transparent 2.5px)!important}
 .rmt-btn.long{box-shadow:0 0 0 3px var(--accent)}
-.rmt-dpad{display:grid;grid-template-columns:48px 48px 48px;grid-template-rows:48px 48px 48px;gap:4px;justify-content:center;margin:8px 0}
+/* Cells of 48 that grow with a bigger key, and every key in the middle of its own, so
+   the five keep their places and stay apart whatever their sizes. */
+.rmt-dpad{display:grid;grid-template-columns:repeat(3,minmax(48px,auto));grid-template-rows:repeat(3,minmax(48px,auto));gap:4px;justify-content:center;place-items:center;margin:8px 0}
 .rmt-dpad .rmt-btn{border-radius:12px}
+.rmt-dpad .fill{justify-self:stretch}
 .rmt-dpad .center{background:var(--rb-ok-bg,var(--active));color:var(--rb-ok-fg,#fff);border-color:var(--rb-ok-bg,var(--active));font-size:11px;font-weight:700;border-radius:50%}
 /* .p alongside :active, as every other button's press rule has it. It used to
    be able to skip it: a mouse press sets both, so :active alone covered the
@@ -480,7 +483,7 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
    element would cancel it. */
 /* Round unless its settings give the corners a radius (--rb-ring-r), which
    squares it off; the arrows stay at the middle of each side either way. */
-.rmt-ring{position:relative;width:168px;height:168px;margin:10px auto;border-radius:var(--rb-ring-r,50%);
+.rmt-ring{position:relative;isolation:isolate;width:168px;height:168px;margin:10px auto;border-radius:var(--rb-ring-r,50%);
   background:var(--rb-ring-bg,var(--rb-btn-bg,var(--bg)));border:1px solid var(--rb-btn-border,var(--border))}
 /* Centred by translating the wrapper, not by a margin of half a fixed key size,
    so an arrow or a centre of any size sits true — the wrapper is not the button,
@@ -490,7 +493,10 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 .rmt-ring>span.s{bottom:6px;left:50%;transform:translateX(-50%)}
 .rmt-ring>span.w{left:6px;top:50%;transform:translateY(-50%)}
 .rmt-ring>span.e{right:6px;top:50%;transform:translateY(-50%)}
-.rmt-ring>span.c{left:50%;top:50%;transform:translate(-50%,-50%)}
+/* Over the inner ends of all four arrows, so a press anywhere on it is its own. Only the
+   key itself: the corners of its wrapper let a press through to an arrow. */
+.rmt-ring>span.c{left:50%;top:50%;transform:translate(-50%,-50%);z-index:1;pointer-events:none}
+.rmt-ring>span.c>.rmt-btn{pointer-events:auto}
 /* Arrows read as part of the ring, so they carry no chrome of their own — but
    they do need their own colour: the ring is often the opposite tone to the
    other keys (a white ring on a black body, a black one on alloy), and
@@ -504,7 +510,7 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
    arms are see-through keys over it, placed by wrappers as the ring's are, and
    rounded only on their outer corners so a press lights the arm's own shape. It
    takes the ring's colours, and its centre the OK key's, as the d-pad's does. */
-.rmt-cross{position:relative;width:var(--rb-cross,150px);height:var(--rb-cross,150px);margin:10px auto;
+.rmt-cross{position:relative;isolation:isolate;width:var(--rb-cross,150px);height:var(--rb-cross,150px);margin:10px auto;
   --rb-cr-t:calc(var(--rb-cross,150px) / 3);--rb-cr-r:calc(var(--rb-cross,150px) / 10)}
 .rmt-cross-pl{position:absolute;top:0;left:0;width:100%;height:100%;overflow:visible;pointer-events:none;
   fill:var(--rb-ring-bg,var(--rb-btn-bg,var(--bg)));stroke:var(--rb-btn-border,var(--border));stroke-width:1px}
@@ -516,6 +522,10 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 .rmt-cross>span.s{bottom:0;left:var(--rb-cr-t)}
 .rmt-cross .rmt-btn{background:none;border-color:transparent;color:var(--rb-ring-fg,var(--rb-btn-fg,var(--fg)))}
 .rmt-cross>span:not(.c)>.rmt-btn{width:100%;height:100%}
+/* A middle key wider than the arms keeps its width, as its height does, and lies over
+   their inner ends, so a press on its edge is its own. */
+.rmt-cross>span.c{z-index:1}
+.rmt-cross>span.c>.rmt-btn{flex-shrink:0}
 .rmt-cross>span.n>.rmt-btn{border-radius:var(--rb-cr-r) var(--rb-cr-r) 0 0}
 .rmt-cross>span.s>.rmt-btn{border-radius:0 0 var(--rb-cr-r) var(--rb-cr-r)}
 .rmt-cross>span.w>.rmt-btn{border-radius:var(--rb-cr-r) 0 0 var(--rb-cr-r)}
@@ -3036,13 +3046,15 @@ function knobWire(root,send){
 // proportion as the icon is, xl's 13 px to its 64, and never under what its class
 // gives it. By the key as drawn, so by its shorter side where a height, a rocker or a
 // narrow column has the last word — but a pill's by its height, its width being its
-// text's. A word too long for that is brought down to stay inside the key.
+// text's. In a middle bigger than xl (--rb-mid) the 13 px go to that size, so the text
+// grows on from what it is there. A word too long is brought down to stay inside the key.
 function textFit(root){
   const ks=[...root.querySelectorAll('.rmt-tx')];
   ks.forEach(k=>{k.style.fontSize=''});
   const px=ks.map(k=>{
     const own=parseFloat(k.ownerDocument.defaultView.getComputedStyle(k).fontSize),h=k.offsetHeight;
-    return [own,Math.max(own,(k.classList.contains('wide')?h:Math.min(k.offsetWidth,h))*13/64)];
+    return [own,Math.max(own,(k.classList.contains('wide')?h:Math.min(k.offsetWidth,h))*13/
+                         (+k.style.getPropertyValue('--rb-mid')||64))];
   });
   ks.forEach((k,i)=>{k.style.fontSize=px[i][1]+'px'});
   const room=ks.map(k=>{
@@ -8338,17 +8350,19 @@ function insertStep(el,val){
     r.ih&&'ih:'+r.ih,r.ts&&'ts:'+r.ts,r.lit&&'lit:'+r.lit+(r.litc?':'+r.litc:'')].concat(r.rest).filter(Boolean).join(' ');
   // How a key looks, as fields. put(fn) runs fn on the parsed options and writes
   // them back; a grid's options for every key use the same fields. For a key in a
-  // grid, all is what those give it, which a field it leaves alone then shows.
-  function sbLook(o,put,fp,all){
+  // grid, all is what those give it, which a field it leaves alone then shows. un is
+  // its size with none of its own, in words and pixels (sbUnsized).
+  function sbLook(o,put,fp,all,un){
     all=all||{};
+    un=un||['normal (48)',48];
     const apx=all.px||SB_SIZE_PX[all.size],its=(v,d)=>v?'the grid’s ('+v+')':d;
     return [
       sbText('Icon',fp+'ic',o.icon,v=>put(r=>{r.icon=v.trim()}),{list:'sb-icons',max:15,w:'90px',ph:'none'}),
       // One of the four sizes, or px and a number: a key carries one or the other.
-      // px starts from the size the key had, so switching changes nothing yet.
-      sbSelect('Size',fp+'sz',o.px?'px':o.size,[['',its(apx,'normal (48)')],['sm','sm (36)'],['md','md (42)'],['lg','lg (56)'],
+      // px starts from the size the key had, so switching leaves it the same size.
+      sbSelect('Size',fp+'sz',o.px?'px':o.size,[['',its(apx,un[0])],['sm','sm (36)'],['md','md (42)'],['lg','lg (56)'],
                                       ['xl','xl (64)'],['px','px — your own']],
-               v=>put(r=>{if(v==='px'){r.px=r.px||String(SB_SIZE_PX[r.size]||apx||48);r.size=''}else{r.size=v;r.px=''}})),
+               v=>put(r=>{if(v==='px'){r.px=r.px||String(SB_SIZE_PX[r.size]||apx||un[1]);r.size=''}else{r.size=v;r.px=''}})),
       o.px?sbNum('',fp+'px',o.px,RMT_KEY_H,null,v=>put(r=>{r.px=v===undefined?'':String(v)}),'px'):null,
       sbSelect('Shape',fp+'sh',o.shape,[['',its(all.shape,'round')],['sq','sq — squarer'],['squircle','squircle — app tile']],
                v=>put(r=>{r.shape=v})),
@@ -8362,6 +8376,27 @@ function insertStep(el,val){
       sbText('Lights with',fp+'li',o.lit,v=>put(r=>{r.lit=v.trim();if(!r.lit)r.litc=''}),
              {list:'sb-lit',max:16,w:'90px',ph:'a source'}),
       o.lit?sbColour('lit colour',fp+'lc',o.litc,v=>put(r=>{r.litc=v||''})):null];
+  }
+  // What the selected key is drawn at with no size, width or height of its own, for
+  // sbLook. 48 for most, but a media, colour or app key has its own, a rocker's is
+  // wider than high, and a cross, ring or pot sizes the one in its middle. Read off
+  // the drawing, so the stylesheet stays the one place that says. px is square, so it
+  // starts from the shorter side — in a grid from the height, the width being the
+  // column's.
+  function sbUnsized(k,a){
+    const b=sbCanvas.querySelector('.sb-key');
+    if(!b)return;
+    const c=b.className,st=b.style.cssText;
+    b.className=c.replace(/ (sm|md|lg|xl|rmt-px|wide|fill)\b/g,'');
+    b.style.height='';
+    if(/ rmt-tx\b/.test(c))b.style.fontSize='';
+    const cs=getComputedStyle(b),w=Math.round(parseFloat(cs.width)),h=Math.round(parseFloat(cs.height));
+    b.className=c;
+    b.style.cssText=st;
+    if(!w||!h)return;
+    return [(k==='pot'||a==='ok'&&(k==='ring'||k==='cross')?'the '+k+'’s':'normal')+
+            ' ('+(k==='grid'||w===h?h:w+' × '+h)+')',
+            Math.min(RMT_KEY_H[1],Math.max(RMT_KEY_H[0],k==='grid'?h:Math.min(w,h)))];
   }
   // A key or gap one place along its list.
   function sbKeyMove(p,path,d){
@@ -8501,7 +8536,7 @@ function insertStep(el,val){
     if(gc&&gc.h)all.h=String(gc.h);
     sbInsp.appendChild(sbEl('div',{class:'sb-row'},sbLook(sbOpts(K.o),fn=>put(c=>{
       const r=sbOpts(c.o);fn(r);c.o=sbOptsOut(r);
-    }),'k-',all)));
+    }),'k-',all,sbUnsized(k,K.a))));
     if(/^spare\d+$/.test(K.a))sbInsp.appendChild(sbEl('div',{class:'sb-hint'},
       ['A spare does nothing until a host gives it a Host Action.']));
     // The layout of the keys it opens. Kept on the style ("keyboard"), not the
@@ -10891,8 +10926,9 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
   // [action, label, opts] to restyle it too. A label is what lets a spare read
   // "Netflix" while the tooltip still names the action the host will run.
   // `inner`, when given, is the face instead — markup this renderer built, such
-  // as the reading a knob shows on its middle key.
-  function btnHtml(item,inner){
+  // as the reading a knob shows on its middle key. `mid` is the size a ring, cross
+  // or pot gives the key in its middle, for text that grows with a size in pixels.
+  function btnHtml(item,inner,mid){
     const arr=Array.isArray(item);
     const a=arr?item[0]:item, lab=arr?item[1]:null, opt=arr?item[2]:null;
     // A group key opens one of the style's groups (groupWire) and sends nothing.
@@ -10962,10 +10998,14 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
     // whose class brings it, so a key reads the same either way: sm's below 42 and
     // xl's from 64. md's differs from a normal key's only on an app or OK key, so it
     // counts at its own 42 alone and the sizes above it read as a normal key. Past
-    // lg's 56, text with no size of its own grows with the key (rmt-tx, textFit).
+    // lg's 56, text with no size of its own grows with the key (rmt-tx, textFit) — in
+    // the middle of a ring, cross or pot, past the size that gives it, at which it reads
+    // as it does with no size at all.
     if(sz){
-      cls=cls.replace(/ (sm|md|lg|xl)\b/g,'')+' rmt-px'+(sz<42?' sm':sz===42?' md':sz<64?'':' xl')+(sz>56&&!ts?' rmt-tx':'');
-      css+=(css?';':'')+'--rb-px:'+sz+'px';
+      mid=Math.round(mid||0);
+      cls=cls.replace(/ (sm|md|lg|xl)\b/g,'')+' rmt-px'+(sz===mid?'':sz<42?' sm':sz===42?' md':sz<64?'':' xl')+
+          (sz>Math.max(56,mid)&&!ts?' rmt-tx':'');
+      css+=(css?';':'')+'--rb-px:'+sz+'px'+(mid>64?';--rb-mid:'+mid:'');
     }
     // Last, so a colour token written after it cannot replace it.
     if(hgt)css+=(css?';':'')+'height:'+hgt+'px';
@@ -11027,6 +11067,8 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
     const k=s[0];
     if(k==='-')return '<div class="rmt-divider"></div>';
     let inner='';
+    // A ring and a cross size the key in their middle only when it is OK.
+    const isOk=it=>(Array.isArray(it)?it[0]:it)==='ok';
     if(k==='row'){
       inner='<div class="rmt-row">'+s.slice(1).map(a=>a==='|'?'<div style="flex:1"></div>':btnHtml(a)).join('')+'</div>';
     }else if(k==='dpad'){
@@ -11047,11 +11089,12 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
       const sz=cfg?cfg.size|0:0,cz=cfg?cfg.center|0:0,rz=cfg?cfg.radius:undefined;
       let st='';
       if(sz>=RMT_RING[0]&&sz<=RMT_RING[1])st='width:'+sz+'px;height:'+sz+'px';
-      if(cz>=RMT_RING_C[0]&&cz<=RMT_RING_C[1])st+=(st?';':'')+'--rb-ring-c:'+cz+'px';
+      const own=cz>=RMT_RING_C[0]&&cz<=RMT_RING_C[1];
+      if(own)st+=(st?';':'')+'--rb-ring-c:'+cz+'px';
       // 0 is a square ring, so this one is tested for being a number, not for being set.
       if(typeof rz==='number'&&rz===Math.floor(rz)&&rz>=RMT_RING_R[0]&&rz<=RMT_RING_R[1])
         st+=(st?';':'')+'--rb-ring-r:'+rz+'px';
-      const at=(p,i)=>'<span class="'+p+'">'+btnHtml(d[i])+'</span>';
+      const at=(p,i)=>'<span class="'+p+'">'+btnHtml(d[i],null,i===2&&isOk(d[i])?own?cz:84:0)+'</span>';
       inner='<div class="rmt-ring"'+(st?' style="'+st+'"':'')+'>'+at('n',0)+at('w',1)+at('c',2)+at('e',3)+at('s',4)+'</div>';
     }else if(k==='cross'){
       // The same five again, as a cross: a plus-shaped plate drawn once behind
@@ -11062,9 +11105,10 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
       const d=keys.length?keys:['up','left','ok','right','down'];
       const sz=cfg?cfg.size|0:0,cz=cfg?cfg.center|0:0;
       let st='';
-      if(sz>=RMT_CROSS[0]&&sz<=RMT_CROSS[1])st='--rb-cross:'+sz+'px';
-      if(cz>=RMT_CROSS_C[0]&&cz<=RMT_CROSS_C[1])st+=(st?';':'')+'--rb-cross-c:'+cz+'px';
-      const at=(p,i)=>'<span class="'+p+'">'+btnHtml(d[i])+'</span>';
+      let mid=150/3-6;
+      if(sz>=RMT_CROSS[0]&&sz<=RMT_CROSS[1]){st='--rb-cross:'+sz+'px';mid=sz/3-6}
+      if(cz>=RMT_CROSS_C[0]&&cz<=RMT_CROSS_C[1]){st+=(st?';':'')+'--rb-cross-c:'+cz+'px';mid=cz}
+      const at=(p,i)=>'<span class="'+p+'">'+btnHtml(d[i],null,i===2&&isOk(d[i])?mid:0)+'</span>';
       inner='<div class="rmt-cross"'+(st?' style="'+st+'"':'')+'>'+
             '<svg class="rmt-cross-pl" viewBox="0 0 3 3" aria-hidden="true"><path vector-effect="non-scaling-stroke" '+
             'd="M1.3 0h.4a.3.3 0 0 1 .3.3V1h.7a.3.3 0 0 1 .3.3v.4a.3.3 0 0 1-.3.3H2v.7a.3.3 0 0 1-.3.3h-.4a.3.3 0 0 1-.3-.3V2'+
@@ -11100,7 +11144,7 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
       // same code. On the key's face when there is a key, on a plain cap if not.
       const show=cfg&&typeof cfg.show==='string'&&cfg.show?
         '<span class="rmt-knob-val" data-lcd="'+esc(cfg.show)+'">--</span>':'';
-      const mid=(d.length>2&&btnHtml(d[2],show||null))||'<div class="rmt-knob-cap">'+show+'</div>';
+      const mid=(d.length>2&&btnHtml(d[2],show||null,cz))||'<div class="rmt-knob-cap">'+show+'</div>';
       const lab=cfg&&typeof cfg.label==='string'?cfg.label:'';
       // What the ring between the rim and the middle key holds: dots near the
       // rim, the pointer further in, the tap marks between the two. Each is its

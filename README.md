@@ -1390,7 +1390,7 @@ The remote card **redraws as you type**, so the layout is visible before it is s
 | Kind | Renders |
 |---|---|
 | `["row", …]` | A centred row of round buttons. `"\|"` inserts a stretching gap, which is what pushes Power to the far left. |
-| `["dpad"]` | A square D-pad cluster. List five actions — `["dpad","up","left","ok","right","down"]` — to substitute your own. |
+| `["dpad"]` | A square D-pad cluster. List five actions — `["dpad","up","left","ok","right","down"]` — to substitute your own. The keys take sizes, and the cluster grows to fit a bigger one. |
 | `["ring"]` | The same five keys as a **circular navigation ring** with a centre button, which is what most modern remotes have. Takes the same optional five actions. An optional settings object first sizes it: `["ring", {"size": 200, "center": 96}]` — the ring's diameter, 120–320 px (168 by default), and the centre button's, 40–200 px (84), leaving 40 px each side for the arrows. `"radius": 28` squares it off: its corners, 0–160 px, round unless set. Arrows and centre take button options such as `sm` or `md` and stay centred |
 | `["cross"]` | The same five keys as a **cross d-pad**, its arms one plus-shaped piece, in the ring's colours. Takes the same optional five actions, and a settings object first sizes it: `["cross", {"size": 120, "center": 40}]` — the cross's width, 72–320 px (150), and the centre button's, 16–200 px, which must leave the arrows room. |
 | `["pot"]` | **A dial you turn** — drag round it, tap either side for one step, or click it and use the mouse wheel or arrow keys. Each step clockwise presses the first action, each step back the second, and the middle is an ordinary key for the third: `["pot"]` is `volume_up`, `volume_down` and `mute`, and `["pot","spare1","spare2"]` has no key in the middle. See [Pots](#pots). |
@@ -1415,7 +1415,7 @@ The remote card **redraws as you type**, so the layout is visible before it is s
 | `#rrggbb` | the button's own colour |
 | `light` | an inverted key — light face, dark glyph, as remotes use for Home and app buttons |
 | `sm` / `md` / `lg` / `xl` | 36 / 42 / 56 / 64 px instead of the usual 48 |
-| `s:<px>` | a size of your own instead, 24–160 px — width and height alike, the icon in proportion: `s:50`. Above 56 the label's text grows with the key too, unless `ts:` sets it. A key takes one or the other; in the builder it is **px** under Size. With `h:<px>` it sets the width alone: `s:60 h:36` is a 60 × 36 key |
+| `s:<px>` | a size of your own instead, 24–160 px — width and height alike, the icon in proportion: `s:50`. Above 56 the label's text grows with the key too, unless `ts:` sets it; in the middle of a ring, cross or pot, above the size the key has there. A key takes one or the other; in the builder it is **px** under Size. With `h:<px>` it sets the width alone: `s:60 h:36` is a 60 × 36 key |
 | `wide` | an auto-width pill |
 | `sq` | square-ish corners |
 | `squircle` | an app tile — a rounded square whose corners flow into its sides, as TV launchers draw apps. Pairs with a size: `"lg squircle"` |

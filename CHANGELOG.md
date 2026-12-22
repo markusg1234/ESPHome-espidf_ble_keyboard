@@ -29,6 +29,15 @@ web control page shows the matching version badge.
 - **A key's own size in a grid was ignored** when the grid gives every key a bigger one, or one in
   pixels. The key's own now wins, as do its own shape and width, and the style builder shows what a
   key gets from its grid. Keys of different heights in one line are centred, as in a row.
+- **Switching a key's size to pixels in the style builder changed its size** where its usual size is not
+  48: the OK key of a cross d-pad or nav ring, a pot's middle key, media and colour keys. The size list
+  now shows the size a key really is, and pixels start from there, as does the growth of its label.
+- **A cross d-pad's OK key bigger than its arms** grew only in height, and a press on its lower edge was
+  Down's. It now stays round, and is OK all over.
+- **A nav ring's OK key** pressed Right, Down or nothing near its right and lower edges. All of it is
+  now OK.
+- **Keys of another size in an arrow pad** sat off centre, and bigger ones lay over each other. The pad
+  now grows to fit them.
 - **Keys in a group's panel ran into each other** when a grid had more columns than a narrow remote
   has room for. They now shrink to share it.
 - **The style builder draws a group as wide as its panel opens**, instead of stretching its keys

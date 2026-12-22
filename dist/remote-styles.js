@@ -892,7 +892,8 @@ function textFit(root){
   ks.forEach(k=>{k.style.fontSize=''});
   const px=ks.map(k=>{
     const own=parseFloat(k.ownerDocument.defaultView.getComputedStyle(k).fontSize),h=k.offsetHeight;
-    return [own,Math.max(own,(k.classList.contains('wide')?h:Math.min(k.offsetWidth,h))*13/64)];
+    return [own,Math.max(own,(k.classList.contains('wide')?h:Math.min(k.offsetWidth,h))*13/
+                         (+k.style.getPropertyValue('--rb-mid')||64))];
   });
   ks.forEach((k,i)=>{k.style.fontSize=px[i][1]+'px'});
   const room=ks.map(k=>{
@@ -1304,7 +1305,7 @@ function themeValueBad(k,v){
   return '';
 }
 
-function btnHtml(item,inner){
+function btnHtml(item,inner,mid){
     const arr=Array.isArray(item);
     const a=arr?item[0]:item, lab=arr?item[1]:null, opt=arr?item[2]:null;
     // A group key opens one of the style's groups (groupWire) and sends nothing.
@@ -1374,10 +1375,14 @@ function btnHtml(item,inner){
     // whose class brings it, so a key reads the same either way: sm's below 42 and
     // xl's from 64. md's differs from a normal key's only on an app or OK key, so it
     // counts at its own 42 alone and the sizes above it read as a normal key. Past
-    // lg's 56, text with no size of its own grows with the key (rmt-tx, textFit).
+    // lg's 56, text with no size of its own grows with the key (rmt-tx, textFit) — in
+    // the middle of a ring, cross or pot, past the size that gives it, at which it reads
+    // as it does with no size at all.
     if(sz){
-      cls=cls.replace(/ (sm|md|lg|xl)\b/g,'')+' rmt-px'+(sz<42?' sm':sz===42?' md':sz<64?'':' xl')+(sz>56&&!ts?' rmt-tx':'');
-      css+=(css?';':'')+'--rb-px:'+sz+'px';
+      mid=Math.round(mid||0);
+      cls=cls.replace(/ (sm|md|lg|xl)\b/g,'')+' rmt-px'+(sz===mid?'':sz<42?' sm':sz===42?' md':sz<64?'':' xl')+
+          (sz>Math.max(56,mid)&&!ts?' rmt-tx':'');
+      css+=(css?';':'')+'--rb-px:'+sz+'px'+(mid>64?';--rb-mid:'+mid:'');
     }
     // Last, so a colour token written after it cannot replace it.
     if(hgt)css+=(css?';':'')+'height:'+hgt+'px';
@@ -1436,6 +1441,8 @@ function sectionHtml(s){
     const k=s[0];
     if(k==='-')return '<div class="rmt-divider"></div>';
     let inner='';
+    // A ring and a cross size the key in their middle only when it is OK.
+    const isOk=it=>(Array.isArray(it)?it[0]:it)==='ok';
     if(k==='row'){
       inner='<div class="rmt-row">'+s.slice(1).map(a=>a==='|'?'<div style="flex:1"></div>':btnHtml(a)).join('')+'</div>';
     }else if(k==='dpad'){
@@ -1456,11 +1463,12 @@ function sectionHtml(s){
       const sz=cfg?cfg.size|0:0,cz=cfg?cfg.center|0:0,rz=cfg?cfg.radius:undefined;
       let st='';
       if(sz>=RMT_RING[0]&&sz<=RMT_RING[1])st='width:'+sz+'px;height:'+sz+'px';
-      if(cz>=RMT_RING_C[0]&&cz<=RMT_RING_C[1])st+=(st?';':'')+'--rb-ring-c:'+cz+'px';
+      const own=cz>=RMT_RING_C[0]&&cz<=RMT_RING_C[1];
+      if(own)st+=(st?';':'')+'--rb-ring-c:'+cz+'px';
       // 0 is a square ring, so this one is tested for being a number, not for being set.
       if(typeof rz==='number'&&rz===Math.floor(rz)&&rz>=RMT_RING_R[0]&&rz<=RMT_RING_R[1])
         st+=(st?';':'')+'--rb-ring-r:'+rz+'px';
-      const at=(p,i)=>'<span class="'+p+'">'+btnHtml(d[i])+'</span>';
+      const at=(p,i)=>'<span class="'+p+'">'+btnHtml(d[i],null,i===2&&isOk(d[i])?own?cz:84:0)+'</span>';
       inner='<div class="rmt-ring"'+(st?' style="'+st+'"':'')+'>'+at('n',0)+at('w',1)+at('c',2)+at('e',3)+at('s',4)+'</div>';
     }else if(k==='cross'){
       // The same five again, as a cross: a plus-shaped plate drawn once behind
@@ -1471,9 +1479,10 @@ function sectionHtml(s){
       const d=keys.length?keys:['up','left','ok','right','down'];
       const sz=cfg?cfg.size|0:0,cz=cfg?cfg.center|0:0;
       let st='';
-      if(sz>=RMT_CROSS[0]&&sz<=RMT_CROSS[1])st='--rb-cross:'+sz+'px';
-      if(cz>=RMT_CROSS_C[0]&&cz<=RMT_CROSS_C[1])st+=(st?';':'')+'--rb-cross-c:'+cz+'px';
-      const at=(p,i)=>'<span class="'+p+'">'+btnHtml(d[i])+'</span>';
+      let mid=150/3-6;
+      if(sz>=RMT_CROSS[0]&&sz<=RMT_CROSS[1]){st='--rb-cross:'+sz+'px';mid=sz/3-6}
+      if(cz>=RMT_CROSS_C[0]&&cz<=RMT_CROSS_C[1]){st+=(st?';':'')+'--rb-cross-c:'+cz+'px';mid=cz}
+      const at=(p,i)=>'<span class="'+p+'">'+btnHtml(d[i],null,i===2&&isOk(d[i])?mid:0)+'</span>';
       inner='<div class="rmt-cross"'+(st?' style="'+st+'"':'')+'>'+
             '<svg class="rmt-cross-pl" viewBox="0 0 3 3" aria-hidden="true"><path vector-effect="non-scaling-stroke" '+
             'd="M1.3 0h.4a.3.3 0 0 1 .3.3V1h.7a.3.3 0 0 1 .3.3v.4a.3.3 0 0 1-.3.3H2v.7a.3.3 0 0 1-.3.3h-.4a.3.3 0 0 1-.3-.3V2'+
@@ -1509,7 +1518,7 @@ function sectionHtml(s){
       // same code. On the key's face when there is a key, on a plain cap if not.
       const show=cfg&&typeof cfg.show==='string'&&cfg.show?
         '<span class="rmt-knob-val" data-lcd="'+esc(cfg.show)+'">--</span>':'';
-      const mid=(d.length>2&&btnHtml(d[2],show||null))||'<div class="rmt-knob-cap">'+show+'</div>';
+      const mid=(d.length>2&&btnHtml(d[2],show||null,cz))||'<div class="rmt-knob-cap">'+show+'</div>';
       const lab=cfg&&typeof cfg.label==='string'?cfg.label:'';
       // What the ring between the rim and the middle key holds: dots near the
       // rim, the pointer further in, the tap marks between the two. Each is its
@@ -2373,8 +2382,9 @@ export const RMT_CSS = `
 .rmt-btn.held{background:var(--accent);color:#fff;border-color:var(--accent)}
 .rmt-btn.has-long{background-image:radial-gradient(circle at 50% calc(100% - 6px),var(--accent) 0 2px,transparent 2.5px)!important}
 .rmt-btn.long{box-shadow:0 0 0 3px var(--accent)}
-.rmt-dpad{display:grid;grid-template-columns:48px 48px 48px;grid-template-rows:48px 48px 48px;gap:4px;justify-content:center;margin:8px 0}
+.rmt-dpad{display:grid;grid-template-columns:repeat(3,minmax(48px,auto));grid-template-rows:repeat(3,minmax(48px,auto));gap:4px;justify-content:center;place-items:center;margin:8px 0}
 .rmt-dpad .rmt-btn{border-radius:12px}
+.rmt-dpad .fill{justify-self:stretch}
 .rmt-dpad .center{background:var(--rb-ok-bg,var(--active));color:var(--rb-ok-fg,#fff);border-color:var(--rb-ok-bg,var(--active));font-size:11px;font-weight:700;border-radius:50%}
 .rmt-dpad .center:active,.rmt-dpad .center.p{background:var(--accent)}
 .rmt-dpad .empty{visibility:hidden}
@@ -2413,18 +2423,19 @@ export const RMT_CSS = `
 .rmt-grid{display:grid;gap:8px}
 .rmt-grid .rmt-btn{border-radius:var(--rb-btn-radius,var(--rb-grid-r,10px))}
 .rmt-btn.app{width:auto;height:38px;border-radius:19px;padding:0 14px;font-size:11px}
-.rmt-ring{position:relative;width:168px;height:168px;margin:10px auto;border-radius:var(--rb-ring-r,50%);
+.rmt-ring{position:relative;isolation:isolate;width:168px;height:168px;margin:10px auto;border-radius:var(--rb-ring-r,50%);
   background:var(--rb-ring-bg,var(--rb-btn-bg,var(--bg)));border:1px solid var(--rb-btn-border,var(--border))}
 .rmt-ring>span{position:absolute;display:flex}
 .rmt-ring>span.n{top:6px;left:50%;transform:translateX(-50%)}
 .rmt-ring>span.s{bottom:6px;left:50%;transform:translateX(-50%)}
 .rmt-ring>span.w{left:6px;top:50%;transform:translateY(-50%)}
 .rmt-ring>span.e{right:6px;top:50%;transform:translateY(-50%)}
-.rmt-ring>span.c{left:50%;top:50%;transform:translate(-50%,-50%)}
+.rmt-ring>span.c{left:50%;top:50%;transform:translate(-50%,-50%);z-index:1;pointer-events:none}
+.rmt-ring>span.c>.rmt-btn{pointer-events:auto}
 .rmt-ring .rmt-btn{background:none;border-color:transparent;color:var(--rb-ring-fg,var(--rb-btn-fg,var(--fg)))}
 .rmt-ring .rmt-btn:active,.rmt-ring .rmt-btn.p{background:rgba(255,255,255,.18);border-color:transparent}
 .rmt-ring .center{width:var(--rb-ring-c,84px);height:var(--rb-ring-c,84px)}
-.rmt-cross{position:relative;width:var(--rb-cross,150px);height:var(--rb-cross,150px);margin:10px auto;
+.rmt-cross{position:relative;isolation:isolate;width:var(--rb-cross,150px);height:var(--rb-cross,150px);margin:10px auto;
   --rb-cr-t:calc(var(--rb-cross,150px) / 3);--rb-cr-r:calc(var(--rb-cross,150px) / 10)}
 .rmt-cross-pl{position:absolute;top:0;left:0;width:100%;height:100%;overflow:visible;pointer-events:none;
   fill:var(--rb-ring-bg,var(--rb-btn-bg,var(--bg)));stroke:var(--rb-btn-border,var(--border));stroke-width:1px}
@@ -2436,6 +2447,8 @@ export const RMT_CSS = `
 .rmt-cross>span.s{bottom:0;left:var(--rb-cr-t)}
 .rmt-cross .rmt-btn{background:none;border-color:transparent;color:var(--rb-ring-fg,var(--rb-btn-fg,var(--fg)))}
 .rmt-cross>span:not(.c)>.rmt-btn{width:100%;height:100%}
+.rmt-cross>span.c{z-index:1}
+.rmt-cross>span.c>.rmt-btn{flex-shrink:0}
 .rmt-cross>span.n>.rmt-btn{border-radius:var(--rb-cr-r) var(--rb-cr-r) 0 0}
 .rmt-cross>span.s>.rmt-btn{border-radius:0 0 var(--rb-cr-r) var(--rb-cr-r)}
 .rmt-cross>span.w>.rmt-btn{border-radius:var(--rb-cr-r) 0 0 var(--rb-cr-r)}
