@@ -123,7 +123,9 @@ const PARTS = [
   ['function lcdTint(', () => balanced('function lcdTint(')],
   ['function knobWire(', () => balanced('function knobWire(')],
   // A group's opening, shutting and sizing, which the card wires its remote with,
-  // and what keeps a lone key beside a rocker laid across inside the remote.
+  // and what keeps a lone key beside a rocker laid across inside the remote, which
+  // also sizes the text that grows with its key.
+  ['function textFit(', () => balanced('function textFit(')],
   ['function rockerFit(', () => balanced('function rockerFit(')],
   ['function groupWire(', () => balanced('function groupWire(')],
   // The typing key's box, so it sends exactly the same on both surfaces.
@@ -477,7 +479,7 @@ const key=(host,attrs)=>({dataset:{host:String(host)},textContent:'Host '+(host+
 const keys=[key(0,['data-hname']),key(1,['data-hname']),key(2,[]),key(3,['data-hname','data-lit']),key(4,['data-hname']),
   key(5,['data-hname'])];
 keys.forEach(k=>{k.classList.k=k});
-hostFaces({querySelectorAll:()=>keys},n=>['Lounge','Study','IR','Den','','Living Room Television'][n],1);
+hostFaces({querySelectorAll:q=>q==='.rmt-tx'?[]:keys},n=>['Lounge','Study','IR','Den','','Living Room Television'][n],1);
 return [sectionHtml(['row','host:1',['host:0','TV'],['host:2','','icon:home lit:tv_on']]),
   v([['row','host:0','host:9',['host:3','Den','wide']]]),
   validateTpl({id:'h',name:'H',sections:[['row','group:hosts']],groups:{hosts:{sections:[['grid','host:0','host:1']]}}}),
@@ -506,9 +508,9 @@ if (!hostProbe[0].includes('<button class="rmt-btn" data-action="host:1" data-ho
 const spareProbe = new Function(`${js}
 const key=(a,n)=>({dataset:{action:a,sname:n},textContent:n,title:''});
 const keys=[key('spare1','1'),key('spare2','2'),key('spare3','3')];
-spareFaces({querySelectorAll:()=>keys},k=>({spare1:'Monitor on',spare3:'A name far too long for a key'})[k]||'');
+spareFaces({querySelectorAll:q=>q==='.rmt-tx'?[]:keys},k=>({spare1:'Monitor on',spare3:'A name far too long for a key'})[k]||'');
 const named=keys.map(k=>[k.textContent,k.title]);
-spareFaces({querySelectorAll:()=>keys},()=>'');
+spareFaces({querySelectorAll:q=>q==='.rmt-tx'?[]:keys},()=>'');
 return [sectionHtml(['row','spare1',['spare2','Netflix'],['spare3','','icon:home'],['spare4',' ']]),named,
   keys.map(k=>[k.textContent,k.title])];`)();
 if (!spareProbe[0].includes('data-action="spare1" data-sname="1" title="Spare 1">1</button>') ||

@@ -365,23 +365,27 @@ function hostKeyOf(a){
 }
 
 function hostFaces(root,nameOf,active){
+  let fit=false;
   root.querySelectorAll('.rmt-btn[data-host]').forEach(b=>{
     const n=+b.dataset.host,name=String(nameOf(n)||'Host '+(n+1));
     const face=name.length>16?name.slice(0,15)+'…':name,tip='Switch to '+name;
-    if(b.hasAttribute('data-hname')&&b.textContent!==face)b.textContent=face;
+    if(b.hasAttribute('data-hname')&&b.textContent!==face){b.textContent=face;fit=true}
     if(b.title!==tip)b.title=tip;
     if(!b.hasAttribute('data-lit'))b.classList.toggle('lit',n===active);
   });
+  if(fit)textFit(root);
 }
 
 function spareFaces(root,nameOf){
+  let fit=false;
   root.querySelectorAll('.rmt-btn[data-sname]').forEach(b=>{
     const a=b.dataset.action,name=String(nameOf(a)||'').trim();
     const t=Object.prototype.hasOwnProperty.call(RMT_BTNS,a)?RMT_BTNS[a].t:a;
     const face=name?(name.length>16?name.slice(0,15)+'…':name):b.dataset.sname,tip=name?name+' ('+t+')':t;
-    if(b.textContent!==face)b.textContent=face;
+    if(b.textContent!==face){b.textContent=face;fit=true}
     if(b.title!==tip)b.title=tip;
   });
+  if(fit)textFit(root);
 }
 
 function groupHook(a){
@@ -883,7 +887,24 @@ function knobWire(root,send){
   });
 }
 
+function textFit(root){
+  const ks=[...root.querySelectorAll('.rmt-tx')];
+  ks.forEach(k=>{k.style.fontSize=''});
+  const px=ks.map(k=>{
+    const own=parseFloat(k.ownerDocument.defaultView.getComputedStyle(k).fontSize),h=k.offsetHeight;
+    return [own,Math.max(own,(k.classList.contains('wide')?h:Math.min(k.offsetWidth,h))*13/64)];
+  });
+  ks.forEach((k,i)=>{k.style.fontSize=px[i][1]+'px'});
+  const room=ks.map(k=>{
+    const r=k.ownerDocument.createRange();
+    r.selectNodeContents(k);
+    return k.getBoundingClientRect().width*.9/(r.getBoundingClientRect().width||1);
+  });
+  ks.forEach((k,i)=>{if(room[i]<1)k.style.fontSize=Math.max(px[i][0],px[i][1]*room[i])+'px'});
+}
+
 function rockerFit(root){
+  textFit(root);
   for(const l of root.querySelectorAll('.rmt-rocker-line')){
     l.classList.remove('drop');
     const box=l.closest('.rmt-pop,.rmt-body');
@@ -1352,9 +1373,10 @@ function btnHtml(item,inner){
     // read, which also size its icon. Its text is that of the named size that big,
     // whose class brings it, so a key reads the same either way: sm's below 42 and
     // xl's from 64. md's differs from a normal key's only on an app or OK key, so it
-    // counts at its own 42 alone and the sizes above it read as a normal key.
+    // counts at its own 42 alone and the sizes above it read as a normal key. Past
+    // lg's 56, text with no size of its own grows with the key (rmt-tx, textFit).
     if(sz){
-      cls=cls.replace(/ (sm|md|lg|xl)\b/g,'')+' rmt-px'+(sz<42?' sm':sz===42?' md':sz<64?'':' xl');
+      cls=cls.replace(/ (sm|md|lg|xl)\b/g,'')+' rmt-px'+(sz<42?' sm':sz===42?' md':sz<64?'':' xl')+(sz>56&&!ts?' rmt-tx':'');
       css+=(css?';':'')+'--rb-px:'+sz+'px';
     }
     // Last, so a colour token written after it cannot replace it.

@@ -87,7 +87,7 @@ A key appears in a section in one of three forms:
 | `#rrggbb` | the key's own colour (`#rgb` to `#rrggbbaa` accepted) |
 | `light` | inverted key: light face, dark glyph |
 | `sm` / `md` / `lg` / `xl` | 36 / 42 / 56 / 64 px instead of 48 |
-| `s:<px>` | own size 24-160, width and height (`s:50`); with `h:` it sets the width alone |
+| `s:<px>` | own size 24-160, width and height (`s:50`); with `h:` it sets the width alone. Icon and, above 56, label text grow with it (`ts:` sets the text) |
 | `h:<px>` | height 24-160; with `fill` makes rectangles |
 | `wide` | auto-width pill |
 | `sq` | square-ish corners |
