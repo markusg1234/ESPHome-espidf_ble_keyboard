@@ -1259,7 +1259,7 @@ A dangling reference is flagged: any override row pointing at a macro that no lo
 
 > Overrides created before v1.5.0 hold a *copy* of the macro's text and keep working unchanged — they just don't track edits. Re-pick the macro from the dropdown to turn one into a reference.
 
-**Editing without a reflash:** the web UI has a **Host Actions** card. Pick a host slot, then add or edit overrides for it; they persist to NVS and win over the YAML value. To give other hosts the same ones, tick them, tick the hosts under the list and press **Copy**; if a host already has a different action under the same name, it asks before replacing it. A [linked keyboard](#linking-a-second-keyboard)'s hosts are listed too, as `Bedroom KB: Bed TV`. The action-name box offers every overridable name as you type, and the replacement box has the same preset dropdown as the macro editor, so neither has to be typed from memory. Rows tagged `YAML` come from your config and are read-only — set an override of the same name to shadow one, and delete that override to fall back. You can edit a slot other than the one currently active.
+**Editing without a reflash:** the web UI has a **Host Actions** card. Pick a host slot, then add or edit overrides for it; they persist to NVS and win over the YAML value. To give other hosts the same ones, tick them, tick the hosts under the list and press **Copy**; if a host already has a different action under the same name, it asks before replacing it. A [linked keyboard](#linking-a-second-keyboard)'s hosts are listed too, as `Bedroom KB: Bed TV`. The action-name box offers every overridable name as you type, and the replacement box has the same preset dropdown as the macro editor, so neither has to be typed from memory. Rows tagged `YAML` come from your config and are read-only — set an override of the same name to shadow one, and delete that override to fall back. You can edit a slot other than the one currently active. When the keyboard switches host the card follows, unless something in it is unsaved: then it stays on that host, so **Save** writes where you started, and a line by the picker says where the keyboard is now. After **Save** or **Cancel** it follows the next switch.
 
 **Names for Host Actions:** the name box beside the action name gives a Host Action a name on that host — spare20 can be "Monitor on" on your monitors and "Netflix" on the TV. The name is only shown. The list and the key lists of Remote Buttons, Hold to Repeat and Press and Hold show it in place of the key's own name, which stays in the tooltip; it also shows in the name box's suggestions, the macro editor's presets (a **Spare keys** group that puts in `spare20` for you), the style builder, and on a spare key the remote's style leaves without a label — on the Media Remote Card too, with the [`key_names` text sensor](#key-names). Macros and Host Actions keep naming the key itself, so renaming never breaks one. **Copy** takes the name along, and a backup keeps it.
 
@@ -2154,7 +2154,7 @@ after:30m:consumer:0x30 | delay:1000 | ok
 - **The time** is seconds, or `90s`, `30m`, `2h`, `1h30m`, `1d`, up to 24 days.
 - **The action** is everything after the time, `|` included. To do something now as well, put that first and point `after:` at a macro: `lcd:Off in 30 | after:30m:macro:Monitor off`.
 - **Set again, it starts over.** A timer is replaced by the same action set again, or by any action set under the same name: `after:sleep:30m:…` and `after:sleep:60m:…` share the `sleep` timer, `after:sleep:cancel` cancels it, and `after:cancel` cancels every timer.
-- **It runs for the host it was set on.** If another host is active when it fires, the keyboard visits that host, runs the action and comes back, as a [macro's visit](#multi-host-switching) does — after any held key is let go and any text has been typed. On a slot that [never advertises](#a-slot-that-never-advertises) it runs that slot's Host Action without switching.
+- **It runs for the host it was set on.** If another host is active when it fires, the keyboard visits that host, runs the action and comes back, as a [macro's visit](#multi-host-switching) does — after any held key is let go and any text has been typed. On a slot that [never advertises](#a-slot-that-never-advertises) it runs without switching: every key in it, a macro's included, takes that slot's Host Action, or the active host's if the slot has none for it.
 - **Eight at a time, in memory only.** A restart forgets them, as a TV forgets its sleep timer.
 
 The web page shows pending timers beside the connection badge, and a click on them cancels them. A [panel](#lcd-panels) counts down the soonest with `@timer`; Home Assistant gets about one update a minute of it.
@@ -2328,7 +2328,7 @@ Optional configuration:
 | `peer_hosts` | — | Add a [linked keyboard](#linking-a-second-keyboard)'s hosts to this card's switcher, after this keyboard's own, so the arrows step through both and each press follows whichever host is selected. Each entry takes `peer` (its name from `peers:`), `slots` — a count or a list like `'1-3, 5'`, same as `host_slots` — `names` for the hosts it shows, in that order, and an optional `label`. Leave `host_slots` at 0 and the card drives nothing but the keyboards listed here. In the visual editor this is one line per keyboard — `bedroom \| 2 \| Bed TV, Bed PC \| Bedroom`. Tapping the host name jumps a whole keyboard. |
 | `zoom` | `1` | Scales the whole card — touchpad, buttons and text together. `0.25`–`3`; values outside that are clamped. The card's height follows the zoom, and everything scales by the same factor in both directions so the controls keep their shape. |
 | `sensitivity` | `1.5` | Base cursor speed multiplier. |
-| `mouse_acceleration` | `0.15` | Speed-based acceleration factor. Higher = more acceleration on fast swipes. |
+| `mouse_acceleration` | `0.15` | Speed-based acceleration factor. Higher = more acceleration on fast swipes, `0` = none. |
 | `mouse_max_speed` | `4.5` | Maximum sensitivity cap. Limits how fast the cursor can move. |
 | `scroll_sensitivity` | `2` | Scroll speed multiplier. |
 | `tap_to_click` | `true` | Tap the touchpad for a left click (5px dead zone prevents accidental clicks). Off, the two- and three-finger taps and tap-then-drag are off too. |
@@ -2872,7 +2872,7 @@ Macros, host actions and `mouse_goto` calibration only exist in the device's NVS
 - Occupied host slots — address, address type, and whether the device still holds a Bluetooth bond for it
 - This browser's interface preferences: theme, zoom, and which sections are shown and in what order
 
-**Restore replaces, it doesn't merge.** Existing macros are deleted and saved overrides cleared before the file is applied, so the device ends up exactly as the backup describes. You'll get a confirmation dialog listing what's about to change.
+**Restore replaces, it doesn't merge.** Existing macros are deleted and saved overrides cleared before the file is applied, so the device ends up exactly as the backup describes. You'll get a confirmation dialog listing what's about to change. A file from a keyboard with more host slots than this one restores the slots this one has, and the summary at the end names the ones left out.
 
 > **Learned hosts restore addresses, not pairing.** A Bluetooth bond is the peer address *plus* the pairing keys, and the keys live inside the ESP32's Bluetooth stack where no API can export them. Restoring host slots is therefore a separate opt-in prompt: it brings back which host was in which slot, but any host whose bond is no longer on the device **must be paired again**. Until you do, the slot will look occupied and simply fail to connect. The restore summary names the slots this applies to, and the backup file records a `bonded` flag for each so you can tell in advance.
 
@@ -3452,6 +3452,7 @@ host_names: [TV, Phone, Laptop, Study, Shed, Garage, Loft, Pi]
 
 The names line up with the hosts shown, in that order — the first name belongs to host 1 and the
 fourth to host 5. Anything left unnamed falls back to the name the device reports for that host.
+In the cards' visual editor a number on its own is always a count, so host 3 alone is written `3-3`.
 Switching still reaches the device as its own slot number, so a host is the same host wherever it is
 listed, and [a linked keyboard's `peer_hosts`](#linking-a-second-keyboard) takes the same `slots`
 spec.
@@ -3497,7 +3498,7 @@ When `web_control: true` is enabled, macros can be created, edited, and deleted 
 
 The web UI provides:
 - **Add form** with name, action textarea, and a preset dropdown (media, system, clipboard, consumer HID, text, delays). Your YAML-defined `espidf_ble_keyboard` buttons also appear here under a **Buttons** group — pick one to reuse its action. The Host Actions card shares this dropdown and additionally lists your saved macros under a **Macros** group, so an override can reuse a macro's actions.
-- **Combo builder** — toggle Ctrl/Shift/Alt/Win modifier buttons, then pick a key (F1-F12, arrows, letters, numbers, etc.) to insert `combo:mod:key`
+- **Combo builder** — toggle Ctrl/Shift/Alt/Win modifier buttons, then pick a key (F1-F12, arrows, letters, numbers, etc.) to insert `combo:mod:key`. A letter goes in as the key it is on the active host's [layout](#keyboard-layouts), and so do the preset list's shortcuts (in Host Actions, on the picked host's): Ctrl+Z is `combo:1:29` for a US host and `combo:1:28` for a German one
 - **Edit/Delete** controls on each macro (pencil and X buttons)
 - **Copy to a linked keyboard** — with [linked keyboards](#linking-a-second-keyboard), a tick box on each macro and a "Copy ticked to:" line listing them
 - **Macro index** shown as `[0]`, `[1]`, etc. next to each macro name — for the legacy `execute_macro(N)` form. Hovering a macro also shows its `macro:<name>` reference, which is what to use in YAML and automations: indices shift when a macro above them is deleted, names don't
@@ -3879,8 +3880,8 @@ The component supports multiple keyboard layouts. The active layout affects how 
 |---|---|---|
 | `us` | English (US) | Default. ANSI shape. |
 | `uk` | English (UK) | ISO shape. Adds `£`, `¬`, `€` via UTF-8 (AltGr for `€`). |
-| `de` | German (QWERTZ) | ISO shape. Y/Z swapped. Adds `ä`, `ö`, `ü`, `ß`, `€`, `§`, `°`, `µ`, `²`, `³` via UTF-8. Dead keys (`^`, `` ` ``, `~`, `´`) auto-completed with a trailing space so they type as bare characters via `send_string`. |
-| `be` | Belgian (AZERTY) | ISO shape. A↔Q, Z↔W swapped, `M` moves to home row right of `L`. Digits 0–9 require Shift (unshifted digit row is `& é " ' ( § è ! ç à`). Direct accented chars: `é è à ç ù € £ ² ³ § µ`. **Dead-key + vowel sequences** auto-composed by `send_string` for `â ê î ô û` (circumflex), `Â Ê Î Ô Û` (uppercase circumflex via Shift on the 2nd stroke), `ä ë ï ö ü` (diaeresis), and `Ä Ë Ï Ö Ü`. Literal `^` `` ` `` `~` use dead-key + space (DE-style). AltGr layer: `@ # { } [ ] | \`. |
+| `de` | German (QWERTZ) | ISO shape. Y/Z swapped. Adds `ä`, `ö`, `ü`, `ß`, `€`, `§`, `°`, `µ`, `²`, `³` via UTF-8. Dead keys (`^`, `` ` ``, `´`) auto-completed with a trailing space so they type as bare characters via `send_string`. |
+| `be` | Belgian (AZERTY) | ISO shape. A↔Q, Z↔W swapped, `M` moves to home row right of `L`. Digits 0–9 require Shift (unshifted digit row is `& é " ' ( § è ! ç à`). Direct accented chars: `é è à ç ù € £ ² ³ § µ`. **Dead-key + vowel sequences** auto-composed by `send_string` for `â ê î ô û` (circumflex), `Â Ê Î Ô Û` (uppercase circumflex via Shift on the 2nd stroke), `ä ë ï ö ü` (diaeresis), and `Ä Ë Ï Ö Ü`. Literal `^` `¨` `` ` `` `~` use dead-key + space (DE-style). AltGr layer: `@ # { } [ ] | \`. |
 
 #### German (DE) AltGr characters
 
@@ -3958,13 +3959,13 @@ The layout system is intentionally small. Adding a new layout (e.g. French AZERT
 
 No header changes, no `send_string` changes, no NVS code changes. The web UI dropdown, `/api/ble_keyboard/status` JSON, and YAML validation pick the new layout up automatically.
 
-**Dead keys** (characters that wait for a follow-up on the host, e.g. `^`, `` ` ``, `~`, `´` on German): set the optional third field `followup_keycode` in `HidKeyMapping`/`UnicodeKeyMapping` to the HID scan code for space (`0x2C`). `send_string` will emit the dead key followed by space, which composes to the bare character on the host.
+**Dead keys** (characters that wait for a follow-up on the host, e.g. `^`, `` ` ``, `´` on German): set the optional third field `followup_keycode` in `HidKeyMapping`/`UnicodeKeyMapping` to the HID scan code for space (`0x2C`). `send_string` will emit the dead key followed by space, which composes to the bare character on the host.
 
 ### Notes
 
 - Characters with no mapping in the active layout are typed as their plain equivalent, or as `unicode_input` says — see [Characters a layout lacks](#characters-a-layout-lacks).
 - A layout switch in the middle of a typing operation can't corrupt in-flight text — keystrokes are pre-resolved at enqueue time using whatever layout was active then.
-- `combo:` actions (raw HID `(modifier, keycode)` pairs) are layout-independent by design. Macros built from `combo:` keep working unchanged after a layout change.
+- `combo:` actions (raw HID `(modifier, keycode)` pairs) are layout-independent by design: a saved one goes on pressing the same key after a layout change. Which letter is on that key is up to the host, so a letter shortcut made for a US host needs another code on a German or Belgian one.
 - The web "Keyboard" card visual reflects the active layout (US shows ANSI, UK shows ISO with the extra `\|` key and `£` on Shift+3, DE shows QWERTZ with `ü/ö/ä/ß` keys and German modifier labels).
 
 ---

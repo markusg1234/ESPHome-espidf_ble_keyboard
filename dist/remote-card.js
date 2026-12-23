@@ -649,12 +649,18 @@ class BleRemoteCard extends HTMLElement {
 
     // The panel values are this keyboard's readings; a linked keyboard's own
     // are not available here, so its panels keep their dashes.
-    const raw = this._peerName() ? '' : this._entityState(this._config.lcd_entity);
+    const peer = this._peerName();
+    const raw = peer ? '' : this._entityState(this._config.lcd_entity);
     const keys = Object.keys(this._config.lcd_entities);
     // The overrides' own states belong in the change key, or a panel fed
     // entirely from Home Assistant would never repaint. So does the active
-    // slot, which is what the built-ins below are derived from.
-    const stamp = raw + ' :: ' + this._activeSlot + ' :: ' +
+    // slot, which is what the built-ins below are derived from, with what the
+    // device's host list, which arrives after the first drawing, says of it.
+    const slot = this._activeSlot || 0;
+    const apiSlot = (this._hostSlots || []).find(s => s.slot === slot);
+    const addr = apiSlot && apiSlot.occupied && (apiSlot.identity || apiSlot.addr);
+    const stamp = raw + ' :: ' + (peer || '') + ' :: ' + this._activeSlot + ' :: ' +
+      (apiSlot && apiSlot.name) + ' :: ' + addr + ' :: ' +
       keys.map(k => k + '=' + this._entityState(this._config.lcd_entities[k])).join(';');
     if (!force && stamp === this._lastLcd) return;
     this._lastLcd = stamp;
@@ -665,15 +671,16 @@ class BleRemoteCard extends HTMLElement {
       // is 3 s away and the dashes say plainly that nothing arrived.
       try { const o = JSON.parse(raw); if (o && typeof o === 'object') vals = o; } catch (e) { vals = {}; }
     }
-    const slot = this._activeSlot || 0;
-    const apiSlot = (this._hostSlots || []).find(s => s.slot === slot);
-    const names = this._config.host_names;
-    if (this._config.host_list.length > 0) {
+    if (peer) {
+      // A linked keyboard's host, by the name its entry gives it. Nothing here
+      // knows its address.
+      vals['@slot'] = String(slot);
+      vals['@host'] = this._target.name || ('Host ' + (slot + 1));
+    } else if (this._config.host_list.length > 0) {
       vals['@slot'] = String(slot);
       // Same order of preference the host bar uses, so the two never disagree.
-      vals['@host'] = (names && names[slot]) || (apiSlot && apiSlot.name) ||
+      vals['@host'] = this._configNameFor(slot) || (apiSlot && apiSlot.name) ||
                       vals['@host'] || ('Host ' + (slot + 1));
-      const addr = apiSlot && apiSlot.occupied && (apiSlot.identity || apiSlot.addr);
       if (addr) vals['@mac'] = addr;
     }
     for (const k of keys) {
@@ -1590,8 +1597,8 @@ class BleRemoteCard extends HTMLElement {
     if (this._popLink && !this._linkUp()) { this._syncPop(); return; }
     let i = this._chainIndex(chain);
     if (wholeKeyboard) {
-      const from = chain[i].peer;
-      do { i = (i + 1) % chain.length; } while (chain[i].peer === from && chain[i].slot !== 0);
+      const from = chain[i].peer, next = chain.findIndex((c, j) => j > i && c.peer !== from);
+      i = next < 0 ? 0 : next;
     } else {
       i = (i + delta + chain.length) % chain.length;
     }
@@ -1610,6 +1617,7 @@ class BleRemoteCard extends HTMLElement {
     this._renderStyle();
     this._applyHidden(true);
     this._applyHoldAndRepeat();   // those lists are this keyboard's active host's
+    this._applyLcd();   // a panel naming the host follows at once, as the switcher does
     // Stepped from the dashboard while the remote is out (out-switch, see
     // _syncPop): the card in the window is another card, with a target of its
     // own, and has to drive the host chosen here. The device would tell it
@@ -1853,6 +1861,7 @@ class BleRemoteCard extends HTMLElement {
     if (this._onPopEvent) window.removeEventListener(POP_EVENT, this._onPopEvent);
     clearInterval(this._hassPoll);
     this._hassPoll = null;
+    if (this._stopRepeat) this._stopRepeat();
     this._endHold();   // the card is going away mid-press
   }
 
@@ -1894,8 +1903,9 @@ class BleRemoteCard extends HTMLElement {
         // /hosts carries the per-host style id. It is the fallback route for
         // 'auto' — the sensor is the one that survives an https dashboard.
         this._renderStyle();
-        // And the hosts' names, for the style's host keys.
+        // And the hosts' names, for the style's host keys and its panels.
         this._paintHostKeys();
+        this._applyLcd();
       })
       .catch(() => this._updateHostDisplay());
   }
@@ -1951,7 +1961,10 @@ class BleRemoteCard extends HTMLElement {
     const card = shadow.querySelector('.card');
     if (!card) return;
 
-    let interval = null, timer = null, activeEl = null;
+    let interval = null, timer = null;
+    // The finger whose press is in progress, and the one keeping a key down on the
+    // host: each press ends with its own finger, not with whichever lifts first.
+    let pid = null, holdPid = null;
     // A key with a long action, between its press and the decision: where it
     // went down and when, and whether the long action has already gone.
     let longEl = null, longAt = 0, longFired = false, sx = 0, sy = 0;
@@ -1987,10 +2000,32 @@ class BleRemoteCard extends HTMLElement {
       if (interval) { clearInterval(interval); interval = null; }
       if (timer) { clearTimeout(timer); timer = null; }
     };
-    const end = () => {
-      stopRepeat();
-      if (activeEl && this._heldEl === activeEl) this._endHold();
-      activeEl = null;
+    // For a redraw or the card going away mid-press, when no lift ever comes.
+    this._stopRepeat = stopRepeat;
+    const end = () => { stopRepeat(); pid = null; };
+    // The key held down on the host, let go if this is the finger holding it.
+    const letGo = (e) => {
+      if (e.pointerId !== holdPid) return null;
+      const el = this._heldEl;
+      holdPid = null;
+      this._endHold();
+      return el;
+    };
+    // Sends a press that was waiting for its release: the tap of a key with a long
+    // action, or what one of this card's own keys does.
+    const settle = () => {
+      if (longEl && !longFired) {
+        const action = longEl.dataset.action;
+        if (Date.now() - longAt >= LONG_MS) longPress(longEl, action);
+        else { this._runAction(action); sentEl = longEl; }
+      }
+      if (kbdEl) {
+        const g = groupOf(kbdEl.dataset.action), h = hostKeyOf(kbdEl.dataset.action);
+        if (g) this._grp.open(g, kbdEl);
+        else if (h >= 0) { this._hostKey(h); sentEl = kbdEl; }
+        else { this._toggleKbd(kbdEl.dataset.action, kbdEl); sentEl = kbdEl; }
+      }
+      longEl = null; kbdEl = null;
     };
 
     card.addEventListener('pointerdown', (e) => {
@@ -1998,7 +2033,21 @@ class BleRemoteCard extends HTMLElement {
       if (!el) return;
       const action = el.dataset.action;
       e.preventDefault();
-      activeEl = el;
+      // One repeat at a time: the timer is about to be this press's, and another
+      // finger's would run on with nothing left to stop it.
+      stopRepeat();
+      // Another finger landing ends the press before it, sent now if it was still
+      // waiting for its release. A key held down goes on until its own finger lifts.
+      const other = pid !== null && e.pointerId !== pid;
+      if (other) {
+        const waiting = longEl || kbdEl;
+        if (waiting && waiting.isConnected) settle();
+        if (sentEl !== this._heldEl) shut();
+      }
+      longEl = kbdEl = sentEl = null;
+      // That can shut the group both keys were in, or draw another host's style.
+      if (other && !el.getClientRects().length) return;
+      pid = e.pointerId;
       this._press(el);
 
       // The keyboard, group and host keys are this card's own and send nothing
@@ -2015,6 +2064,7 @@ class BleRemoteCard extends HTMLElement {
       if (this._holdSet.includes(action)) {
         this._endHold();          // only one hold at a time
         this._heldEl = el;
+        holdPid = e.pointerId;
         el.classList.add('held');
         this._runAction('hold:' + action);
         sentEl = el;
@@ -2024,7 +2074,6 @@ class BleRemoteCard extends HTMLElement {
       // Nothing yet for a key with a long action: the release, or LONG_MS
       // passing, decides which of its two it sends.
       if (this._longs(action)) {
-        stopRepeat();
         longEl = el; longAt = Date.now(); longFired = false; sx = e.clientX; sy = e.clientY;
         timer = setTimeout(() => {
           timer = null;
@@ -2046,29 +2095,23 @@ class BleRemoteCard extends HTMLElement {
       }, this._repeatDelay);
     });
     // Released before the long action went: that was a tap.
-    card.addEventListener('pointerup', () => {
-      if (longEl && !longFired) {
-        const action = longEl.dataset.action;
-        if (Date.now() - longAt >= LONG_MS) longPress(longEl, action);
-        else { this._runAction(action); sentEl = longEl; }
-      }
-      if (kbdEl) {
-        const g = groupOf(kbdEl.dataset.action), h = hostKeyOf(kbdEl.dataset.action);
-        if (g) this._grp.open(g, kbdEl);
-        else if (h >= 0) { this._hostKey(h); sentEl = kbdEl; }
-        else { this._toggleKbd(kbdEl.dataset.action, kbdEl); sentEl = kbdEl; }
-      }
-      longEl = null; kbdEl = null;
-      end();
-      shut();
+    card.addEventListener('pointerup', (e) => {
+      const held = letGo(e);
+      if (e.pointerId === pid) { settle(); end(); shut(); }
+      else if (held) this._grp.done(held);
     });
     // Leaving, a cancelled gesture or a drag past 10 px sends nothing more — but
     // a press already gone still shuts its group.
-    const abandon = () => { longEl = null; kbdEl = null; end(); shut(); };
+    const abandon = (e) => {
+      const held = letGo(e);
+      if (e.pointerId === pid) { longEl = null; kbdEl = null; end(); shut(); }
+      else if (held) this._grp.done(held);
+    };
     card.addEventListener('pointerleave', abandon);
     card.addEventListener('pointercancel', abandon);
     card.addEventListener('pointermove', (e) => {
-      if ((longEl || kbdEl) && Math.abs(e.clientX - sx) + Math.abs(e.clientY - sy) > 10) abandon();
+      if ((longEl || kbdEl) && e.pointerId === pid &&
+          Math.abs(e.clientX - sx) + Math.abs(e.clientY - sy) > 10) abandon(e);
     });
     // A phone's own long-press menu would take the gesture away from the key.
     card.addEventListener('contextmenu', (e) => {
@@ -2255,7 +2298,7 @@ class BleRemoteCard extends HTMLElement {
       text: (s) => {
         if (offline()) return Promise.reject(new Error('not connected'));
         return this._peerName() ? this._runAction('string:' + s)
-          : this._hass.callService('esphome', `${this._config.device}_send_string`, { keys: s });
+          : this._hass.callService('esphome', this._svc('send_string'), { keys: s });
       },
       // This keyboard's send_key, which a screen keyboard in use answers as the
       // page's typing box does: an arrow is the remote's own arrow, and Enter is
@@ -2462,6 +2505,7 @@ class BleRemoteCard extends HTMLElement {
     // Never redraw under a finger: a held key would be stranded down on the
     // host, and a running repeat would hammer a button that no longer exists.
     // An open group goes with the body it was drawn in.
+    if (this._stopRepeat) this._stopRepeat();
     this._endHold();
     if (this._grp) this._grp.reset();
 
@@ -2670,17 +2714,23 @@ function remoteEditorSchema(config) {
 // one linked keyboard per line, its fields in the order the YAML keys come in.
 //   bedroom | 2 | Bed TV, Bed PC | Bedroom | style3
 // Trailing fields can be left off, and the host count fills itself in from the
-// names when it is missing.
+// names when it is missing. A plain number is a count and anything else picks the
+// hosts out, so one host picked by its number is written 3-3.
+const hostSpecText = (spec) => {
+  if (typeof spec === 'number') return String(spec);
+  const t = (Array.isArray(spec) ? spec.join(', ') : String(spec ?? '')).trim();
+  return /^[1-9]\d*$/.test(t) ? `${t}-${t}` : t;
+};
 const peerHostsToText = (list) => (Array.isArray(list) ? list : []).map((k) =>
-  [k.peer || '', k.slots || 0, (k.names || []).join(', '), k.label || '', k.remote_style || '']
-    .join(' | ').replace(/(\s*\|)+$/, '')).join('\n');
+  [k.peer || '', hostSpecText(k.slots || 0), (k.names || []).join(', '), k.label || '', k.remote_style || '']
+    .join(' | ').replace(/[\s|]+$/, '')).join('\n');
 
 const peerHostsFromText = (text) => String(text).split('\n').map((line) => {
   const f = line.split('|').map((x) => x.trim());
   if (!f[0]) return null;
   const names = (f[2] || '').split(',').map((n) => n.trim()).filter(Boolean);
-  const slots = parseInt(f[1], 10);
-  const entry = { peer: f[0], slots: slots > 0 ? slots : (names.length || 1) };
+  const spec = f[1] || '', count = /^\d+$/.test(spec) ? Number(spec) : 0;
+  const entry = { peer: f[0], slots: count || (hostSlotList(spec).length ? spec : names.length || 1) };
   if (names.length) entry.names = names;
   if (f[3]) entry.label = f[3];
   if (f[4]) entry.remote_style = f[4];
@@ -2746,11 +2796,15 @@ class BleRemoteCardEditor extends HTMLElement {
       this._config.host_names = this._config.host_names.join(', ');
     }
     // host_slots edits as text, so it can hold a list as well as a count.
-    if (typeof this._config.host_slots === 'number')
-      this._config.host_slots = String(this._config.host_slots);
-    // Same for peer_hosts, a list of mappings that edits as one line each.
+    this._config.host_slots = hostSpecText(this._config.host_slots);
+    // Same for peer_hosts, a list of mappings that edits as one line each. Home
+    // Assistant hands every change back here, so what is being typed is left as it
+    // is while it still says the same: a line half written would be tidied under
+    // the cursor.
     if (Array.isArray(this._config.peer_hosts)) {
-      this._config.peer_hosts = peerHostsToText(this._config.peer_hosts);
+      const typed = this._peerText || '';
+      const same = JSON.stringify(peerHostsFromText(typed)) === JSON.stringify(this._config.peer_hosts);
+      this._config.peer_hosts = same ? typed : peerHostsToText(this._config.peer_hosts);
     }
     this._render();
   }
@@ -2794,6 +2848,7 @@ class BleRemoteCardEditor extends HTMLElement {
     }
     // peer_hosts edits as lines of text; hand the card its list back.
     if (typeof out.peer_hosts === 'string') {
+      this._peerText = out.peer_hosts;
       const list = peerHostsFromText(out.peer_hosts);
       if (list.length) out.peer_hosts = list;
       else delete out.peer_hosts;

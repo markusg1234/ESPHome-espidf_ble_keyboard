@@ -191,7 +191,7 @@ static const UnicodeKeyMapping UNICODE_MAP_UK[] = {
 //   )  Shift+9                          -  own key (US '/' position)
 //   *  Shift++                          _  Shift+-
 //   +  own key
-// Dead keys (followup space): ^ (0x35), ` (Shift+´), ~ (AltGr++)
+// Dead keys (followup space): ^ (0x35), ` (Shift+´). ~ (AltGr++) is not one
 // Non-ASCII via UNICODE_MAP_DE: ä ö ü Ä Ö Ü ß € § ° µ ² ³ ´
 static const HidKeyMapping HID_ASCII_MAP_DE[128] = {
     // 0x00 - 0x07
@@ -262,7 +262,7 @@ static const HidKeyMapping HID_ASCII_MAP_DE[128] = {
     {0x40, 0x24},        // '{' AltGr+7 (DE)
     {0x40, 0x64},        // '|' AltGr+ISO (DE)
     {0x40, 0x27},        // '}' AltGr+0 (DE)
-    {0x40, 0x30, 0x2C},  // '~' AltGr++ dead key + space (DE)
+    {0x40, 0x30},        // '~' AltGr++ (DE; not a dead key)
     {0x00, 0x00},        // DEL
 };
 
@@ -289,8 +289,8 @@ static const UnicodeKeyMapping UNICODE_MAP_DE[] = {
 //   Digits       : 1–0 require Shift on AE01–AE10; unshifted gives & é " ' ( § è ! ç à
 //   Punctuation  : , at US-M slot (AB07/0x10); ; . : at AB08/AB09 and Shift counterparts;
 //                  = + at AB10 (US '/' slot); < > on the ISO key (LSGT)
-//   AltGr layer  : @ # { } [ ] | \ via AltGr on the digit row / AD12 / LSGT
-//   Dead keys    : ^ ¨ on AD11 (Shift→¨), ` via AltGr+AE07, ~ via AltGr+AB10
+//   AltGr layer  : @ # { } | via AltGr on the digit row, [ ] on AD11 / AD12, \ on LSGT
+//   Dead keys    : ^ ¨ on AD11 (Shift→¨), ` via AltGr+BKSL (the µ key), ~ via AltGr+AB10
 //   Direct chars : é è à ç ù are unshifted on the digit row (non-ASCII → UNICODE_MAP_BE)
 // Dead-key + letter sequences (â Â ê Ê î Î ô Ô û Û ä Ä ë Ë ï Ï ö Ö ü Ü) live in
 // UNICODE_MAP_BE and use the followup_keycode / followup_modifier fields.
@@ -351,12 +351,12 @@ static const HidKeyMapping HID_ASCII_MAP_BE[128] = {
     {0x02, 0x1B}, {0x02, 0x1C},                               // X Y
     {0x02, 0x1A},               // Z  (BE: US 'W' slot)
     // 0x5B - 0x60
-    {0x40, 0x22},               // '[' AltGr+AE05
+    {0x40, 0x2F},               // '[' AltGr+AD11
     {0x40, 0x64},               // '\\' AltGr+LSGT
     {0x40, 0x30},               // ']' AltGr+AD12
     {0x00, 0x2F, 0x2C, 0x00},   // '^' dead-circumflex + space
     {0x02, 0x2E},               // '_' Shift+AE12
-    {0x40, 0x24, 0x2C, 0x00},   // '`' AltGr+AE07 (dead-grave) + space
+    {0x40, 0x32, 0x2C, 0x00},   // '`' AltGr+BKSL (dead-grave) + space
     // 0x61 - 0x7A: lowercase a-z (BE positions)
     {0x00, 0x14},               // a  (BE: US 'q' slot)
     {0x00, 0x05}, {0x00, 0x06}, {0x00, 0x07}, {0x00, 0x08},   // b c d e
@@ -371,7 +371,7 @@ static const HidKeyMapping HID_ASCII_MAP_BE[128] = {
     {0x00, 0x1B}, {0x00, 0x1C},                               // x y
     {0x00, 0x1A},               // z  (BE: US 'w' slot)
     // 0x7B - 0x7F
-    {0x40, 0x21},               // '{' AltGr+AE04
+    {0x40, 0x26},               // '{' AltGr+AE09
     {0x40, 0x1E},               // '|' AltGr+AE01
     {0x40, 0x27},               // '}' AltGr+AE10
     {0x40, 0x38, 0x2C, 0x00},   // '~' AltGr+AB10 (dead-tilde) + space
@@ -392,6 +392,7 @@ static const UnicodeKeyMapping UNICODE_MAP_BE[] = {
     {0x00B5, 0x00, 0x32},                // µ   BKSL (non-US-hash)
     {0x00A3, 0x02, 0x32},                // £   Shift+BKSL
     {0x20AC, 0x40, 0x08},                // €   AltGr+e
+    {0x00A8, 0x02, 0x2F, 0x2C, 0x00},    // ¨   dead-diaeresis + space
 
     // ── Dead circumflex (^) + vowel ────────────
     {0x00E2, 0x00, 0x2F, 0x14, 0x00},    // â  = ^ + a

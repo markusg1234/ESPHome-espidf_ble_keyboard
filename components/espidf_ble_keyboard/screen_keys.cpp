@@ -786,13 +786,17 @@ void EspidfBleKeyboard::skb_note_press_(const std::string &pressed) {
     skb_disarm_("the highlight was moved off its keys");
 }
 
-// One press of a spell, as the remote's own key would be: through the host's
-// Host Actions, whatever called for the text. A press from inside a Host Action
-// would otherwise find them switched off (override_depth_).
-void EspidfBleKeyboard::skb_press_(const char *name) {
+// One press of a spell, or an Open search, as the remote's own key would be:
+// through the active host's Host Actions, whatever called for it. From inside a
+// Host Action it would otherwise find them switched off (override_depth_), and in
+// a timer set on another slot's page it would take that slot's (timer_page_ctx_).
+void EspidfBleKeyboard::skb_press_(const std::string &action) {
   const uint8_t depth = override_depth_;
+  const int8_t left = timer_left_ctx_;
   override_depth_ = 0;
-  execute_action(name);
+  timer_left_ctx_ = MAX_HOST_SLOTS;   // no slot, so no switch_host:back undoes it
+  execute_action(action);
+  timer_left_ctx_ = left;
   override_depth_ = depth;
 }
 
@@ -954,6 +958,7 @@ __attribute__((noinline)) void EspidfBleKeyboard::run_screen_search_(const std::
   }
   const std::string name = sk_trimmed(arg);
   const uint8_t slot = active_slot_;
+  const std::string app = station(slot);
   ScreenKeysCfg one, two, *cur = &one, *pick = nullptr;
   uint8_t have = 0;   // how many this host has, for saying why none was picked
   for (uint8_t i = 0; i < MAX_SCREEN_KEYS; i++) {
@@ -967,7 +972,7 @@ __attribute__((noinline)) void EspidfBleKeyboard::run_screen_search_(const std::
       break;
     }
     // The one whose app is open wins over one made for any app.
-    if (!cur->app.empty() && cur->app == station_[slot]) {
+    if (!cur->app.empty() && cur->app == app) {
       pick = cur;
       break;
     }
@@ -985,12 +990,12 @@ __attribute__((noinline)) void EspidfBleKeyboard::run_screen_search_(const std::
       if (have == 0)
         ESP_LOGI(TAG, "App search on slot %u: this host has no screen keyboards, so the ordinary search",
                  (unsigned) slot);
-      else if (station_[slot][0] == '\0')
+      else if (app.empty())
         ESP_LOGI(TAG, "App search on slot %u: no app key pressed on this host yet, and no screen keyboard "
                       "for any app, so the ordinary search", (unsigned) slot);
       else
         ESP_LOGI(TAG, "App search on slot %u: no screen keyboard for %s, nor one for any app, so the ordinary search",
-                 (unsigned) slot, station_[slot]);
+                 (unsigned) slot, app.c_str());
       execute_action("search");
     }
     return;
@@ -1006,15 +1011,12 @@ __attribute__((noinline)) void EspidfBleKeyboard::run_screen_search_(const std::
   if (open && !pick->open.empty()) {
     // Pressed as the remote's own keys are: through this host's Host Actions,
     // also when screen_search is itself a key's Host Action (a spare mapped to
-    // screen_search:<name>), whose body runs with them off (override_depth_).
-    const uint8_t depth = override_depth_;
-    override_depth_ = 0;
+    // screen_search:<name>).
     skb_opening_.store(true);
-    execute_action(pick->open);
+    skb_press_(pick->open);
     skb_opening_.store(false);
-    override_depth_ = depth;
   }
-  if (active_slot_ == slot)
+  if (active_slot_ == slot && !stopping_())  // stopped on the way there: not in use
     skb_arm_(slot, g);
   else
     free(g);

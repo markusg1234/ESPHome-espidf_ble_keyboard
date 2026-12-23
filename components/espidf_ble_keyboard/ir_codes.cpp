@@ -65,6 +65,7 @@ static bool parse_ir_body(const std::string &body, uint32_t &carrier, std::vecto
 
 int EspidfBleKeyboard::find_ir_code_(const std::string &name) const {
     if (name.empty()) return -1;
+    LockGuard guard(shared_lock_);
     for (uint8_t i = 0; i < MAX_IR_CODES; i++) {
         if (name == ir_names_[i]) return i;
     }
@@ -118,8 +119,11 @@ EspidfBleKeyboard::IrSave EspidfBleKeyboard::save_ir_code_(const std::string &na
     uint32_t carrier = 0;
     if (body.size() > MAX_IR_LEN || !parse_ir_body(body, carrier, nullptr)) return IrSave::BAD_CODE;
     int index = find_ir_code_(name);
-    for (uint8_t i = 0; index < 0 && i < MAX_IR_CODES; i++) {
-        if (!ir_names_[i][0]) index = i;
+    {
+        LockGuard guard(shared_lock_);
+        for (uint8_t i = 0; index < 0 && i < MAX_IR_CODES; i++) {
+            if (!ir_names_[i][0]) index = i;
+        }
     }
     if (index < 0) return IrSave::FULL;
     nvs_handle_t handle;
@@ -136,8 +140,11 @@ EspidfBleKeyboard::IrSave EspidfBleKeyboard::save_ir_code_(const std::string &na
         ESP_LOGW(TAG, "Could not save IR code \"%s\": NVS write failed", name.c_str());
         return IrSave::WRITE_FAILED;
     }
-    snprintf(ir_names_[index], sizeof(ir_names_[index]), "%s", name.c_str());
-    ir_sizes_[index] = (uint16_t) body.size();
+    {
+        LockGuard guard(shared_lock_);
+        snprintf(ir_names_[index], sizeof(ir_names_[index]), "%s", name.c_str());
+        ir_sizes_[index] = (uint16_t) body.size();
+    }
     ESP_LOGI(TAG, "Saved IR code \"%s\" (%u characters)", name.c_str(), (unsigned) body.size());
     return IrSave::OK;
 }
@@ -166,13 +173,15 @@ bool EspidfBleKeyboard::delete_ir_code(const std::string &name) {
     nvs_erase_key(handle, bkey);
     nvs_commit(handle);
     nvs_close(handle);
+    LockGuard guard(shared_lock_);
     ir_names_[index][0] = '\0';
     ir_sizes_[index] = 0;
     return true;
 }
 
-// From the web task. The name is in place before the state says waiting, and the
-// loop reads it only after seeing that state.
+// From the web task. The name goes in with the state that says waiting, and the
+// loop copies it out only while that is still the state: a second Learn can come
+// in as the first one's code arrives.
 bool EspidfBleKeyboard::ir_learn(const std::string &name) {
     if (ir_rx_ == nullptr) return false;
     if (name.empty()) {
@@ -181,10 +190,13 @@ bool EspidfBleKeyboard::ir_learn(const std::string &name) {
         return true;
     }
     if (!valid_style_id(name)) return false;
-    snprintf(ir_learn_name_, sizeof(ir_learn_name_), "%s", name.c_str());
-    ir_learn_until_ms_.store(millis() + IR_LEARN_MS);
-    ir_learn_state_.store(IR_WAITING);
-    ESP_LOGI(TAG, "Learning \"%s\": press the button on the remote", ir_learn_name_);
+    {
+        LockGuard guard(shared_lock_);
+        snprintf(ir_learn_name_, sizeof(ir_learn_name_), "%s", name.c_str());
+        ir_learn_until_ms_.store(millis() + IR_LEARN_MS);
+        ir_learn_state_.store(IR_WAITING);
+    }
+    ESP_LOGI(TAG, "Learning \"%s\": press the button on the remote", name.c_str());
     return true;
 }
 
@@ -227,25 +239,37 @@ bool EspidfBleKeyboard::ir_on_receive_(remote_base::RemoteReceiveData data) {
         body += std::to_string(v);
     }
     const size_t count = clean.size();
+    char name[sizeof(ir_learn_name_)];
+    {
+        LockGuard guard(shared_lock_);
+        if (ir_learn_state_.load() != IR_WAITING) return false;
+        memcpy(name, ir_learn_name_, sizeof(name));
+    }
     if (body.size() > MAX_IR_LEN) {
-        ESP_LOGW(TAG, "Learning \"%s\": the code is longer than %u characters", ir_learn_name_,
+        ESP_LOGW(TAG, "Learning \"%s\": the code is longer than %u characters", name,
                  (unsigned) MAX_IR_LEN);
         ir_learn_state_.store(IR_FAILED);
         return false;
     }
-    const IrSave result = save_ir_code_(ir_learn_name_, body);
+    const IrSave result = save_ir_code_(name, body);
     ir_learn_state_.store(result == IrSave::OK ? IR_DONE : result == IrSave::FULL ? IR_FULL : IR_FAILED);
     if (result == IrSave::OK)
-        ESP_LOGI(TAG, "Learned \"%s\": %u timings", ir_learn_name_, (unsigned) count);
+        ESP_LOGI(TAG, "Learned \"%s\": %u timings", name, (unsigned) count);
     return false;
 }
 
 void EspidfBleKeyboard::ir_loop_() {
     if (ir_learn_state_.load() != IR_WAITING) return;
-    if ((int32_t) (millis() - ir_learn_until_ms_.load()) < 0) return;
     uint8_t waiting = IR_WAITING;
-    if (ir_learn_state_.compare_exchange_strong(waiting, IR_TIMEOUT))
-        ESP_LOGI(TAG, "Learning \"%s\": nothing heard", ir_learn_name_);
+    char name[sizeof(ir_learn_name_)];
+    {
+        LockGuard guard(shared_lock_);
+        if ((int32_t) (millis() - ir_learn_until_ms_.load()) < 0 ||
+            !ir_learn_state_.compare_exchange_strong(waiting, IR_TIMEOUT))
+            return;
+        memcpy(name, ir_learn_name_, sizeof(name));
+    }
+    ESP_LOGI(TAG, "Learning \"%s\": nothing heard", name);
 }
 
 // The `ir:` action, from whichever task runs the chain. The transmitter fills one

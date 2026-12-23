@@ -1,6 +1,8 @@
 #pragma once
 #include "esphome/core/defines.h"
 #include "esphome/core/component.h"
+#include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include "esphome/components/button/button.h"
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/sensor/sensor.h"
@@ -176,6 +178,9 @@ class EspidfBleKeyboard : public Component
   void on_shutdown() override;
 #endif
   void send_string(const std::string &str);
+  /// Before a send_string() that is meant even if it repeats the last: its guard
+  /// against a service call delivered twice lets this one through.
+  void forget_sent() { last_send_string_ms_ = millis() - 1000; }
   /// Keystrokes queued and not yet typed, counting the one that is down.
   size_t typing_left();
   /// How far the web page's paste may run ahead of the typing: past this many
@@ -300,7 +305,10 @@ class EspidfBleKeyboard : public Component
   /// The one typed text is being spelled on for the active host, or "".
   std::string screen_keys_armed() const;
   /// The spare last pressed for a host — the app it is on, as far as this keyboard knows.
-  const char *station(uint8_t slot) const { return slot < MAX_HOST_SLOTS ? station_[slot] : ""; }
+  std::string station(uint8_t slot) const {
+    LockGuard guard(shared_lock_);
+    return slot < MAX_HOST_SLOTS ? station_[slot] : "";
+  }
   /// A key from a typing box while one is in use: Backspace presses the grid's,
   /// Enter is dropped (it would press the highlighted letter again). True when taken.
   bool screen_keys_take_key(uint8_t modifiers, uint8_t keycode);
@@ -391,18 +399,18 @@ class EspidfBleKeyboard : public Component
   int32_t last_goto_y() const { return last_goto_y_; }
   // Per-host calibration: persist/restore the goto scale per host slot in NVS, so
   // each paired host (different DPI / pointer settings) keeps its own values.
-  void save_goto_scale_for_host();
+  bool save_goto_scale_for_host();   // false: storage refused it, and it holds until the next switch
   void load_goto_scale_for_host(uint8_t slot);
   // Backup/restore accessors: read or write any slot's stored calibration
   // without disturbing the live values (load_goto_scale_for_host applies what it
   // reads, and save_goto_scale_for_host only ever writes the active slot).
   bool get_saved_goto_scale(uint8_t slot, float &x, float &y) const;
-  void set_saved_goto_scale(uint8_t slot, float x, float y);
+  bool set_saved_goto_scale(uint8_t slot, float x, float y);
   // Reset the goto scale back to the YAML-configured defaults and save to host.
-  void reset_goto_scale_for_host() {
+  bool reset_goto_scale_for_host() {
     goto_scale_x_ = yaml_goto_scale_x_;
     goto_scale_y_ = yaml_goto_scale_y_;
-    save_goto_scale_for_host();
+    return save_goto_scale_for_host();
   }
   uint32_t screen_width() const { return screen_w_; }
   uint32_t screen_height() const { return screen_h_; }
@@ -476,6 +484,8 @@ class EspidfBleKeyboard : public Component
   /// lists again when another tab, Home Assistant or a linked keyboard changed
   /// them, instead of showing them as they were until a refresh.
   uint32_t edits() const { return edits_.load(); }
+  /// False, with nothing changed, when it is over a limit, or when storage refuses it,
+  /// which only the log tells apart.
   bool add_macro(const std::string &name, const std::string &action);
   bool update_macro(uint8_t index, const std::string &name, const std::string &action);
   bool delete_macro(uint8_t index);
@@ -514,7 +524,7 @@ class EspidfBleKeyboard : public Component
   OverrideSave set_override(uint8_t slot, const std::string &name, const std::string &action);
   /// Name and action characters of every override held, saved and YAML.
   size_t override_text() const;
-  bool clear_override(uint8_t slot, const std::string &name);
+  OverrideSave clear_override(uint8_t slot, const std::string &name);   // BAD: none of that name
   /// What a slot's Host Actions are called (host_labels.h): its NVS blob of
   /// "name=label\n" lines, "" for none. Read each time and never held — names are
   /// for people, and nothing that runs a key needs one.
@@ -546,13 +556,17 @@ class EspidfBleKeyboard : public Component
   // not, or screen_keys:): a spare given one is a search key, not a station.
   static bool is_screen_keys_action(const std::string &body);
 
+  /// What saving one of a slot's settings came to. Only OK changes anything: BAD is a
+  /// slot or a value it can't take, WRITE_FAILED one that storage refused.
+  enum class SlotSave : uint8_t { OK, BAD, WRITE_FAILED };
+
   // 64, not the button count: "None" in the Remote Buttons panel saves *every*
   // action as hidden, so this ceiling has to clear the whole catalogue with room
   // for the ones added after it. The NVS blob stays well inside its 4000-byte
   // limit at this size (see load_hidden_'s length guard).
   static const uint8_t MAX_HIDDEN = 96;
   const std::vector<std::string> &get_hidden(uint8_t slot) const { return hidden_[slot]; }
-  bool set_hidden(uint8_t slot, const std::vector<std::string> &names);  // replaces the set
+  SlotSave set_hidden(uint8_t slot, const std::vector<std::string> &names);  // replaces the set
   /// The active slot's hidden list as a comma-separated string, for the text sensor.
   std::string hidden_csv(uint8_t slot) const;
 
@@ -576,9 +590,9 @@ class EspidfBleKeyboard : public Component
     std::vector<std::string> names;
   };
   const RepeatCfg &get_repeat(uint8_t slot) const { return repeat_[slot]; }
-  bool set_repeat(uint8_t slot, uint16_t delay, uint16_t rate,
-                  const std::vector<std::string> &names);  // replaces the set
-  void clear_repeat(uint8_t slot);  // back to the page defaults
+  SlotSave set_repeat(uint8_t slot, uint16_t delay, uint16_t rate,
+                      const std::vector<std::string> &names);  // replaces the set
+  SlotSave clear_repeat(uint8_t slot);  // back to the page defaults
 
   // Per-host press-and-hold (push-to-talk) for the web remote. Unlike the repeat
   // list above this one does reach the device: the browser sends a hold on
@@ -586,7 +600,7 @@ class EspidfBleKeyboard : public Component
   // for exactly as long as the button is held.
   static const uint8_t MAX_HOLD = 96;  // clears the whole button catalogue, as MAX_HIDDEN does
   const std::vector<std::string> &get_hold(uint8_t slot) const { return hold_[slot]; }
-  bool set_hold(uint8_t slot, const std::vector<std::string> &names);  // replaces the set
+  SlotSave set_hold(uint8_t slot, const std::vector<std::string> &names);  // replaces the set
   /// The button in `names` that is already in the other per-host list for this
   /// slot, or an empty string. Hold-while-held and repeat-while-held are the
   /// same gesture, so one button cannot be in both.
@@ -622,8 +636,9 @@ class EspidfBleKeyboard : public Component
   }
   /// Persist the choice, and act on it now when it is the active slot — the tick
   /// would otherwise do nothing until the next host switch. The YAML's own value
-  /// is stored as no choice, so the YAML has the slot back. False = bad slot.
-  bool set_slot_broadcast(uint8_t slot, bool on);
+  /// is stored as no choice, so the YAML has the slot back. With must_save false, as
+  /// from a key or an automation, one that storage refuses still holds until a restart.
+  SlotSave set_slot_broadcast(uint8_t slot, bool on, bool must_save = true);
 #ifdef USE_BLE_KB_USB
   // The USB port (usb_hid.cpp): the host slot that is the PC an ESP32-S3 is
   // plugged into. _usb_host in __init__.py has the YAML's rules.
@@ -640,8 +655,8 @@ class EspidfBleKeyboard : public Component
 
   static const uint8_t MAX_STYLE_LEN = 15;
   const std::string &get_remote_style(uint8_t slot) const;
-  /// Empty clears the slot back to the default style. False = bad slot or id.
-  bool set_remote_style(uint8_t slot, const std::string &id);
+  /// Empty clears the slot back to the default style.
+  SlotSave set_remote_style(uint8_t slot, const std::string &id);
   static bool valid_style_id(const std::string &id);
 
   // User-authored styles, stored whole as the compact JSON the page uploads.
@@ -981,7 +996,9 @@ class EspidfBleKeyboard : public Component
   const HostSlot &get_host_slot(uint8_t slot) const { return hosts_[slot]; }
   const uint8_t *get_slot_addr(uint8_t slot) const { return slot_addrs_[slot]; }
   void assign_host_slot_(uint8_t slot, const esp_bd_addr_t addr, esp_ble_addr_type_t addr_type);
-  void save_host_slots_();
+  bool save_host_slots_(bool or_nothing = false);
+  bool restore_host_slot(uint8_t slot, const esp_bd_addr_t addr, esp_ble_addr_type_t addr_type);
+  void remove_host_bonds_(uint8_t slot, const esp_bd_addr_t addr, bool keep_shared);
   /// True if the BLE stack still holds a bond for this slot's address. A slot can
   /// hold an address with no bond (e.g. after a restore) — it will advertise at a
   /// host that then refuses encryption, so the UI must surface the difference.
@@ -1054,7 +1071,7 @@ class EspidfBleKeyboard : public Component
   /// NVS. IRK alone until changed.
   enum : uint8_t { PRESENCE_BY_IRK = 1, PRESENCE_BY_MAC = 2 };
   uint8_t presence_by() const { return presence_by_.load(); }
-  void set_presence_by(uint8_t by);
+  bool set_presence_by(uint8_t by);   // false: storage refused it, and nothing changed
 #endif
 
   void set_host_slot_passkey(uint8_t slot, uint32_t passkey, bool secure_connections) {
@@ -1091,8 +1108,7 @@ class EspidfBleKeyboard : public Component
 
   // Custom text entities
 #ifdef USE_TEXT
-  void add_custom_text(text::Text *t) { custom_texts_.push_back(t); }
-  const std::vector<text::Text *> &get_custom_texts() const { return custom_texts_; }
+  void add_custom_text(text::Text *t);
 #endif
 
   // Buttons defined by other ESPHome platforms (wake_on_lan, template, …) are
@@ -1160,7 +1176,14 @@ class EspidfBleKeyboard : public Component
   /// serves this rather than building it per request: the web task has 4352
   /// bytes of stack and about 860 spare, and walking every source there meant a
   /// call chain of string-building frames on the thinnest stack in the system.
-  const std::string &lcd_status_json() const { return lcd_status_json_; }
+  void append_lcd_status(std::string &json) const {
+    LockGuard guard(shared_lock_);
+    json += lcd_status_json_;
+  }
+  size_t lcd_status_size() const {
+    LockGuard guard(shared_lock_);
+    return lcd_status_json_.size();
+  }
   /// Pending timers for /status, `[["name",seconds,slot],…]`, soonest first.
   void append_timers_json(std::string &out);
   uint8_t timer_count() const { return timer_count_; }
@@ -1409,11 +1432,24 @@ class EspidfBleKeyboard : public Component
   uint16_t cur_abs_x_{16384}, cur_abs_y_{16384};  // last position WE set (center default)
   uint16_t saved_abs_x_{0}, saved_abs_y_{0};
   bool has_saved_abs_{false};
+  // The texts and lists one task may be changing while another reads them. The
+  // lists the page saves are changed on the web server's task alone: macros_,
+  // nvs_overrides_, hidden_, hold_, repeat_, remote_style_, on_connect_ and the IR
+  // codes' names. So a change is made under this lock, and so is every read on
+  // another task; the web server's own reads need none. What a running chain or
+  // the loop leaves behind is always touched under it: last_action_, station_,
+  // lcd_msg_, lcd_status_json_, alternate_index_, once_ran_, custom_texts_.
+  // It can never be waited on for ever, because it is held only to copy a text out
+  // or put one in: nothing under it logs, waits, sends, writes to flash, runs an
+  // action or takes a lock, this one included. local/shared-text-check.py goes
+  // through every use.
+  mutable Mutex shared_lock_;
   std::vector<ButtonInfo> buttons_;
   std::vector<ButtonInfo> macros_;   // user-editable, NVS-persisted
   std::atomic<uint32_t> edits_{0};   // see edits()
+  uint8_t macro_at_[MAX_MACROS]{};   // the place in storage of each
   void load_macros_();
-  void save_macros_();
+  esp_err_t close_macro_places_(uint32_t handle);
 
   // Per-host action overrides. NVS wins over YAML; empty = no override.
   std::vector<ButtonInfo> yaml_overrides_[MAX_HOST_SLOTS];
@@ -1440,20 +1476,27 @@ class EspidfBleKeyboard : public Component
   /// override references it rather than copying its text. Depth-capped.
   /// False if the name doesn't resolve or the depth cap stopped it.
   bool run_macro_by_name_(const std::string &name);
+  /// A copy of a macro's action. False when there is none of that name.
+  bool find_macro_(const std::string &name, std::string &out) const;
 
   /// Backs the `ha_action:<domain>.<service>;k=v;…` action — fires a Home
   /// Assistant action over the native API. Declared unconditionally; the
   /// implementation degrades to a warning without api support.
   void do_ha_action_(const std::string &payload);
 
-  const std::string *find_override_(uint8_t slot, const std::string &name) const;
+  /// A copy of a slot's Host Action for a key. False when it has none.
+  bool find_override_(uint8_t slot, const std::string &name, std::string &out) const;
+  /// The Host Action a key takes when it is pressed: the active host's, or its own
+  /// page's first in a timer set there (timer_page_ctx_).
+  bool key_override_(const std::string &name, std::string &out) const;
+  bool run_override_(const std::string &action);      // a key with a Host Action; false when it has none
+  void run_host_action_(const std::string &action);   // host_action:<slot>:<name>
   void load_overrides_();
   bool save_overrides_(uint8_t slot);
 
   // Per-host hidden buttons (NVS key "hid<slot>", comma-separated names).
   std::vector<std::string> hidden_[MAX_HOST_SLOTS];
   void load_hidden_();
-  void save_hidden_(uint8_t slot);
   void publish_hidden_();  // push the shown slot's list to the text sensor
   void publish_remote_style_();  // push the shown slot's style id to the text sensor
 
@@ -1466,7 +1509,7 @@ class EspidfBleKeyboard : public Component
   uint16_t yaml_advertise_{0xFFFF};
   uint16_t broadcast_pick_{0};
   void load_broadcast_();
-  void save_broadcast_();
+  bool save_broadcast_(uint16_t mask, uint16_t pick);
 
   // LCD panel sources, and the last payload published for them. Every declared
   // source raises a flag on change rather than publishing from whatever task
@@ -1497,6 +1540,8 @@ class EspidfBleKeyboard : public Component
   // it is also how screen_search knows which app's search to open.
   std::string last_action_, lcd_msg_;
   char station_[MAX_HOST_SLOTS][14]{};   // "spare32@long" and its NUL
+  void note_press_(const std::string &action);
+  void set_lcd_msg_(const std::string &action);
 
   // The screen keyboard in use: its grid, and where the highlight is taken to
   // be. Made when one is armed and freed when it is let go; skb_slot_ is all
@@ -1522,7 +1567,7 @@ class EspidfBleKeyboard : public Component
   void skb_disarm_(const char *why);
   void skb_note_press_(const std::string &pressed);   // a key pressed by hand while armed
   void skb_spell_(const std::string &text);
-  void skb_press_(const char *name);
+  void skb_press_(const std::string &action);
   bool skb_backspace_();                  // the grid's own Backspace, if it has one
   void run_screen_keys_(const std::string &arg);     // screen_keys:<name>|off
   void run_screen_search_(const std::string &name, bool open = true);  // screen_search[:<name>]
@@ -1548,10 +1593,11 @@ class EspidfBleKeyboard : public Component
   void run_if_(const std::string &action);
   void run_once_(const std::string &step);   // once:<time>:[<source>:]<action>
   void run_steps_(const std::string &action);
-  /// "<key>=<number>": `key`'s Host Action on `slot`, with each {value} in it
-  /// replaced by the number. False when `action` is not of that form; true once
-  /// handled, dropped included — the typed-text fallback must never see one.
-  bool run_valued_(uint8_t slot, const std::string &action);
+  /// "<key>=<number>": `key`'s Host Action on `slot` (-1: the one a press of it
+  /// takes, key_override_), with each {value} in it replaced by the number. False
+  /// when `action` is not of that form; true once handled, dropped included — the
+  /// typed-text fallback must never see one.
+  bool run_valued_(int slot, const std::string &action);
   // Timers — after:[<name>:]<time>:<action>. RAM only: a restart forgets them, as
   // a TV forgets its sleep timer. An after: runs on whichever task its action came
   // in on and loop() takes the due ones out, so the table has a lock — never held
@@ -1579,6 +1625,22 @@ class EspidfBleKeyboard : public Component
   // The host whose Host Action is running under host_action:N: — the page a key
   // was pressed on, when that is not the active host. -1 otherwise. Per task.
   static inline thread_local int8_t page_slot_ctx_{-1};
+  // While a timer set on a slot that never advertises runs: that slot, else -1.
+  // Each key in it, a macro's too, takes that slot's Host Action first, as on its
+  // page. timer_left_ctx_ is the host its own steps left to visit another one, -1
+  // while they haven't: on a visit a key is the visited host's, until
+  // switch_host:back. Per task, as page_slot_ctx_ is.
+  static inline thread_local int8_t timer_page_ctx_{-1};
+  static inline thread_local int8_t timer_left_ctx_{-1};
+  int8_t timer_page_() const { return timer_left_ctx_ < 0 ? timer_page_ctx_ : (int8_t) -1; }
+  /// Whether the slot has a host: over Bluetooth, or the USB port's PC. One that
+  /// never advertises is a page and nothing more.
+  bool slot_has_host_(int slot) const {
+#ifdef USE_BLE_KB_USB
+    if (slot == usb_slot_) return true;
+#endif
+    return slot_broadcasts((uint8_t) slot);
+  }
   // What again: runs: the macro the step is in (its name, while it runs), else
   // the press its chain started from. Per task, as page_slot_ctx_ is.
   static inline thread_local const std::string *again_macro_{nullptr};
@@ -1696,19 +1758,16 @@ class EspidfBleKeyboard : public Component
   // Per-host hold-to-repeat (NVS key "rpt<slot>", "<delay>,<rate>,name,name").
   RepeatCfg repeat_[MAX_HOST_SLOTS];
   void load_repeat_();
-  void save_repeat_(uint8_t slot);
   void publish_repeat_();  // push the active slot's config to the text sensor
 
   // Per-host press-and-hold (NVS key "hld<slot>", comma-separated names).
   std::vector<std::string> hold_[MAX_HOST_SLOTS];
   void load_hold_();
-  void save_hold_(uint8_t slot);
   void publish_hold_();  // push the active slot's list to the text sensor
 
   // Per-host remote style id (NVS key "rst<slot>"); empty = the default style.
   std::string remote_style_[MAX_HOST_SLOTS];
   void load_remote_style_();
-  void save_remote_style_(uint8_t slot);
 
   // Per-host on-connect action (NVS key "onc<slot>"). loop() watches the link
   // become ready: ready_since_ms_ is when it did (0 while it isn't), and
@@ -2109,7 +2168,8 @@ class EspidfBleKeyboard : public Component
   /// said, so the typing state machine can retry a full queue next loop().
   esp_err_t send_kb_report_(uint8_t extra_mod, uint8_t extra_key);
 #ifdef USE_TEXT
-  std::vector<text::Text *> custom_texts_;
+  std::vector<std::string> custom_texts_;   // what each custom_text_id entity holds
+  void send_custom_text_(const std::string &action);
 #endif
   bool expose_buttons_{true};
   bool external_scanned_{false};
@@ -2181,8 +2241,9 @@ class EspidfBleKeyboard : public Component
   void stop_pop_(uint8_t frame);
   void run_stop_(const std::string &step);
   /// The stop: step a press runs first, or "": leading_stop with this keyboard's
-  /// macros and Host Actions, a fired timer's action included.
-  std::string stop_lead_(const std::string &action);
+  /// macros and Host Actions, a fired timer's action included. `own` is the host
+  /// that timer was set on, -1 for none.
+  std::string stop_lead_(const std::string &action, int own = -1);
   /// delay:, woken by a stop: on a task notification on the action task, in
   /// slices elsewhere.
   void stop_sleep_(uint32_t ms);

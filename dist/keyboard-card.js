@@ -62,18 +62,6 @@ const CARD_VER = new URL(import.meta.url).searchParams.get('v') || 'unversioned'
 console.info(`%c BLE Keyboard %c ${CARD_VER} `,
   'background:#0b6;color:#fff;border-radius:3px 0 0 3px', 'background:#333;color:#fff;border-radius:0 3px 3px 0');
 
-// HID keycodes for printable characters (used when Ctrl/Alt/Win modifiers are active)
-const CHAR_TO_KEYCODE = {
-  'a':0x04,'b':0x05,'c':0x06,'d':0x07,'e':0x08,'f':0x09,'g':0x0A,
-  'h':0x0B,'i':0x0C,'j':0x0D,'k':0x0E,'l':0x0F,'m':0x10,'n':0x11,
-  'o':0x12,'p':0x13,'q':0x14,'r':0x15,'s':0x16,'t':0x17,'u':0x18,
-  'v':0x19,'w':0x1A,'x':0x1B,'y':0x1C,'z':0x1D,
-  '1':0x1E,'2':0x1F,'3':0x20,'4':0x21,'5':0x22,'6':0x23,'7':0x24,
-  '8':0x25,'9':0x26,'0':0x27,
-  '`':0x35,'-':0x2D,'=':0x2E,'[':0x2F,']':0x30,'\\':0x31,
-  ';':0x33,"'":0x34,',':0x36,'.':0x37,'/':0x38,' ':0x2C,
-};
-
 // Keyboard layouts — each key: { label, shiftLabel?, type, char?, shiftChar?, keycode?, mod?, flex? }
 // To add a layout: append an entry below. The matching ASCII/Unicode tables on
 // the ESP side (components/espidf_ble_keyboard/keyboard_layouts.cpp) translate
@@ -394,12 +382,12 @@ be: { name: 'Belgian (AZERTY)', ROWS: [
     { label: '&', shiftLabel: '1', type: 'char', char: '&', shiftChar: '1', altgrLabel: '|' },
     { label: '\u00e9', shiftLabel: '2', type: 'char', char: '\u00e9', shiftChar: '2', altgrLabel: '@' },
     { label: '"', shiftLabel: '3', type: 'char', char: '"', shiftChar: '3', altgrLabel: '#' },
-    { label: "'", shiftLabel: '4', type: 'char', char: "'", shiftChar: '4', altgrLabel: '{' },
-    { label: '(', shiftLabel: '5', type: 'char', char: '(', shiftChar: '5', altgrLabel: '[' },
+    { label: "'", shiftLabel: '4', type: 'char', char: "'", shiftChar: '4' },
+    { label: '(', shiftLabel: '5', type: 'char', char: '(', shiftChar: '5' },
     { label: '\u00a7', shiftLabel: '6', type: 'char', char: '\u00a7', shiftChar: '6', altgrLabel: '^' },
-    { label: '\u00e8', shiftLabel: '7', type: 'char', char: '\u00e8', shiftChar: '7', altgrLabel: '`' },
+    { label: '\u00e8', shiftLabel: '7', type: 'char', char: '\u00e8', shiftChar: '7' },
     { label: '!', shiftLabel: '8', type: 'char', char: '!', shiftChar: '8' },
-    { label: '\u00e7', shiftLabel: '9', type: 'char', char: '\u00e7', shiftChar: '9' },
+    { label: '\u00e7', shiftLabel: '9', type: 'char', char: '\u00e7', shiftChar: '9', altgrLabel: '{' },
     { label: '\u00e0', shiftLabel: '0', type: 'char', char: '\u00e0', shiftChar: '0', altgrLabel: '}' },
     { label: ')', shiftLabel: '\u00b0', type: 'char', char: ')', shiftChar: '\u00b0' },
     { label: '-', shiftLabel: '_', type: 'char', char: '-', shiftChar: '_' },
@@ -436,7 +424,7 @@ be: { name: 'Belgian (AZERTY)', ROWS: [
     { label: 'l', shiftLabel: 'L', type: 'char', char: 'l', shiftChar: 'L' },
     { label: 'm', shiftLabel: 'M', type: 'char', char: 'm', shiftChar: 'M' },
     { label: '\u00f9', shiftLabel: '%', type: 'char', char: '\u00f9', shiftChar: '%' },
-    { label: '\u00b5', shiftLabel: '\u00a3', type: 'char', char: '\u00b5', shiftChar: '\u00a3' },
+    { label: '\u00b5', shiftLabel: '\u00a3', type: 'char', char: '\u00b5', shiftChar: '\u00a3', altgrLabel: '`' },
     { label: 'Enter', type: 'special', keycode: 0x28, flex: 1.75, cls: 'kb-l-bot' },
   ],
   // Shift row \u2014 BE: ISO key <|>, w x c v b n , ; : =
@@ -470,6 +458,20 @@ be: { name: 'Belgian (AZERTY)', ROWS: [
   ],
 ]},
 };
+
+// Each character key's HID code, for Ctrl, Alt, Win and AltGr with it. The code
+// names a place on the keyboard, whatever the layout prints there, so it comes
+// from the key's place in its row: Ctrl+Z is the key right of T on a German
+// keyboard. The fourth row's first is the key a US keyboard does not have, beside
+// Shift.
+const KEY_PLACES = [[], [0x35, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x2D, 0x2E],
+  [0x14, 0x1A, 0x08, 0x15, 0x17, 0x1C, 0x18, 0x0C, 0x12, 0x13, 0x2F, 0x30, 0x31],
+  [0x04, 0x16, 0x07, 0x09, 0x0A, 0x0B, 0x0D, 0x0E, 0x0F, 0x33, 0x34, 0x32],
+  [0x64, 0x1D, 0x1B, 0x06, 0x19, 0x05, 0x11, 0x10, 0x36, 0x37, 0x38], [0x2C]];
+Object.values(LAYOUTS).forEach((layout) => layout.ROWS.forEach((row, r) => {
+  const chars = row.filter((k) => k.type === 'char'), from = r === 4 ? KEY_PLACES[4].length - chars.length : 0;
+  chars.forEach((k, i) => { k.keycode = KEY_PLACES[r][from + i]; });
+}));
 
 // Which hosts the switcher offers. A number is a count, as it always was — 4 is
 // the first four — and a string picks them out by the numbers the switcher
@@ -1374,16 +1376,27 @@ class BleKeyboardCard extends HTMLElement {
     // Delegated event handler. The key fires on pointerUP, not down: a press
     // long enough to be a hold puts the key down on the host instead, and if the
     // tap had already gone on the way down the character would arrive twice.
-    let downBtn = null, sx = 0, sy = 0, live = false;
+    // pid is the finger pressing downBtn: a lift, a slip or a cancel from any
+    // other is not this press's.
+    let downBtn = null, sx = 0, sy = 0, live = false, pid = null;
     card.addEventListener('pointerdown', (e) => {
       const btn = e.target.closest('.key');
       if (!btn) return;
       e.preventDefault();
+      // Another finger landing before the last one lifts, as two thumbs type: the
+      // key still waiting for its lift is sent now, or it was never typed at all.
+      if (downBtn && e.pointerId !== pid) {
+        const waiting = live && !this._heldBtn && !this._holdArmed;
+        setPressed(downBtn, false);
+        if (waiting) this._onKeyPress(keyDefOf(downBtn));
+      }
+      pid = e.pointerId;
       // Lift whatever was still down first. One key's worth of state is kept
       // here, so a second finger would otherwise overwrite the reference to the
       // key already held and leave it down on the host with nothing to release
       // it — two thumbs on a phone is an ordinary way to use this.
       this._endKeyHold();
+      this._holdArmed = false;
       downBtn = btn; sx = e.clientX; sy = e.clientY; live = true;
       setPressed(btn, true);
       // Capture, so a pointer released away from the key still reports here.
@@ -1406,7 +1419,7 @@ class BleKeyboardCard extends HTMLElement {
       }, wait);
     });
     card.addEventListener('pointermove', (e) => {
-      if (!live) return;
+      if (!live || e.pointerId !== pid) return;
       if (Math.abs(e.clientX - sx) + Math.abs(e.clientY - sy) <= 10) return;
       // Past the slop. Before the key is down that is a slip or the start of a
       // scroll and cancels the press. Once it IS down it means nothing: the
@@ -1417,23 +1430,28 @@ class BleKeyboardCard extends HTMLElement {
       live = false; setPressed(downBtn, false);
       clearTimeout(this._holdTimer); this._holdTimer = null;
     });
-    const endPress = () => {
+    const endPress = (e) => {
+      if (e.pointerId !== pid) return;
       clearTimeout(this._holdTimer); this._holdTimer = null;
       if (this._heldBtn) {
         // It typed once on the way down and has been repeating since, so the
         // release is the whole keystroke — tapping as well would type twice.
         this._endKeyHold();
-      } else if (live && downBtn) {
+      } else if (live && downBtn && !this._holdArmed) {
+        // Not once a hold was asked for: it typed the key, even if it never
+        // landed or was let go early, as when the window loses focus.
         this._onKeyPress(keyDefOf(downBtn));
       }
       setPressed(downBtn, false);
-      live = false; downBtn = null;
+      live = false; downBtn = null; pid = null;
     };
     card.addEventListener('pointerup', endPress);
-    card.addEventListener('pointercancel', endPress);
+    // The browser took the touch for something else, a scroll or a gesture of its
+    // own: a key held is let go, and one not yet sent is not typed.
+    card.addEventListener('pointercancel', (e) => { if (e.pointerId === pid) live = false; endPress(e); });
     // Fires after pointerup, so the guard is what stops a double release; it is
     // here for capture being taken away without one.
-    card.addEventListener('lostpointercapture', () => { if (this._heldBtn) endPress(); });
+    card.addEventListener('lostpointercapture', (e) => { if (this._heldBtn) endPress(e); });
   }
 
   // ── Press and hold ──
@@ -1467,7 +1485,6 @@ class BleKeyboardCard extends HTMLElement {
 
   _endKeyHold() {
     clearTimeout(this._holdTimer); this._holdTimer = null;
-    this._holdArmed = false;
     if (!this._heldBtn) return;
     this._heldBtn.classList.remove('pressed');
     this._heldBtn = null;
@@ -1506,7 +1523,7 @@ class BleKeyboardCard extends HTMLElement {
         .then(() => new Promise(r => setTimeout(r, 35))), Promise.resolve());
     }
     // Returned so the paste bar can react to success/failure; key taps ignore it.
-    return this._hass.callService('esphome', `${this._config.device}_send_string`, { keys: text });
+    return this._hass.callService('esphome', this._svc('send_string'), { keys: text });
   }
 
   _buildPasteBar() {
@@ -1617,7 +1634,7 @@ class BleKeyboardCard extends HTMLElement {
   _sendKey(modifier, keycode) {
     if (!this._hass) return undefined;
     if (this._peerName()) return this._runAction(`combo:${modifier}:${keycode}`);
-    return this._hass.callService('esphome', `${this._config.device}_send_key`, { modifier, keycode });
+    return this._hass.callService('esphome', this._svc('send_key'), { modifier, keycode });
   }
 
   // Run an action string on the device. The one route that reaches it from a
@@ -1644,8 +1661,7 @@ class BleKeyboardCard extends HTMLElement {
       if (modBits !== 0) {
         // Modifier combo — send as keycode
         if (this._shift) modBits |= 0x02;
-        const code = CHAR_TO_KEYCODE[keyDef.char];
-        if (code === undefined) return null;
+        const code = keyDef.keycode;
         return { tap: () => this._sendKey(modBits, code), hold: `key_hold:${modBits}:${code}` };
       }
       // Pure typing — use send_string, because which physical key types a
@@ -1779,8 +1795,8 @@ class BleKeyboardCard extends HTMLElement {
     if (chain.length < 2) return;
     let i = this._chainIndex(chain);
     if (wholeKeyboard) {
-      const from = chain[i].peer;
-      do { i = (i + 1) % chain.length; } while (chain[i].peer === from && chain[i].slot !== 0);
+      const from = chain[i].peer, next = chain.findIndex((c, j) => j > i && c.peer !== from);
+      i = next < 0 ? 0 : next;
     } else {
       i = (i + delta + chain.length) % chain.length;
     }
@@ -2076,17 +2092,23 @@ customElements.define('ble-keyboard-card', BleKeyboardCard);
 // one linked keyboard per line, its fields in the order the YAML keys come in.
 //   bedroom | 2 | Bed TV, Bed PC | Bedroom
 // Trailing fields can be left off, and the host count fills itself in from the
-// names when it is missing.
+// names when it is missing. A plain number is a count and anything else picks the
+// hosts out, so one host picked by its number is written 3-3.
+const hostSpecText = (spec) => {
+  if (typeof spec === 'number') return String(spec);
+  const t = (Array.isArray(spec) ? spec.join(', ') : String(spec ?? '')).trim();
+  return /^[1-9]\d*$/.test(t) ? `${t}-${t}` : t;
+};
 const peerHostsToText = (list) => (Array.isArray(list) ? list : []).map((k) =>
-  [k.peer || '', k.slots || 0, (k.names || []).join(', '), k.label || '']
-    .join(' | ').replace(/(\s*\|)+$/, '')).join('\n');
+  [k.peer || '', hostSpecText(k.slots || 0), (k.names || []).join(', '), k.label || '']
+    .join(' | ').replace(/[\s|]+$/, '')).join('\n');
 
 const peerHostsFromText = (text) => String(text).split('\n').map((line) => {
   const f = line.split('|').map((x) => x.trim());
   if (!f[0]) return null;
   const names = (f[2] || '').split(',').map((n) => n.trim()).filter(Boolean);
-  const slots = parseInt(f[1], 10);
-  const entry = { peer: f[0], slots: slots > 0 ? slots : (names.length || 1) };
+  const spec = f[1] || '', count = /^\d+$/.test(spec) ? Number(spec) : 0;
+  const entry = { peer: f[0], slots: count || (hostSlotList(spec).length ? spec : names.length || 1) };
   if (names.length) entry.names = names;
   if (f[3]) entry.label = f[3];
   return entry;
@@ -2141,11 +2163,15 @@ class BleKeyboardCardEditor extends HTMLElement {
       this._config.host_names = this._config.host_names.join(', ');
     }
     // host_slots edits as text, so it can hold a list as well as a count.
-    if (typeof this._config.host_slots === 'number')
-      this._config.host_slots = String(this._config.host_slots);
-    // Same for peer_hosts, a list of mappings that edits as one line each.
+    this._config.host_slots = hostSpecText(this._config.host_slots);
+    // Same for peer_hosts, a list of mappings that edits as one line each. Home
+    // Assistant hands every change back here, so what is being typed is left as it
+    // is while it still says the same: a line half written would be tidied under
+    // the cursor.
     if (Array.isArray(this._config.peer_hosts)) {
-      this._config.peer_hosts = peerHostsToText(this._config.peer_hosts);
+      const typed = this._peerText || '';
+      const same = JSON.stringify(peerHostsFromText(typed)) === JSON.stringify(this._config.peer_hosts);
+      this._config.peer_hosts = same ? typed : peerHostsToText(this._config.peer_hosts);
     }
     this._render();
   }
@@ -2173,6 +2199,7 @@ class BleKeyboardCardEditor extends HTMLElement {
     }
     // peer_hosts edits as lines of text; hand the card its list back.
     if (typeof out.peer_hosts === 'string') {
+      this._peerText = out.peer_hosts;
       const list = peerHostsFromText(out.peer_hosts);
       if (list.length) out.peer_hosts = list;
       else delete out.peer_hosts;

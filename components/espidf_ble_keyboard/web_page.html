@@ -180,6 +180,10 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 .macro-form button{padding:6px 12px;border:none;border-radius:6px;background:var(--accent);color:#fff;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap}
 .macro-form button:active{opacity:.8}
 .macro-form .cancel{background:var(--muted)}
+/* Cancel under Save beside a Host Action's boxes; next to it on a phone, where
+   the first form's buttons wrap onto a line of their own. */
+.ov-btns{display:flex;flex-direction:column;gap:4px}
+@media(max-width:460px){#ov-label~.ov-btns{flex-direction:row}}
 /* Style stepper — the same shape as the toolbar's zoom control, restated here
    because `.macro-form button` above is the more specific rule and would
    otherwise repaint these two as accent-green pills. */
@@ -1226,11 +1230,12 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 <select id="ov-slot"></select>
 <button id="ov-forget" title="Remove the BLE bond for the selected host slot and clear its stored address.&#10;Disconnects it if it is the active host.&#10;&#10;Tap once to arm, tap again to confirm.">Forget Host</button>
 </div>
+<div class="ov-copy-note" id="ov-stay" style="margin-bottom:8px" hidden></div>
 <label class="kb-paste-auto" id="ov-bcast-lbl" style="margin-bottom:8px" title="On: an ordinary BLE host slot &mdash; it advertises, pairs and sends HID.&#10;&#10;Off: the radio stays silent on this slot. Nothing can find or connect to it and HID keys go nowhere, so use it as a remote page whose buttons drive Home Assistant instead &mdash; an IR blaster, say.&#10;&#10;Turning it off while this slot is the active one disconnects its host straight away.&#10;&#10;advertise: in this host's YAML entry sets where it starts. A change made here, or by an advertise: action, holds until the tick goes back to the YAML's value or a reflash changes it."><input type="checkbox" id="ov-bcast">Advertise over Bluetooth</label>
 <div id="ov-list"><span class="prog-empty">Loading...</span></div>
 <div class="ov-copy" id="ov-copy" hidden><span>Copy ticked to:</span><span class="ov-copy-hosts" id="ov-copy-hosts"></span><button class="mod-btn" id="ov-copy-go" disabled>Copy</button></div>
 <div class="ov-copy-note" id="ov-copy-note"></div>
-<div class="macro-form">
+<div class="macro-form ov-edit">
 <input id="ov-name" list="ov-names" placeholder="Action name (e.g. record)" maxlength="31" title="The named action to remap on this host &mdash; start typing to pick from the list.&#10;Only named actions can be overridden; parametric forms like combo: and consumer: always mean exactly what they say.">
 <datalist id="ov-names">
 <option value="record"><option value="play_pause"><option value="stop"><option value="next_track"><option value="prev_track">
@@ -1257,13 +1262,13 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 
 <textarea id="ov-act" placeholder="Replacement action" maxlength="255" rows="5" title="What this action should do on the selected host.&#10;&#10;Examples:&#10;combo:0x0C:0x15 = Win+Alt+R (Game Bar record)&#10;combo:0x01:0x15 = Ctrl+R (Sound Recorder, needs focus)&#10;consumer:0x00B2 = raw HID usage&#10;play_pause = another named action&#10;string:hello = type text&#10;ha_action:remote.send_command;entity_id=remote.X;command=power = fire a Home Assistant action (needs ha_action: true in YAML, and Allow the device to perform Home Assistant actions in HA)&#10;ha_action:button.X = press a Home Assistant button&#10;&#10;Chain steps with a | between them:&#10;combo:0x0C:0x15 | delay:500 | string:rec&#10;&#10;Modifier bits add up: 1=Ctrl, 2=Shift, 4=Alt, 8=Win&#10;so Win+Alt = 12 = 0x0C. Decimal or 0x hex both work."></textarea>
 <select id="ov-preset"><option value="">Preset...</option></select>
-<button id="ov-save">Save</button>
+<div class="ov-btns"><button id="ov-save">Save</button><button id="ov-cancel" class="cancel" title="Empty the boxes without saving">Cancel</button></div>
 </div>
 <div style="font-size:12px;color:var(--muted);margin:10px 0 4px">When this host connects</div>
-<div class="macro-form" style="margin-top:0">
+<div class="macro-form ov-edit" style="margin-top:0">
 <textarea id="onc-act" placeholder="Action to run when it connects (optional)" maxlength="255" rows="4" title="Runs each time this host connects and is ready for keys &mdash; after a switch, a reboot or waking from sleep. Not again within 30 seconds, and not while a macro is visiting this host.&#10;&#10;Any action works, chained with | as above. Empty = nothing."></textarea>
 <select id="onc-preset"><option value="">Preset...</option></select>
-<button id="onc-save">Save</button>
+<div class="ov-btns"><button id="onc-save">Save</button><button id="onc-cancel" class="cancel" title="Put the saved action back">Cancel</button></div>
 </div>
 <div id="onc-note" style="font-size:11px;color:var(--muted);margin-bottom:8px" hidden>This slot doesn&rsquo;t advertise, so its host never connects.</div>
 <div class="hid-panel" id="hid-panel">
@@ -4748,6 +4753,12 @@ function macroRefs(action,out){
     a.substring(10).split('||').forEach(b=>macroRefs(b,out));
     return out;
   }
+  if(a.indexOf('if:')===0){
+    // if:<condition>: <then> || <else>
+    const sep=a.indexOf(':',3);
+    if(sep!==-1)a.substring(sep+1).split('||').forEach(b=>macroRefs(b,out));
+    return out;
+  }
   if(a.indexOf('after:')===0){
     // after:[<name>:]<time>:<action> — only the action can name a macro.
     let rest=a.substring(6),sep=rest.indexOf(':');
@@ -4828,6 +4839,20 @@ function insertStep(el,val){
   el.selectionStart=el.selectionEnd=(head+left+val).length;
 }
 
+// A combo picked from the lists here names its letter by a US keyboard's key. On
+// a host with another layout that letter is on another key, so this gives the one
+// it is on there: Ctrl+Z is combo:1:28 for a German host.
+function comboOn(layout,v){
+  const m=/^combo:(\d+):(\d+)$/.exec(v),n=m?+m[2]:0;
+  const code=n>=4&&n<=29&&(LAYOUTS[layout]||LAYOUTS.us).CODES[String.fromCharCode(93+n)];
+  return code?'combo:'+m[1]+':'+code:v;
+}
+// What a preset list's pick puts in the box. A YAML button's own combo stays as
+// it was written.
+function presetText(sel,layout){
+  return sel.selectedOptions[0].closest('.yaml-preset')?sel.value:comboOn(layout,sel.value);
+}
+
 // ── Buttons & Macros ──
 (function(){
   if(POPOUT)return;   // card is hidden there — don't fetch a list nobody can see
@@ -4839,7 +4864,9 @@ function insertStep(el,val){
   const saveBtn=document.getElementById('macro-save');
   const macrosCard=document.getElementById('macros-card');
   const editToggle=document.getElementById('macro-edit-toggle');
-  let editIdx=-1;
+  // The macro being edited: its place in the list, and its name, which finds that
+  // place again after one above it is deleted, here or from another page.
+  let editIdx=-1,editName='';
 
   // ── Copying macros to a linked keyboard ──
   // The macros ticked here go to the keyboards ticked in the bar, by way of this
@@ -4985,7 +5012,7 @@ function insertStep(el,val){
     }else if(presetSel.value==='__br__'){
       newBranch(actIn);
     }else if(presetSel.value){
-      insertStep(actIn,presetSel.value);
+      insertStep(actIn,presetText(presetSel,currentLayout));
       if(!nameIn.value)nameIn.value=presetSel.options[presetSel.selectedIndex].text;
     }
     presetSel.value='';
@@ -5001,7 +5028,7 @@ function insertStep(el,val){
     if(!keySel.value)return;
     let mod=0;
     modBtns.forEach(b=>{if(b.classList.contains('on'))mod|=parseInt(b.dataset.mod)});
-    const combo='combo:'+mod+':'+keySel.value;
+    const combo=comboOn(currentLayout,'combo:'+mod+':'+keySel.value);
     const label=(mod?[...modBtns].filter(b=>b.classList.contains('on')).map(b=>b.textContent).join('+')+'+':'')+keySel.options[keySel.selectedIndex].text;
     insertStep(actIn,combo);
     if(!nameIn.value)nameIn.value=label;
@@ -5016,6 +5043,7 @@ function insertStep(el,val){
       // Snapshot, so the delete handlers below keep judging "is this the last
       // macro?" against the list they were rendered from.
       const macroCount=knownMacroNames.length;
+      if(editIdx>=0){const b=btns.find(b=>b.editable&&b.name===editName);editIdx=b?b.index:-1}
       if(reflagOverrides)reflagOverrides();
       containerBtns.innerHTML='';
       containerMacros.innerHTML='';
@@ -5059,7 +5087,7 @@ function insertStep(el,val){
           eb.textContent='\u270E';
           eb.title='Edit';
           eb.addEventListener('click',()=>{
-            nameIn.value=b.name;actIn.value=b.action;editIdx=b.index;
+            nameIn.value=b.name;actIn.value=b.action;editIdx=b.index;editName=b.name;
           });
           const db=document.createElement('button');
           db.className='macro-act del';
@@ -5075,8 +5103,10 @@ function insertStep(el,val){
                   +'(run_macro, execute_macro) will point at a different macro. '
                   +'macro:'+b.name+' style references are unaffected.';
             if(confirm(msg)){
-              apiPost('macro_delete',{index:b.index}).then(()=>{
+              apiPost('macro_delete',{index:b.index}).then(r=>{
+                if(!r.ok)return r.text().then(t=>{alert(t)});
                 if(editIdx===b.index){editIdx=-1;nameIn.value='';actIn.value=''}
+                else if(editIdx>b.index)editIdx--;
                 loadButtons();
               });
             }
@@ -5149,6 +5179,9 @@ function insertStep(el,val){
   }
   window.addEventListener('keynames',()=>{if(macrosCard.classList.contains('editing'))spareGroup()});
 
+  // Both boxes emptied by hand gives up the edit: what is typed next is a new
+  // macro, not that one's replacement.
+  [nameIn,actIn].forEach(e=>e.addEventListener('input',()=>{if(!nameIn.value&&!actIn.value)editIdx=-1}));
   saveBtn.addEventListener('click',()=>{
     // Saving means the recording is finished, so take the recorder out of the
     // way first — otherwise the next press would keep appending to a box that
@@ -5206,9 +5239,9 @@ function insertStep(el,val){
   // listed, so a copy sends exactly what was on screen.
   let shownItems=[],picked=new Set(),copyTo=new Set(),hostNames={},allSlots=[];
   // What the on-connect box holds belongs to oncSlot. While it has unsaved
-  // edits, a reload (a host switch moves this card) leaves it alone, and Save
-  // still goes to the slot it was typed for.
-  let oncSlot=null,oncDirty=false;
+  // edits, a reload leaves it alone, and Save goes to the slot it was typed for.
+  // oncWas is the action the device has, which Cancel puts back.
+  let oncSlot=null,oncDirty=false,oncWas='';
   // The same for the Typing boxes.
   let typSlot=null,typDirty=false;
   // Whether each slot advertises, as /hosts last reported it. Kept so the tick
@@ -5216,9 +5249,27 @@ function insertStep(el,val){
   let bcastBySlot={};/*feature:usb*/
   let usbSlot=-1;/*/feature:usb*/
   let slot=null;  // null until the first load picks the active slot
-  // The slot the device is actually on, which is not necessarily the one being
-  // edited — a style change only redraws the remote when the two agree.
+  // The slot the device is on, as the host bar last said (onHostSwitched), which
+  // is not necessarily the one being edited.
   let activeSlot=null;
+
+  // Set when the host changed while something here was half done, and the card
+  // stayed on the host that belongs to (onHostSwitched). Says so by the picker
+  // until the card moves on or the keyboard comes back.
+  let stayed=false;
+  const stayNote=document.getElementById('ov-stay');
+  function showStay(){
+    const on=stayed&&slot!==activeSlot;
+    stayNote.hidden=!on;
+    if(on)stayNote.textContent='The keyboard is on '+hostNames[activeSlot]+' now. This card stayed on '+
+      hostNames[slot]+', where you were editing.';
+  }
+  // What each panel's boxes held when they were last filled, which tells a panel
+  // with unsaved changes from one that is only open.
+  const filled=new Map();
+  const boxesOf=p=>[...p.querySelectorAll('input,select,textarea')].map(e=>e.type==='checkbox'?e.checked:e.value).join('\n');
+  const markFilled=p=>{if(p)filled.set(p,boxesOf(p))};
+  const changed=p=>!!p&&p.classList.contains('open')&&filled.has(p)&&filled.get(p)!==boxesOf(p);
 
   // Reuse the macro form's preset list rather than shipping a second copy of
   // ~60 <option> rows; it stays in sync automatically.
@@ -5230,18 +5281,19 @@ function insertStep(el,val){
     }else if(preset.value==='__br__'){
       newBranch(actIn);
     }else if(preset.value){
-      insertStep(actIn,preset.value);
+      insertStep(actIn,presetText(preset,slotLayout()));
     }
     preset.value='';
   });
 
   function loadSlots(fresh){
     return hostsJSON(fresh).then(d=>{
-      // The slot the remote is drawn for — what this card follows, and what the
-      // style stepper compares against before redrawing the remote live — or,
-      // while a group is away visiting a host, that host (cardSlot).
+      // The slot the remote is drawn for, which this card follows, or, while a
+      // group is away visiting a host, that host (cardSlot).
       if(slot===null)slot=cardSlot(d);
-      activeSlot=cardSlot(d);
+      // From then on onHostSwitched moves it: a read here that is ahead of the
+      // host bar's would pass for that switch having been followed.
+      if(activeSlot===null)activeSlot=cardSlot(d);
       slotSel.innerHTML='';
       d.slots.forEach(s=>{
         const o=document.createElement('option');
@@ -5266,6 +5318,7 @@ function insertStep(el,val){
       });
       allSlots=d.slots.map(s=>s.slot);
       slotSel.value=slot;
+      showStay();
       syncBcast();
       renderCopy();
     });
@@ -5361,6 +5414,7 @@ function insertStep(el,val){
       // Put the tick back where the device still has it.
       bcastBySlot[target]=!on;
       if(slot===target)syncBcast();
+      return r.text().then(t=>{alert(t)});
     }).catch(()=>{
       bcastBySlot[target]=!on;
       if(slot===target)syncBcast();
@@ -5399,8 +5453,11 @@ function insertStep(el,val){
   }
 
   function load(){
-    apiGetJSON('overrides?'+new URLSearchParams({slot:slot})).then(d=>{
-      if(oncIn&&!oncDirty){oncIn.value=d.on_connect||'';oncSlot=slot}
+    const at=slot;
+    apiGetJSON('overrides?'+new URLSearchParams({slot:at})).then(d=>{
+      // An answer asked for again (409) can come after the card has moved on.
+      if(at!==slot)return;
+      if(oncIn){oncWas=d.on_connect||'';if(!oncDirty){oncIn.value=oncWas;oncSlot=slot}}
       if(typDelay&&d.typing&&!typDirty)showTyping(d.typing);
       list.innerHTML='';
       shownItems=withLabels(d);
@@ -5438,14 +5495,17 @@ function insertStep(el,val){
         row.appendChild(n);row.appendChild(a);row.appendChild(tag);
         const eb=document.createElement('button');
         eb.className='macro-act';eb.textContent='✎';eb.title='Edit';
-        eb.addEventListener('click',()=>{nameIn.value=it.name;actIn.value=it.action;labelIn.value=it.label||''});
+        // Not from a row of the host the card has just left: its boxes would be
+        // filled from one host and saved to another.
+        eb.addEventListener('click',()=>{if(at===slot){nameIn.value=it.name;actIn.value=it.action;labelIn.value=it.label||''}});
         row.appendChild(eb);
         if(it.src!=='yaml'){
           const db=document.createElement('button');
           db.className='macro-act del';db.textContent='✕';db.title='Delete (revert to YAML/built-in)';
           db.addEventListener('click',()=>{
-            if(confirm('Delete override "'+(it.label?it.label+'" ('+it.name+')':it.name+'"')+' on slot '+slot+'?')){
-              apiPost('override_clear',{slot:slot,name:it.name}).then(()=>{load();longChanged(it.name);keyNames(true)});
+            if(at===slot&&confirm('Delete override "'+(it.label?it.label+'" ('+it.name+')':it.name+'"')+' on slot '+slot+'?')){
+              apiPost('override_clear',{slot:slot,name:it.name}).then(r=>r.ok||r.text().then(t=>{alert(t)}))
+                .then(()=>{load();longChanged(it.name);keyNames(true)});
             }
           });
           row.appendChild(db);
@@ -5482,6 +5542,7 @@ function insertStep(el,val){
 
   slotSel.addEventListener('change',()=>{
     slot=parseInt(slotSel.value);
+    stayed=false;showStay();
     oncDirty=false;   // picking another host shows that host's action
     typDirty=false;
     picked.clear();copyTo.delete(slot);copyMsg('');
@@ -5585,6 +5646,7 @@ function insertStep(el,val){
       keyNames(true);
     });
   });
+  document.getElementById('ov-cancel').addEventListener('click',()=>{nameIn.value='';actIn.value='';labelIn.value=''});
 
   // ── On-connect action ──
   if(oncIn){
@@ -5596,7 +5658,7 @@ function insertStep(el,val){
     oncPreset.addEventListener('change',()=>{
       if(oncPreset.value==='__alt__')wrapAlternate(oncIn);
       else if(oncPreset.value==='__br__')newBranch(oncIn);
-      else if(oncPreset.value)insertStep(oncIn,oncPreset.value);
+      else if(oncPreset.value)insertStep(oncIn,presetText(oncPreset,slotLayout()));
       oncPreset.value='';
       oncDirty=true;
     });
@@ -5609,6 +5671,7 @@ function insertStep(el,val){
         load();
       });
     });
+    document.getElementById('onc-cancel').addEventListener('click',()=>{oncIn.value=oncWas;oncDirty=false});
   }
 
   loadSlots().then(load).catch(()=>{list.innerHTML='<span class="prog-empty">Error loading</span>'});
@@ -5679,7 +5742,8 @@ function insertStep(el,val){
       .then(r=>r.json())
       .then(d=>{const hidden=d.hidden||[];
                 buildCheckGrid(hidList,b=>hidden.indexOf(b.action)<0)})  // ticked = shown
-      .catch(()=>{hidList.innerHTML='<span class="prog-empty">Error loading</span>'});
+      .catch(()=>{hidList.innerHTML='<span class="prog-empty">Error loading</span>'})
+      .then(()=>markFilled(hidPanel));
   }
 
   if(hidToggle)hidToggle.addEventListener('click',()=>{
@@ -5694,9 +5758,11 @@ function insertStep(el,val){
 
   if(hidSave)hidSave.addEventListener('click',()=>{
     const off=[...hidList.querySelectorAll('input')].filter(c=>!c.checked).map(c=>c.dataset.action);
+    const sent=boxesOf(hidPanel);
     apiPost('hidden_set',{slot:slot,names:off.join(',')})
       .then(r=>{
         if(!r.ok)return r.text().then(t=>{alert(t)});
+        filled.set(hidPanel,sent);
         if(window.applyHidden)window.applyHidden(true);
       });
   });
@@ -5724,7 +5790,8 @@ function insertStep(el,val){
         buildCheckGrid(rptList,b=>d.set?on.indexOf(b.action)>=0:b.rpt,
                        b=>held.indexOf(b.action)>=0?'Set to hold on this host — untick it under "Press and Hold" first':'');
       })
-      .catch(()=>{rptList.innerHTML='<span class="prog-empty">Error loading</span>'});
+      .catch(()=>{rptList.innerHTML='<span class="prog-empty">Error loading</span>'})
+      .then(()=>markFilled(rptPanel));
   }
 
   if(rptToggle)rptToggle.addEventListener('click',()=>{
@@ -5781,7 +5848,8 @@ function insertStep(el,val){
         buildCheckGrid(hldList,b=>on.indexOf(b.action)>=0,
                        b=>rpt.indexOf(b.action)>=0?'Set to repeat on this host — untick it under "Hold to Repeat" first':'');
       })
-      .catch(()=>{hldList.innerHTML='<span class="prog-empty">Error loading</span>'});
+      .catch(()=>{hldList.innerHTML='<span class="prog-empty">Error loading</span>'})
+      .then(()=>markFilled(hldPanel));
   }
 
   if(hldToggle)hldToggle.addEventListener('click',()=>{
@@ -5827,6 +5895,7 @@ function insertStep(el,val){
   // once the device has said — which can be after this host's settings arrived,
   // so the picker calls this again then — and the page's own list until it has.
   let typT=null;
+  const slotLayout=()=>typT&&(typT.layout||typT.layout_def)||currentLayout;
   function typLayouts(){
     if(!typLay||!typT)return;
     const pick=document.getElementById('layoutSel');
@@ -6044,12 +6113,15 @@ function insertStep(el,val){
     skbState();
     skbCopyMsg('');
     skbCopyRender();
+    markFilled(skbPanel);
   }
   // `pick` names the one to show once read: the one just saved, or '' for a new
   // one. Without it, the one that was showing, else the host's first.
   function loadSkb(pick){
     if(!skbPanel)return Promise.resolve();
-    return apiGetJSON('screen_keys?'+new URLSearchParams({slot:slot})).then(d=>{
+    const at=slot;
+    return apiGetJSON('screen_keys?'+new URLSearchParams({slot:at})).then(d=>{
+      if(at!==slot)return;   // as in load()
       skbItems=d.items||[];
       skbArmed=d.armed||'';
       const sel=skbEl('sel'),full=skbItems.length>=(d.max||6);
@@ -6177,24 +6249,47 @@ function insertStep(el,val){
     });
   }
 
+  // Something here is half done for the host shown: text in a Host Action's boxes
+  // or the cursor in one, an on-connect action not saved, Host Actions ticked to
+  // copy, or a panel changed and not saved.
+  function editing(){
+    const a=document.activeElement;
+    return !!(a&&a.tagName!=='BUTTON'&&a.closest('.ov-edit'))||
+      [nameIn,labelIn,actIn].some(e=>e.value.trim())||oncDirty||picked.size>0||
+      (typDirty&&typPanel.classList.contains('open'))||[hidPanel,rptPanel,hldPanel,skbPanel].some(changed);
+  }
+
   // Called by the host bar whenever the device changes host, however that
   // happened — a tap here, a physical button, Home Assistant.
   //
-  // The picker always follows, so this card shows the host you are actually on
-  // rather than whichever one it happened to be left on. Picking a slot by hand
-  // still works exactly as before: choose any host to edit it, and the picker
-  // stays there until the device moves again.
+  // The picker follows, so this card shows the host you are actually on rather
+  // than whichever one it happened to be left on. Picking a slot by hand still
+  // works exactly as before: choose any host to edit it, and the picker stays
+  // there until the device moves again.
+  //
+  // Not in the middle of an edit: the card stays on the host the edit is for,
+  // so Save writes where it was opened, whoever switched. Saved or cancelled,
+  // it follows the next switch.
   window.onHostSwitched=function(newActive){
     if(typeof newActive!=='number'||newActive===activeSlot)return;
     activeSlot=newActive;
+    // A preview belongs to the host it was opened on, so the new host's own
+    // style comes back with it.
+    tplEndPreview();
+    if(slot!==null&&editing()){
+      stayed=true;
+      // The "(active)" marker has moved, and a screen keyboard can only be tried
+      // on the active host.
+      loadSlots().then(()=>{if(skbPanel&&skbPanel.classList.contains('open'))skbState()}).catch(()=>{});
+      return;
+    }
+    stayed=false;
+    typDirty=false;   // left in a closed panel
     slot=newActive;
     // An armed Forget confirm belonged to the slot it was armed on.
     if(forgetBtn)resetForget();
     // As on the picker: the slot moved, so any key on screen is the wrong one.
     irkClear();
-    // A preview belongs to the host it was opened on, so the new host's own
-    // style comes back with it.
-    tplEndPreview();
     // loadSlots repaints the labels too — the "(active)" marker has moved.
     loadSlots().then(()=>{
       load();
@@ -6224,6 +6319,9 @@ function insertStep(el,val){
   let slotTpl={};                       // slot -> stored style id ('' = default)
   let slotNames={};                     // slot -> the name the host bar shows
   let tplOpts=[],tplIdx=0;              // the styles to step through, and where we are
+  // The slot the remote is drawn for. Not activeSlot, which is the visited host's
+  // while a group is away on one, its remote still in the style it opened in.
+  const drawnSlot=()=>LOCAL_HOSTS?styleSlot(LOCAL_HOSTS):activeSlot;
   // Shown beside the builder's Save as well, so what a save did is read where it was pressed.
   function tplNote(m,err){
     for(const el of [tplMsg,document.getElementById('sb-note')])
@@ -6322,7 +6420,7 @@ function insertStep(el,val){
     // A kept style stands in for whatever is asked, so this draws it; a page
     // draws its host's style; and with neither, the host's own comes straight back.
     const p=pageSlot();
-    if(window.applyTemplate)window.applyTemplate(slotTpl[p!==null?p:activeSlot]||'default');
+    if(window.applyTemplate)window.applyTemplate(slotTpl[p!==null?p:drawnSlot()]||'default');
     // A page brings its host's hidden, hold and repeat lists, and leaving one
     // takes them away again — even when the style drawn happens to be the same.
     if(window.applyHidden)window.applyHidden(true);
@@ -6359,25 +6457,28 @@ function insertStep(el,val){
     // erases rather than keeps.
     apiPost('remote_style_set',{slot:slot,id:id==='default'?'':id})
       .then(r=>{
-        if(!r.ok)return r.text().then(t=>{tplNote(t,true)});
+        // Refused: back to the style the host still has, with why.
+        if(!r.ok)return r.text().then(t=>{fillTplSel();tplNote(t,true)});
         slotTpl[slot]=id==='default'?'':id;
         // Read the hosts back now, which also tells every other tab of this
         // browser — their remote and this row follow straight away, not on a poll.
-        if(window.reloadHosts)window.reloadHosts();
+        // Not the copy from a moment ago: it has the old style, and this row would
+        // go back to it.
+        if(window.reloadHosts)window.reloadHosts(true);
         // Stepping through the active host's styles redraws the remote as you
         // go, which is the whole point — so there is nothing to announce. Say
         // something only when the change lands somewhere you can't see.
-        const page=pageSlot();
-        if(styleLock()&&slot===activeSlot){
+        const page=pageSlot(),drawn=drawnSlot();
+        if(styleLock()&&slot===drawn){
           const k=tplById(styleLock());
           tplNote('Saved — this tab stays on '+(k?k.name:styleLock())+'.');
         }
         // The slot this tab draws: a page's host when it shows one.
-        else if(!styleLock()&&slot===(page!==null?page:activeSlot)){
+        else if(!styleLock()&&slot===(page!==null?page:drawn)){
           if(window.applyTemplate)window.applyTemplate(id);
           tplNote('');
         }
-        else if(page!==null&&slot===activeSlot)
+        else if(page!==null&&slot===drawn)
           tplNote('Saved — this tab shows the '+(slotNames[page]||('Host '+(page+1)))+' page.');
         else tplNote('Saved — switch to that host to see it.');
       });
@@ -8650,7 +8751,6 @@ function insertStep(el,val){
     return hostsJSON().then(d=>{
       slotTpl={};
       (d.slots||[]).forEach(s=>{slotTpl[s.slot]=s.tpl||'';slotNames[s.slot]=s.name||('Host '+(s.slot+1))});
-      activeSlot=styleSlot(d);
     }).then(loadCustomTpls).then(()=>{fillTplSel();renderCustomList()})
       .catch(()=>tplNote('Could not read the styles.',true));
   }
@@ -9202,7 +9302,8 @@ function insertStep(el,val){
   [byIrk,byMac].forEach(ck=>{if(ck)ck.addEventListener('change',()=>{
     byHeld=Date.now()+4000;
     const undo=()=>{byHeld=0;ck.checked=!ck.checked};
-    apiPost('presence_by',{irk:byIrk.checked?1:0,mac:byMac.checked?1:0}).then(r=>{if(!r.ok)undo()}).catch(undo);
+    apiPost('presence_by',{irk:byIrk.checked?1:0,mac:byMac.checked?1:0})
+      .then(r=>{if(!r.ok){undo();return r.text().then(t=>{alert(t)})}},undo);
   })});
 
   // ── Backup / Restore ──
@@ -9215,7 +9316,8 @@ function insertStep(el,val){
   // right now, and where it sat) are this browser's business on this screen, and
   // restoring them onto another one would say a window is open that isn't.
   const UI_KEYS=['blekb_theme','blekb_zoom','blekb_sections','blekb_order','blekb_finder_unlocked',
-                 'blekb_paste_auto','blekb_rmt_ontop','blekb_rmt_type_auto','blekb_pad_natural','blekb_kb_ts'];
+                 'blekb_paste_auto','blekb_rmt_ontop','blekb_rmt_type_auto','blekb_pad_natural','blekb_kb_ts',
+                 'blekb_seen_dots'];
   const bkSave=document.getElementById('bk-save');
   const bkLoad=document.getElementById('bk-load');
   const bkFile=document.getElementById('bk-file');
@@ -9335,6 +9437,12 @@ function insertStep(el,val){
     hostsJSON().then(h=>{
       slots=(h.slots||[]).map(s=>s.slot).filter(s=>typeof s==='number');
       if(!slots.length)throw new Error('the device reported no host slots');
+      // A file from a keyboard with more hosts: what it has for the others goes
+      // nowhere here, and one refused write would stop the rest of the restore.
+      const extra=[...new Set([overrides,scales,d.hidden,d.repeat,d.hold,d.remote_styles,d.broadcast,d.on_connect,d.typing,d.screen_keys]
+        .flatMap(m=>m&&typeof m==='object'?Object.keys(m).map(Number):[])
+        .concat(doHosts?hosts.map(x=>x&&x.slot):[]))].filter(n=>Number.isInteger(n)&&!slots.includes(n)).sort((x,y)=>x-y);
+      if(extra.length)notes.push('host slot(s) '+extra.join(', ')+' left out, as this keyboard has only '+slots.length);
       return apiGetHeavy('buttons');
     }).then(btns=>{
       // Delete highest index first so earlier indices don't shift under us.
@@ -9366,7 +9474,7 @@ function insertStep(el,val){
       });
       // Each with the name its host gave it, when the file has one.
       const labels=d.labels&&typeof d.labels==='object'?d.labels:{};
-      Object.keys(overrides).forEach(sl=>{
+      Object.keys(overrides).filter(sl=>slots.includes(+sl)).forEach(sl=>{
         const map=overrides[sl]||{},named=labels[sl]&&typeof labels[sl]==='object'?labels[sl]:{};
         Object.keys(map).forEach(name=>{
           chain=chain.then(()=>post('override_set',{slot:sl,name:name,action:map[name],
@@ -9492,7 +9600,7 @@ function insertStep(el,val){
     }).then(()=>{
       status('Restoring: calibration...');
       let chain=Promise.resolve();
-      Object.keys(scales).forEach(sl=>{
+      Object.keys(scales).filter(sl=>slots.includes(+sl)).forEach(sl=>{
         const v=scales[sl]||{};
         if(typeof v.x!=='number'||typeof v.y!=='number')return;
         chain=chain.then(()=>post('goto_scale_slot',{slot:sl,x:v.x,y:v.y}));
@@ -9503,7 +9611,7 @@ function insertStep(el,val){
       status('Restoring: host slots...');
       let chain=Promise.resolve();
       hosts.forEach(h=>{
-        if(!h||typeof h.slot!=='number'||!h.addr)return;
+        if(!h||!slots.includes(h.slot)||!h.addr)return;
         chain=chain.then(()=>post('set_host_slot',{slot:h.slot,addr:h.addr,type:h.type||0})
           .then(t=>{if(t==='OK-NOBOND')notes.push('host '+h.slot+' needs re-pairing')}));
       });
@@ -9535,10 +9643,6 @@ function insertStep(el,val){
 })();
 
 // ── Keyboard ──
-// CK = character -> raw HID keycode (used for Ctrl+letter combos). Physical
-// positions of letters/digits are identical across US/UK/DE/FR HID, so this
-// table is layout-independent.
-const CK={a:0x04,b:0x05,c:0x06,d:0x07,e:0x08,f:0x09,g:0x0A,h:0x0B,i:0x0C,j:0x0D,k:0x0E,l:0x0F,m:0x10,n:0x11,o:0x12,p:0x13,q:0x14,r:0x15,s:0x16,t:0x17,u:0x18,v:0x19,w:0x1A,x:0x1B,y:0x1C,z:0x1D,'1':0x1E,'2':0x1F,'3':0x20,'4':0x21,'5':0x22,'6':0x23,'7':0x24,'8':0x25,'9':0x26,'0':0x27,'`':0x35,'-':0x2D,'=':0x2E,'[':0x2F,']':0x30,'\\':0x31,';':0x33,"'":0x34,',':0x36,'.':0x37,'/':0x38,' ':0x2C};
 // Per-layout row definitions. To add a layout: append an entry here and a
 // matching ASCII/Unicode table on the C++ side (keyboard_layouts.cpp).
 const LAYOUTS={us:{ROWS:[
@@ -9567,12 +9671,28 @@ de:{ROWS:[
 ]},
 be:{ROWS:[
 [{l:'Esc',t:'s',kc:0x29,f:1.2},{l:'F1',t:'s',kc:0x3A},{l:'F2',t:'s',kc:0x3B},{l:'F3',t:'s',kc:0x3C},{l:'F4',t:'s',kc:0x3D},{l:'F5',t:'s',kc:0x3E},{l:'F6',t:'s',kc:0x3F},{l:'F7',t:'s',kc:0x40},{l:'F8',t:'s',kc:0x41},{l:'F9',t:'s',kc:0x42},{l:'F10',t:'s',kc:0x43},{l:'F11',t:'s',kc:0x44},{l:'F12',t:'s',kc:0x45}],
-[{l:'\u00b2',sl:'\u00b3',t:'c',c:'\u00b2',sc:'\u00b3'},{l:'&',sl:'1',t:'c',c:'&',sc:'1',al:'|'},{l:'\u00e9',sl:'2',t:'c',c:'\u00e9',sc:'2',al:'@'},{l:'"',sl:'3',t:'c',c:'"',sc:'3',al:'#'},{l:"'",sl:'4',t:'c',c:"'",sc:'4',al:'{'},{l:'(',sl:'5',t:'c',c:'(',sc:'5',al:'['},{l:'\u00a7',sl:'6',t:'c',c:'\u00a7',sc:'6',al:'^'},{l:'\u00e8',sl:'7',t:'c',c:'\u00e8',sc:'7',al:'`'},{l:'!',sl:'8',t:'c',c:'!',sc:'8'},{l:'\u00e7',sl:'9',t:'c',c:'\u00e7',sc:'9'},{l:'\u00e0',sl:'0',t:'c',c:'\u00e0',sc:'0',al:'}'},{l:')',sl:'\u00b0',t:'c',c:')',sc:'\u00b0'},{l:'-',sl:'_',t:'c',c:'-',sc:'_'},{l:'Bksp',t:'s',kc:0x2A,f:1.5}],
+[{l:'\u00b2',sl:'\u00b3',t:'c',c:'\u00b2',sc:'\u00b3'},{l:'&',sl:'1',t:'c',c:'&',sc:'1',al:'|'},{l:'\u00e9',sl:'2',t:'c',c:'\u00e9',sc:'2',al:'@'},{l:'"',sl:'3',t:'c',c:'"',sc:'3',al:'#'},{l:"'",sl:'4',t:'c',c:"'",sc:'4'},{l:'(',sl:'5',t:'c',c:'(',sc:'5'},{l:'\u00a7',sl:'6',t:'c',c:'\u00a7',sc:'6',al:'^'},{l:'\u00e8',sl:'7',t:'c',c:'\u00e8',sc:'7'},{l:'!',sl:'8',t:'c',c:'!',sc:'8'},{l:'\u00e7',sl:'9',t:'c',c:'\u00e7',sc:'9',al:'{'},{l:'\u00e0',sl:'0',t:'c',c:'\u00e0',sc:'0',al:'}'},{l:')',sl:'\u00b0',t:'c',c:')',sc:'\u00b0'},{l:'-',sl:'_',t:'c',c:'-',sc:'_'},{l:'Bksp',t:'s',kc:0x2A,f:1.5}],
 [{l:'Tab',t:'s',kc:0x2B,f:1.5},{l:'a',sl:'A',t:'c',c:'a',sc:'A'},{l:'z',sl:'Z',t:'c',c:'z',sc:'Z'},{l:'e',sl:'E',t:'c',c:'e',sc:'E',al:'\u20ac'},{l:'r',sl:'R',t:'c',c:'r',sc:'R'},{l:'t',sl:'T',t:'c',c:'t',sc:'T'},{l:'y',sl:'Y',t:'c',c:'y',sc:'Y'},{l:'u',sl:'U',t:'c',c:'u',sc:'U'},{l:'i',sl:'I',t:'c',c:'i',sc:'I'},{l:'o',sl:'O',t:'c',c:'o',sc:'O'},{l:'p',sl:'P',t:'c',c:'p',sc:'P'},{l:'^',sl:'\u00a8',t:'c',c:'^',sc:'\u00a8',al:'['},{l:'$',sl:'*',t:'c',c:'$',sc:'*',al:']'},{l:'Enter',t:'s',kc:0x28,f:1.25,cls:'kb-l-top'}],
-[{l:'Caps',t:'caps',kc:0x39,f:1.5},{l:'q',sl:'Q',t:'c',c:'q',sc:'Q'},{l:'s',sl:'S',t:'c',c:'s',sc:'S'},{l:'d',sl:'D',t:'c',c:'d',sc:'D'},{l:'f',sl:'F',t:'c',c:'f',sc:'F'},{l:'g',sl:'G',t:'c',c:'g',sc:'G'},{l:'h',sl:'H',t:'c',c:'h',sc:'H'},{l:'j',sl:'J',t:'c',c:'j',sc:'J'},{l:'k',sl:'K',t:'c',c:'k',sc:'K'},{l:'l',sl:'L',t:'c',c:'l',sc:'L'},{l:'m',sl:'M',t:'c',c:'m',sc:'M'},{l:'\u00f9',sl:'%',t:'c',c:'\u00f9',sc:'%'},{l:'\u00b5',sl:'\u00a3',t:'c',c:'\u00b5',sc:'\u00a3'},{l:'Enter',t:'s',kc:0x28,f:1.75,cls:'kb-l-bot'}],
+[{l:'Caps',t:'caps',kc:0x39,f:1.5},{l:'q',sl:'Q',t:'c',c:'q',sc:'Q'},{l:'s',sl:'S',t:'c',c:'s',sc:'S'},{l:'d',sl:'D',t:'c',c:'d',sc:'D'},{l:'f',sl:'F',t:'c',c:'f',sc:'F'},{l:'g',sl:'G',t:'c',c:'g',sc:'G'},{l:'h',sl:'H',t:'c',c:'h',sc:'H'},{l:'j',sl:'J',t:'c',c:'j',sc:'J'},{l:'k',sl:'K',t:'c',c:'k',sc:'K'},{l:'l',sl:'L',t:'c',c:'l',sc:'L'},{l:'m',sl:'M',t:'c',c:'m',sc:'M'},{l:'\u00f9',sl:'%',t:'c',c:'\u00f9',sc:'%'},{l:'\u00b5',sl:'\u00a3',t:'c',c:'\u00b5',sc:'\u00a3',al:'`'},{l:'Enter',t:'s',kc:0x28,f:1.75,cls:'kb-l-bot'}],
 [{l:'Shift',t:'m',mod:'shift',bit:0x02,f:1.25},{l:'<',sl:'>',t:'c',c:'<',sc:'>',al:'\\'},{l:'w',sl:'W',t:'c',c:'w',sc:'W'},{l:'x',sl:'X',t:'c',c:'x',sc:'X'},{l:'c',sl:'C',t:'c',c:'c',sc:'C'},{l:'v',sl:'V',t:'c',c:'v',sc:'V'},{l:'b',sl:'B',t:'c',c:'b',sc:'B'},{l:'n',sl:'N',t:'c',c:'n',sc:'N'},{l:',',sl:'?',t:'c',c:',',sc:'?'},{l:';',sl:'.',t:'c',c:';',sc:'.'},{l:':',sl:'/',t:'c',c:':',sc:'/'},{l:'=',sl:'+',t:'c',c:'=',sc:'+'},{l:'Shift R',t:'m',mod:'rshift',bit:0x20,f:2.75}],
 [{l:'Ctrl',t:'m',mod:'ctrl',bit:0x01,f:1.2},{l:'Win',t:'m',mod:'win',bit:0x08,f:1.2},{l:'Alt',t:'m',mod:'alt',bit:0x04,f:1.2},{l:'',t:'c',c:' ',sc:' ',f:6},{l:'AltGr',t:'m',mod:'altgr',bit:0x40,f:1.2},{l:'Suppr',t:'s',kc:0x4C,f:1.2},{l:'\u2190',t:'s',kc:0x50},{l:'\u2191',t:'s',kc:0x52},{l:'\u2193',t:'s',kc:0x51},{l:'\u2192',t:'s',kc:0x4F}]
 ]}};
+// Each character key's HID code (kc), for Ctrl, Alt, Win and AltGr with it. The
+// code names a place on the keyboard, whatever the layout prints there, so it
+// comes from the key's place in its row: Ctrl+Z is the key right of T on a German
+// keyboard. The fourth row's first is the key a US keyboard does not have, beside
+// Shift. CODES is the same by character.
+const KEY_PLACES=[[],[0x35,0x1E,0x1F,0x20,0x21,0x22,0x23,0x24,0x25,0x26,0x27,0x2D,0x2E],
+  [0x14,0x1A,0x08,0x15,0x17,0x1C,0x18,0x0C,0x12,0x13,0x2F,0x30,0x31],
+  [0x04,0x16,0x07,0x09,0x0A,0x0B,0x0D,0x0E,0x0F,0x33,0x34,0x32],
+  [0x64,0x1D,0x1B,0x06,0x19,0x05,0x11,0x10,0x36,0x37,0x38],[0x2C]];
+Object.values(LAYOUTS).forEach(L=>{
+  L.CODES={};
+  L.ROWS.forEach((row,r)=>{
+    const chars=row.filter(k=>k.t==='c'),from=r===4?KEY_PLACES[4].length-chars.length:0;
+    chars.forEach((k,i)=>{k.kc=L.CODES[k.c]=KEY_PLACES[r][from+i]});
+  });
+});
 let currentLayout='us';
 
 let shift=false,capsLock=false,ctrl=false,alt=false,win=false,rshift=false,altgr=false,shiftLock=false;
@@ -9650,8 +9770,11 @@ function bindKeys(kb,pip){
     else if(el.classList.contains('kb-l-bot'))partner=kb.querySelector('.k.kb-l-top');
     if(partner)partner.classList.toggle('p',on);
   }
-  let sx,sy,ok,ab,sLockT=null,sLockFired=false;
+  // pid is the finger pressing `ab`: a lift, a slip or a cancel from any other
+  // is not this press's.
+  let sx,sy,ok,ab,pid=null,sLockT=null,sLockFired=false;
   function clrSLockT(){if(sLockT){clearTimeout(sLockT);sLockT=null}}
+  const keyOf=el=>(LAYOUTS[layoutOf(kb)]||LAYOUTS.us).ROWS[+el.dataset.r][+el.dataset.k];
 
   // ── Press and hold ──
   // A held key is left DOWN on the host, and the host repeats it at whatever
@@ -9749,7 +9872,15 @@ function bindKeys(kb,pip){
     holdWatch=setTimeout(endKeyHold,15000);
   }
   kb.addEventListener('pointerdown',e=>{
-    ab=e.target.closest('.k');if(!ab)return;
+    const el=e.target.closest('.k');if(!el)return;
+    // Another finger landing before the last one lifts, as two thumbs type: the
+    // key still waiting for its lift is sent now, or it was never typed at all.
+    if(ab&&e.pointerId!==pid){
+      const waiting=ok&&!heldEl&&!holdArmed&&!sLockFired&&ab.isConnected;
+      setKeyP(ab,false);clrSLockT();clrHoldT();
+      if(waiting)onKey(keyOf(ab));
+    }
+    ab=el;pid=e.pointerId;
     // Lift whatever was still down first. One pointer's worth of state is kept
     // here, so a second finger — two thumbs on a phone is the ordinary way to
     // use this — used to overwrite the reference to the key already held and
@@ -9764,8 +9895,7 @@ function bindKeys(kb,pip){
     // release outside the button never fires pointerup on it otherwise, and with
     // a key held that is one left down on the host rather than a lost tap.
     try{ab.setPointerCapture(e.pointerId)}catch(_){}
-    const rows=(LAYOUTS[layoutOf(kb)]||LAYOUTS.us).ROWS;
-    const k=rows[+ab.dataset.r][+ab.dataset.k];
+    const k=keyOf(ab);
     // Long-press (500 ms) on either Shift locks it sticky until tapped again.
     if(k&&k.t==='m'&&(k.mod==='shift'||k.mod==='rshift')){
       sLockT=setTimeout(()=>{
@@ -9794,7 +9924,7 @@ function bindKeys(kb,pip){
     }
   });
   kb.addEventListener('pointermove',e=>{
-    if(!ok)return;
+    if(!ok||e.pointerId!==pid)return;
     if((Math.abs(e.clientX-sx)+Math.abs(e.clientY-sy))<=10)return;
     // Past the slop. Before the key is down, that is a slip or the start of a
     // scroll, and it cancels the press exactly as it always has.
@@ -9811,6 +9941,7 @@ function bindKeys(kb,pip){
     ok=false;setKeyP(ab,false);clrSLockT();clrHoldT();
   });
   kb.addEventListener('pointerup',e=>{
+    if(e.pointerId!==pid)return;
     setKeyP(ab,false);clrSLockT();clrHoldT();
     if(heldEl){
       // It typed once when it went down and has been repeating since, so the
@@ -9822,15 +9953,18 @@ function bindKeys(kb,pip){
       // and the character has already been typed once, or the reply is still on
       // its way and will do it. Either way there is nothing to send from here.
     }else if(ok&&ab&&!sLockFired){
-      const rows=(LAYOUTS[layoutOf(kb)]||LAYOUTS.us).ROWS;const k=rows[+ab.dataset.r][+ab.dataset.k];onKey(k);
+      onKey(keyOf(ab));
     }
-    ok=false;ab=null;sLockFired=false;
+    ok=false;ab=null;sLockFired=false;pid=null;
   });
-  const kbAbort=()=>{setKeyP(ab,false);clrSLockT();endKeyHold();ok=false;ab=null;sLockFired=false};
+  const kbAbort=e=>{
+    if(e.pointerId!==pid)return;
+    setKeyP(ab,false);clrSLockT();endKeyHold();ok=false;ab=null;sLockFired=false;pid=null;
+  };
   kb.addEventListener('pointercancel',kbAbort);
   // Fires after pointerup, so the guard is what keeps this from releasing twice;
   // it is here for the cases where capture is taken away without a pointerup.
-  kb.addEventListener('lostpointercapture',()=>{if(heldEl)kbAbort()});
+  kb.addEventListener('lostpointercapture',e=>{if(heldEl)kbAbort(e)});
   // A key still down when the page stops being looked at would type into
   // whatever the host does next, for as long as it takes someone to notice.
   // Free when nothing is held, so none of these can disturb a remote hold.
@@ -9885,8 +10019,8 @@ function keyRequest(k){
   if(k.t==='c'){
     if(mb!==0){
       if(shift)mb|=0x02;
-      const code=CK[k.c];
-      return code===undefined?null:{ep:'key',params:{modifier:mb,keycode:code}};
+      // On the host's layout, which a style's own keys may not be drawn in.
+      return {ep:'key',params:{modifier:mb,keycode:LAYOUTS[currentLayout].CODES[k.c]||k.kc}};
     }
     const sh=capsKey(k)?((shift||rshift)!==capsLock):(shift||rshift);
     return {ep:'string',params:{keys:sh?k.sc:k.c}};
@@ -10638,17 +10772,43 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
   }
   // `fired` is what keeps hold and tap from both counting: once the hold timer
   // has sent anything, pointerup must NOT send its usual press on release.
-  {let sx,sy,ok,ab,fired=false,downAt=0;
+  // pid is the finger pressing `ab`, and hpid the one keeping hel down on the
+  // host: each press ends with its own finger, not with whichever lifts first.
+  {let sx,sy,ok,ab,fired=false,downAt=0,pid=null,hpid=null,hel=null;
+  // The press in progress is over: sent now, unless it already went.
+  const finish=()=>{
+    if(ab&&ab!==hel)ab.classList.remove('p');
+    // Whether this press went — now, or already as a hold or a repeat — which is
+    // what shuts the group the key is in. One a drag called off leaves it up.
+    const el=ab,sent=!!(ab&&ab!==hel&&(ok||fired));
+    if(ok&&ab&&!fired){
+      const act=ab.dataset.action;
+      // The elapsed time too, not just the timer: a picture-in-picture window's
+      // opener can have its timers held back, and a long press is still one.
+      if(longs(act)&&Date.now()-downAt>=LONG_MS)longPress(ab,act);
+      else press(act,ab);
+    }
+    ok=false;ab=null;fired=false;pid=null;stopRepeat();
+    if(sent)grp.done(el);
+  };
+  const letGo=()=>{const el=hel;hpid=hel=null;if(el)el.classList.remove('p');endHold();return el};
   card.addEventListener('pointerdown',e=>{
+    // A finger landing between the keys changes nothing.
+    const btn=e.target.closest('.rmt-btn');if(!btn)return;
     // Only one repeat at a time. ri/rt are single handles shared by every button,
     // so pressing a second button while the first is still held used to overwrite
     // them — and the pointerup that followed cleared only the second, leaving the
     // first firing at rptRate until the page was reloaded. A thumb on the d-pad
-    // and another on the volume rocker is exactly how a remote gets held. Before
-    // the button lookup, so a finger landing off-button clears it too: that path
-    // clobbers `ab` on its way out and would strand the same interval.
+    // and another on the volume rocker is exactly how a remote gets held.
     stopRepeat();
-    ab=e.target.closest('.rmt-btn');if(!ab)return;
+    // The key under the last finger was still waiting for its lift: sent now, or
+    // it was never sent at all. That can shut the group both keys were in.
+    if(ab&&e.pointerId!==pid){
+      if(!ab.isConnected)ok=false;
+      finish();
+      if(!btn.getClientRects().length)return;
+    }
+    ab=btn;pid=e.pointerId;
     sx=e.clientX;sy=e.clientY;ok=true;fired=false;downAt=Date.now();ab.classList.add('p');
     const act=ab.dataset.action;
     // Hold wins outright: it goes down now, not after a threshold, because a
@@ -10656,7 +10816,10 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
     // fired=true keeps pointerup from also sending the ordinary press. While a
     // macro is recorded the key taps instead, on release, with no repeat or long
     // action, so the recording has it.
-    if(holds(act)){if(!recording()){fired=true;startHold(ab,act)}return}
+    if(holds(act)){
+      if(!recording()){fired=true;if(hel)letGo();hpid=pid;hel=ab;startHold(ab,act)}
+      return;
+    }
     // A key with a long action: nothing yet. Held past LONG_MS it sends the
     // long one; let go sooner and pointerup sends the tap.
     if(longs(act)){
@@ -10674,23 +10837,17 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
       ri=setInterval(()=>press(act),rptRate);
     },rptDelay);
   });
-  card.addEventListener('pointermove',e=>{if(ok&&(Math.abs(e.clientX-sx)+Math.abs(e.clientY-sy))>10){ok=false;if(ab)ab.classList.remove('p');stopRepeat()}});
-  card.addEventListener('pointerup',()=>{
-    if(ab)ab.classList.remove('p');
-    // Whether this press went — now, or already as a hold or a repeat — which is
-    // what shuts the group the key is in. One a drag called off leaves it up.
-    const el=ab,sent=!!(ab&&(ok||fired));
-    if(ok&&ab&&!fired){
-      const act=ab.dataset.action;
-      // The elapsed time too, not just the timer: a picture-in-picture window's
-      // opener can have its timers held back, and a long press is still one.
-      if(longs(act)&&Date.now()-downAt>=LONG_MS)longPress(ab,act);
-      else press(act,ab);
-    }
-    ok=false;ab=null;fired=false;stopRepeat();endHold();
-    if(sent)grp.done(el);
+  card.addEventListener('pointermove',e=>{if(ok&&e.pointerId===pid&&(Math.abs(e.clientX-sx)+Math.abs(e.clientY-sy))>10){ok=false;if(ab)ab.classList.remove('p');stopRepeat()}});
+  card.addEventListener('pointerup',e=>{
+    const held=e.pointerId===hpid?letGo():null;
+    if(e.pointerId===pid)finish();
+    if(held)grp.done(held);
   });
-  const abort=()=>{if(ab)ab.classList.remove('p');ok=false;ab=null;fired=false;stopRepeat();endHold()};
+  const abort=e=>{
+    if(e.pointerId===hpid)letGo();
+    if(e.pointerId!==pid)return;
+    if(ab)ab.classList.remove('p');ok=false;ab=null;fired=false;pid=null;stopRepeat();
+  };
   card.addEventListener('pointercancel',abort);
   // Releasing outside the card never fires pointerup on it, which would strand a
   // running interval hammering the device. The 10px drag cancel usually catches
@@ -12556,11 +12713,22 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
       draw();
     }).catch(()=>draw());
   }
+  // A scale to keep. Storage may refuse it: the keyboard uses it all the same, until
+  // the host changes, so the line says that instead of taking the number back.
+  let unkept='';
+  function keepScale(p){
+    return api('goto_scale',p).then(r=>{
+      if(!r||!calInfo)return;
+      if(!r.ok)return r.text().then(t=>{calInfo.textContent=unkept='In use for now, but not saved. '+t});
+      if(unkept&&calInfo.textContent===unkept)calInfo.textContent='';
+      unkept='';
+    });
+  }
   // input = live preview; change (commit) = also persist to the active host
-  if(scaleInX){scaleInX.addEventListener('input',()=>{const v=parseFloat(scaleInX.value);if(v>=0.05&&v<=20)api('goto_scale',{vx:v})});scaleInX.addEventListener('change',()=>{const v=parseFloat(scaleInX.value);if(v>=0.05&&v<=20)api('goto_scale',{vx:v,save:1})})}
-  if(scaleInY){scaleInY.addEventListener('input',()=>{const v=parseFloat(scaleInY.value);if(v>=0.05&&v<=20)api('goto_scale',{vy:v})});scaleInY.addEventListener('change',()=>{const v=parseFloat(scaleInY.value);if(v>=0.05&&v<=20)api('goto_scale',{vy:v,save:1})})}
+  if(scaleInX){scaleInX.addEventListener('input',()=>{const v=parseFloat(scaleInX.value);if(v>=0.05&&v<=20)api('goto_scale',{vx:v})});scaleInX.addEventListener('change',()=>{const v=parseFloat(scaleInX.value);if(v>=0.05&&v<=20)keepScale({vx:v,save:1})})}
+  if(scaleInY){scaleInY.addEventListener('input',()=>{const v=parseFloat(scaleInY.value);if(v>=0.05&&v<=20)api('goto_scale',{vy:v})});scaleInY.addEventListener('change',()=>{const v=parseFloat(scaleInY.value);if(v>=0.05&&v<=20)keepScale({vy:v,save:1})})}
   // +/- nudge buttons: step 0.001, applied live and saved to the active host
-  function nudge(inp,ax,d){if(!inp)return;let v=(parseFloat(inp.value)||1)+d;v=Math.round(Math.max(0.05,Math.min(20,v))*10000)/10000;inp.value=v.toFixed(4);api('goto_scale',ax==='x'?{vx:v,save:1}:{vy:v,save:1})}
+  function nudge(inp,ax,d){if(!inp)return;let v=(parseFloat(inp.value)||1)+d;v=Math.round(Math.max(0.05,Math.min(20,v))*10000)/10000;inp.value=v.toFixed(4);keepScale(ax==='x'?{vx:v,save:1}:{vy:v,save:1})}
   [['sx-dn',scaleInX,'x',-0.0001],['sx-up',scaleInX,'x',0.0001],['sy-dn',scaleInY,'y',-0.0001],['sy-up',scaleInY,'y',0.0001]].forEach(a=>{const b=document.getElementById(a[0]);if(b)b.addEventListener('click',()=>nudge(a[1],a[2],a[3]))});
   // Goto-target nudge (5px): move the cursor and update the value + markers
   function nudgeGoto(ax,d){
@@ -12573,7 +12741,7 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
   }
   [['gx-dn','x',-1],['gx-up','x',1],['gy-dn','y',-1],['gy-up','y',1]].forEach(a=>{const b=document.getElementById(a[0]);if(b)b.addEventListener('click',()=>nudgeGoto(a[1],a[2]))});
   // Reset scale to YAML defaults (per host), then refresh the inputs
-  {const rb=document.getElementById('sc-reset');if(rb)rb.addEventListener('click',()=>{api('goto_scale',{reset:1});setTimeout(load,200)})}
+  {const rb=document.getElementById('sc-reset');if(rb)rb.addEventListener('click',()=>{keepScale({reset:1});setTimeout(load,200)})}
   function aim(e){
     const r=map.getBoundingClientRect();
     let px=(e.clientX-r.left)/r.width,py=(e.clientY-r.top)/r.height;
@@ -12604,9 +12772,9 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
     const E=3,minWX=-OX,maxWX=SW-OX,minWY=-OY,maxWY=SH-OY;
     const xClamp=isFinite(ax)&&(ax<=minWX+E||ax>=maxWX-E);
     const yClamp=isFinite(ay)&&(ay<=minWY+E||ay>=maxWY-E);
-    if(isFinite(ax)&&ax!==0&&lastTx!==0&&!xClamp){const cur=parseFloat(scaleInX.value)||1;const ns=Math.round(Math.max(0.05,Math.min(20,cur*lastTx/ax))*10000)/10000;scaleInX.value=ns.toFixed(4);api('goto_scale',{vx:ns,save:1});out.push('X '+ns.toFixed(4))}
+    if(isFinite(ax)&&ax!==0&&lastTx!==0&&!xClamp){const cur=parseFloat(scaleInX.value)||1;const ns=Math.round(Math.max(0.05,Math.min(20,cur*lastTx/ax))*10000)/10000;scaleInX.value=ns.toFixed(4);keepScale({vx:ns,save:1});out.push('X '+ns.toFixed(4))}
     else if(xClamp)warn.push('X hit the screen edge');
-    if(isFinite(ay)&&ay!==0&&lastTy!==0&&!yClamp){const cur=parseFloat(scaleInY.value)||1;const ns=Math.round(Math.max(0.05,Math.min(20,cur*lastTy/ay))*10000)/10000;scaleInY.value=ns.toFixed(4);api('goto_scale',{vy:ns,save:1});out.push('Y '+ns.toFixed(4))}
+    if(isFinite(ay)&&ay!==0&&lastTy!==0&&!yClamp){const cur=parseFloat(scaleInY.value)||1;const ns=Math.round(Math.max(0.05,Math.min(20,cur*lastTy/ay))*10000)/10000;scaleInY.value=ns.toFixed(4);keepScale({vy:ns,save:1});out.push('Y '+ns.toFixed(4))}
     else if(yClamp)warn.push('Y hit the screen edge');
     let msg=out.length?('new scale → '+out.join('  ')):'';
     if(warn.length)msg+=(msg?' · ':'')+warn.join('; ')+' (clamped — aim nearer the middle)';

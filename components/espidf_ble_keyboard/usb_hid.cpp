@@ -235,6 +235,7 @@ void EspidfBleKeyboard::usb_loop_() {
     if (usb_state_.exchange(state) != state && active_slot_ == usb_slot_) pending_lcd_publish_.store(true);  // @state
     // Nothing left over is for whichever PC is plugged in next.
     if (!mounted && usb_queued() > 0) usb_drop_queued();
+    if (!mounted) s_usb_leds.store(-1);  // nor are the last one's lock keys
 
     const bool active = active_slot_ == usb_slot_;
     if (usb_linked_.load()) {

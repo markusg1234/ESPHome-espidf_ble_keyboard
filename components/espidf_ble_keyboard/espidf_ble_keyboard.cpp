@@ -1062,7 +1062,7 @@ static void gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_
                     uint8_t i = (uint8_t) hit;
                     if (dc_reason == 0x06) {
                         ESP_LOGW(TAG, "GATTS: Slot %u lost our key (0x06); removing the bond", i);
-                        esp_ble_remove_bond_device(s_instance->peer_addr_);
+                        s_instance->remove_host_bonds_(i, s_instance->peer_addr_, false);
                         s_instance->queue_bond_log(BOND_LOSS_DISCONNECT, dc_reason, i,
                                                    s_instance->peer_addr_);
                     } else {
@@ -1480,39 +1480,98 @@ bool EspidfBleKeyboard::host_slot_identifiable(uint8_t slot) const {
     return peer_identity_addr(hosts_[slot].addr, id);
 }
 
-void EspidfBleKeyboard::save_host_slots_() {
-    nvs_handle_t handle;
-    if (nvs_open("espidf_ble_kb", NVS_READWRITE, &handle) != ESP_OK) return;
-
-    uint8_t count = 0;
-    for (uint8_t i = 0; i < MAX_HOST_SLOTS; i++) {
-        char key[12];
-        if (hosts_[i].occupied) {
-            snprintf(key, sizeof(key), "host%u_addr", i);
-            nvs_set_blob(handle, key, hosts_[i].addr, sizeof(esp_bd_addr_t));
-            snprintf(key, sizeof(key), "host%u_type", i);
-            nvs_set_u8(handle, key, (uint8_t) hosts_[i].addr_type);
-            snprintf(key, sizeof(key), "host%u_id", i);
-            if (hosts_[i].has_identity) {
-                nvs_set_blob(handle, key, hosts_[i].identity, sizeof(esp_bd_addr_t));
-            } else {
-                nvs_erase_key(handle, key);
-            }
-            count = i + 1;
-        } else {
-            // Erase stale entries
-            snprintf(key, sizeof(key), "host%u_addr", i);
-            nvs_erase_key(handle, key);
-            snprintf(key, sizeof(key), "host%u_type", i);
-            nvs_erase_key(handle, key);
-            snprintf(key, sizeof(key), "host%u_id", i);
-            nvs_erase_key(handle, key);
-        }
-    }
-    nvs_set_u8(handle, "host_cnt", count);
-    nvs_set_u8(handle, "host_act", active_slot_);
-    nvs_commit(handle);
+// The first thing that went wrong, the commit included.
+static esp_err_t close_storage(nvs_handle_t handle, esp_err_t err) {
+    const esp_err_t done = nvs_commit(handle);
     nvs_close(handle);
+    return err != ESP_OK ? err : done;
+}
+
+// One of a slot's settings, a text under <prefix><slot>, or nothing there when it is
+// empty. Its setter saves first and changes the setting after, so one that storage
+// refuses stays what it was, here and after a restart.
+static bool save_slot_text(const char *prefix, uint8_t slot, const char *what, const std::string &text) {
+    char key[12];
+    snprintf(key, sizeof(key), "%s%u", prefix, (unsigned) slot);
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open("espidf_ble_kb", NVS_READWRITE, &handle);
+    if (err == ESP_OK) {
+        err = text.empty() ? nvs_erase_key(handle, key) : nvs_set_str(handle, key, text.c_str());
+        if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;   // clearing one that was never set
+        err = close_storage(handle, err);
+    }
+    if (err != ESP_OK) ESP_LOGW(TAG, "%s for host %u not saved: %s", what, (unsigned) slot, esp_err_to_name(err));
+    return err == ESP_OK;
+}
+
+static std::string join_names(const std::vector<std::string> &names) {
+    std::string out;
+    for (const auto &n : names) {
+        if (!out.empty()) out += ",";
+        out += n;
+    }
+    return out;
+}
+
+// The hosts there are first, then what the empty slots still hold, so a host that moves
+// to another slot leaves its old one only once it is in the new. When storage refuses
+// one, what the empty slots held may be the room it needs: they are cleared and it is
+// tried again, but not with or_nothing, which has to be able to put everything back.
+bool EspidfBleKeyboard::save_host_slots_(bool or_nothing) {
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open("espidf_ble_kb", NVS_READWRITE, &handle);
+    if (err == ESP_OK) {
+        // The first thing refused, with everything after it still tried.
+        auto put = [&err](esp_err_t done) { if (err == ESP_OK && done != ESP_ERR_NVS_NOT_FOUND) err = done; };
+        // How far load_host_slots_() looks goes first: without it a new host in the
+        // last slot isn't found, and raised for nothing it finds an empty slot.
+        uint8_t count = 0;
+        for (uint8_t i = 0; i < MAX_HOST_SLOTS; i++)
+            if (hosts_[i].occupied) count = i + 1;
+        auto write = [&]() {
+            put(nvs_set_u8(handle, "host_cnt", count));
+            for (uint8_t i = 0; i < MAX_HOST_SLOTS; i++) {
+                if (!hosts_[i].occupied) continue;
+                char key[12];
+                snprintf(key, sizeof(key), "host%u_addr", i);
+                put(nvs_set_blob(handle, key, hosts_[i].addr, sizeof(esp_bd_addr_t)));
+                snprintf(key, sizeof(key), "host%u_type", i);
+                put(nvs_set_u8(handle, key, (uint8_t) hosts_[i].addr_type));
+                snprintf(key, sizeof(key), "host%u_id", i);
+                put(hosts_[i].has_identity ? nvs_set_blob(handle, key, hosts_[i].identity, sizeof(esp_bd_addr_t))
+                                           : nvs_erase_key(handle, key));
+            }
+            put(nvs_set_u8(handle, "host_act", active_slot_));
+        };
+        write();
+        const bool refused = err != ESP_OK;
+        if (!refused || !or_nothing) {
+            err = ESP_OK;
+            for (uint8_t i = 0; i < MAX_HOST_SLOTS; i++) {
+                if (hosts_[i].occupied) continue;
+                for (const char *part : {"addr", "type", "id"}) {
+                    char key[12];
+                    snprintf(key, sizeof(key), "host%u_%s", i, part);
+                    put(nvs_erase_key(handle, key));
+                }
+            }
+            if (refused) write();
+        }
+        err = close_storage(handle, err);
+    }
+    if (err != ESP_OK) ESP_LOGW(TAG, "Host slots not saved: %s", esp_err_to_name(err));
+    return err == ESP_OK;
+}
+
+// A backup's host, put back in its slot, or refused with every slot as it was: the
+// second save takes out what the first got in, for which that left room.
+bool EspidfBleKeyboard::restore_host_slot(uint8_t slot, const esp_bd_addr_t addr, esp_ble_addr_type_t addr_type) {
+    const std::vector<HostSlot> was(hosts_, hosts_ + MAX_HOST_SLOTS);
+    assign_host_slot_(slot, addr, addr_type);
+    if (save_host_slots_(true)) return true;
+    std::copy(was.begin(), was.end(), hosts_);
+    save_host_slots_();
+    return false;
 }
 
 // ── Per-host action overrides (YAML defaults + NVS, web-editable) ─
@@ -1558,13 +1617,22 @@ size_t EspidfBleKeyboard::override_text() const {
     return n;
 }
 
-const std::string *EspidfBleKeyboard::find_override_(uint8_t slot, const std::string &name) const {
-    if (slot >= MAX_HOST_SLOTS) return nullptr;
-    for (const auto &o : nvs_overrides_[slot])
-        if (o.name == name) return &o.action;
-    for (const auto &o : yaml_overrides_[slot])
-        if (o.name == name) return &o.action;
-    return nullptr;
+bool EspidfBleKeyboard::find_override_(uint8_t slot, const std::string &name, std::string &out) const {
+    if (slot >= MAX_HOST_SLOTS) return false;
+    LockGuard guard(shared_lock_);
+    for (const auto *list : {&nvs_overrides_[slot], &yaml_overrides_[slot]}) {
+        for (const auto &o : *list) {
+            if (o.name != name) continue;
+            out = o.action;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool EspidfBleKeyboard::key_override_(const std::string &name, std::string &out) const {
+    const int8_t page = timer_page_();
+    return (page >= 0 && find_override_((uint8_t) page, name, out)) || find_override_(active_slot_, name, out);
 }
 
 EspidfBleKeyboard::OverrideSave EspidfBleKeyboard::set_override(uint8_t slot, const std::string &name,
@@ -1582,10 +1650,14 @@ EspidfBleKeyboard::OverrideSave EspidfBleKeyboard::set_override(uint8_t slot, co
         if (action.size() > o.action.size() &&
             override_text() + (action.size() - o.action.size()) > MAX_OVERRIDE_TEXT)
             return OverrideSave::TEXT_FULL;
-        std::string was = o.action;
-        o.action = action;
+        std::string was = action;
+        {
+            LockGuard guard(shared_lock_);
+            o.action.swap(was);  // `was` is the old text from here
+        }
         if (!save_overrides_(slot)) {
-            o.action = was;  // RAM must not claim what storage lost
+            LockGuard guard(shared_lock_);
+            o.action.swap(was);  // RAM must not claim what storage lost
             return OverrideSave::WRITE_FAILED;
         }
         ESP_LOGI(TAG, "Override slot %u: %s -> %s", (unsigned) slot, name.c_str(), action.c_str());
@@ -1593,8 +1665,12 @@ EspidfBleKeyboard::OverrideSave EspidfBleKeyboard::set_override(uint8_t slot, co
     }
     if (list.size() >= MAX_OVERRIDES) return OverrideSave::HOST_FULL;
     if (override_text() + name.size() + action.size() > MAX_OVERRIDE_TEXT) return OverrideSave::TEXT_FULL;
-    list.push_back({name, action});
+    {
+        LockGuard guard(shared_lock_);
+        list.push_back({name, action});
+    }
     if (!save_overrides_(slot)) {
+        LockGuard guard(shared_lock_);
         list.pop_back();
         return OverrideSave::WRITE_FAILED;
     }
@@ -1604,18 +1680,28 @@ EspidfBleKeyboard::OverrideSave EspidfBleKeyboard::set_override(uint8_t slot, co
     return OverrideSave::OK;
 }
 
-bool EspidfBleKeyboard::clear_override(uint8_t slot, const std::string &name) {
-    if (slot >= MAX_HOST_SLOTS) return false;
-    for (size_t i = 0; i < nvs_overrides_[slot].size(); i++) {
-        if (nvs_overrides_[slot][i].name == name) {
-            nvs_overrides_[slot].erase(nvs_overrides_[slot].begin() + i);
-            save_overrides_(slot);
-            ESP_LOGI(TAG, "Cleared override slot %u: %s", (unsigned) slot, name.c_str());
-            if (is_long_name(name) && slot == style_slot()) request_publish_(PUB_HOLD);
-            return true;
+EspidfBleKeyboard::OverrideSave EspidfBleKeyboard::clear_override(uint8_t slot, const std::string &name) {
+    if (slot >= MAX_HOST_SLOTS) return OverrideSave::BAD;
+    auto &list = nvs_overrides_[slot];
+    for (size_t i = 0; i < list.size(); i++) {
+        if (list[i].name != name) continue;
+        ButtonInfo gone;
+        {
+            LockGuard guard(shared_lock_);
+            gone = std::move(list[i]);
+            list.erase(list.begin() + i);
         }
+        // Writes the rest of the list anew, so unlike a macro's delete it needs room.
+        if (!save_overrides_(slot)) {
+            LockGuard guard(shared_lock_);
+            list.insert(list.begin() + i, std::move(gone));
+            return OverrideSave::WRITE_FAILED;
+        }
+        ESP_LOGI(TAG, "Cleared override slot %u: %s", (unsigned) slot, name.c_str());
+        if (is_long_name(name) && slot == style_slot()) request_publish_(PUB_HOLD);
+        return OverrideSave::OK;
     }
-    return false;
+    return OverrideSave::BAD;
 }
 
 // Names for Host Actions (host_labels.h): one NVS blob a slot, ovl<slot>. As many
@@ -1731,7 +1817,8 @@ bool EspidfBleKeyboard::save_overrides_(uint8_t slot) {
 
     bool ok = true;
     if (nvs_overrides_[slot].empty()) {
-        nvs_erase_key(handle, key);
+        const esp_err_t err = nvs_erase_key(handle, key);
+        ok = err == ESP_OK || err == ESP_ERR_NVS_NOT_FOUND;
     } else {
         std::string blob;
         for (const auto &o : nvs_overrides_[slot]) {
@@ -1760,6 +1847,7 @@ bool EspidfBleKeyboard::save_overrides_(uint8_t slot) {
 std::string EspidfBleKeyboard::hidden_csv(uint8_t slot) const {
     std::string out;
     if (slot >= MAX_HOST_SLOTS) return out;
+    LockGuard guard(shared_lock_);
     for (const auto &n : hidden_[slot]) {
         if (!out.empty()) out += ",";
         out += n;
@@ -1767,18 +1855,21 @@ std::string EspidfBleKeyboard::hidden_csv(uint8_t slot) const {
     return out;
 }
 
-bool EspidfBleKeyboard::set_hidden(uint8_t slot, const std::vector<std::string> &names) {
-    if (slot >= MAX_HOST_SLOTS || names.size() > MAX_HIDDEN) return false;
+EspidfBleKeyboard::SlotSave EspidfBleKeyboard::set_hidden(uint8_t slot, const std::vector<std::string> &names) {
+    if (slot >= MAX_HOST_SLOTS || names.size() > MAX_HIDDEN) return SlotSave::BAD;
     for (const auto &n : names) {
         // valid_override_name() already rejects '=', '|' and whitespace; the
         // comma is this list's own separator.
-        if (!valid_override_name(n) || n.find(',') != std::string::npos) return false;
+        if (!valid_override_name(n) || n.find(',') != std::string::npos) return SlotSave::BAD;
     }
-    hidden_[slot] = names;
-    save_hidden_(slot);
+    if (!save_slot_text("hid", slot, "Hidden buttons", join_names(names))) return SlotSave::WRITE_FAILED;
+    {
+        LockGuard guard(shared_lock_);
+        hidden_[slot] = names;
+    }
     if (slot == style_slot()) request_publish_(PUB_HIDDEN);
     ESP_LOGI(TAG, "Hidden buttons for host %u: %u", (unsigned) slot, (unsigned) names.size());
-    return true;
+    return SlotSave::OK;
 }
 
 void EspidfBleKeyboard::publish_hidden_() {
@@ -1974,23 +2065,6 @@ void EspidfBleKeyboard::load_hidden_() {
     nvs_close(handle);
 }
 
-void EspidfBleKeyboard::save_hidden_(uint8_t slot) {
-    if (slot >= MAX_HOST_SLOTS) return;
-    nvs_handle_t handle;
-    if (nvs_open("espidf_ble_kb", NVS_READWRITE, &handle) != ESP_OK) return;
-
-    char key[12];
-    snprintf(key, sizeof(key), "hid%u", slot);
-    if (hidden_[slot].empty()) {
-        nvs_erase_key(handle, key);
-    } else {
-        std::string blob = hidden_csv(slot);
-        nvs_set_str(handle, key, blob.c_str());
-    }
-    nvs_commit(handle);
-    nvs_close(handle);
-}
-
 // ── Per-host remote style + custom styles (NVS-persisted) ─────────
 //
 // Presentation that lives entirely in the browser: the device remembers an id
@@ -2012,15 +2086,18 @@ const std::string &EspidfBleKeyboard::get_remote_style(uint8_t slot) const {
     return slot < MAX_HOST_SLOTS ? remote_style_[slot] : none;
 }
 
-bool EspidfBleKeyboard::set_remote_style(uint8_t slot, const std::string &id) {
-    if (slot >= MAX_HOST_SLOTS) return false;
-    if (!id.empty() && !valid_style_id(id)) return false;
-    remote_style_[slot] = id;
-    save_remote_style_(slot);
+EspidfBleKeyboard::SlotSave EspidfBleKeyboard::set_remote_style(uint8_t slot, const std::string &id) {
+    if (slot >= MAX_HOST_SLOTS) return SlotSave::BAD;
+    if (!id.empty() && !valid_style_id(id)) return SlotSave::BAD;
+    if (!save_slot_text("rst", slot, "Remote style", id)) return SlotSave::WRITE_FAILED;
+    {
+        LockGuard guard(shared_lock_);
+        remote_style_[slot] = id;
+    }
     if (slot == style_slot()) request_publish_(PUB_STYLE);
     ESP_LOGI(TAG, "Remote style for host %u: %s", (unsigned) slot,
              id.empty() ? "(default)" : id.c_str());
-    return true;
+    return SlotSave::OK;
 }
 
 // Empty for the default style, which is what the card reads as "draw the full
@@ -2028,7 +2105,12 @@ bool EspidfBleKeyboard::set_remote_style(uint8_t slot, const std::string &id) {
 // inside the 255 that truncates the button lists.
 void EspidfBleKeyboard::publish_remote_style_() {
     if (remote_style_sensor_ == nullptr) return;
-    remote_style_sensor_->publish_state(remote_style_[style_slot()]);
+    std::string id;
+    {
+        LockGuard guard(shared_lock_);
+        id = remote_style_[style_slot()];
+    }
+    remote_style_sensor_->publish_state(id);
 }
 
 // ── LCD panel values ─────────────────────────────────────────────────────────
@@ -2179,14 +2261,20 @@ std::vector<std::pair<std::string, std::string>> EspidfBleKeyboard::lcd_values()
     if (has_rssi_) out.emplace_back("@rssi", std::to_string((int) last_rssi_) + " dBm");
     // Left out entirely until something has happened, so a panel shows its own
     // dashes rather than an empty line pretending to be a reading.
-    if (!last_action_.empty()) out.emplace_back("@last", last_action_);
-    if (station_[active_slot_][0] != '\0') out.emplace_back("@station", station_[active_slot_]);
+    {
+        LockGuard guard(shared_lock_);
+        if (!last_action_.empty()) out.emplace_back("@last", last_action_);
+        if (station_[active_slot_][0] != '\0') out.emplace_back("@station", station_[active_slot_]);
+    }
     // The screen keyboard text is being spelled on, while there is one.
     {
         std::string keys = screen_keys_armed();
         if (!keys.empty()) out.emplace_back("@keys", std::move(keys));
     }
-    if (!lcd_msg_.empty()) out.emplace_back("@msg", lcd_msg_);
+    {
+        LockGuard guard(shared_lock_);
+        if (!lcd_msg_.empty()) out.emplace_back("@msg", lcd_msg_);
+    }
     // The soonest after: timer's time left, while one is set.
     if (!timer_lcd_.empty()) out.emplace_back("@timer", timer_lcd_);
     {
@@ -2259,7 +2347,7 @@ static uint8_t lcd_sensor_rank(const std::string &key) {
     return 3;
 }
 
-// Built here, on the main loop, for whoever asks. See lcd_status_json().
+// Built here, on the main loop, for whoever asks. See append_lcd_status().
 // One walk of the sources produces both strings: the full object /status
 // serves, and the clamped one the text sensor can carry. It used to be two
 // walks a second, each with its own chain of frames.
@@ -2327,8 +2415,9 @@ void EspidfBleKeyboard::rebuild_lcd_status_() {
         ESP_LOGV(TAG, "Left out of the Home Assistant state, and read from /hosts instead: %s",
                  derived.c_str());
     }
+    lcd_sensor_json_.swap(clamped);   // the loop's alone
+    LockGuard guard(shared_lock_);
     lcd_status_json_.swap(full);
-    lcd_sensor_json_.swap(clamped);
 }
 
 void EspidfBleKeyboard::publish_lcd_() {
@@ -2380,21 +2469,34 @@ void EspidfBleKeyboard::load_broadcast_() {
             ESP_LOGI(TAG, "Host slot %u does not advertise (%s)", s, (pick & (1u << s)) ? "set on the device" : "YAML");
 }
 
-void EspidfBleKeyboard::save_broadcast_() {
+// Both or neither: a pick alone would be read with the old mask. The first goes back
+// to what it was when the second is refused, for which writing it left room.
+bool EspidfBleKeyboard::save_broadcast_(uint16_t mask, uint16_t pick) {
     nvs_handle_t handle;
-    if (nvs_open("espidf_ble_kb", NVS_READWRITE, &handle) != ESP_OK) return;
-    nvs_set_u16(handle, "bcast", broadcast_mask_);
-    nvs_set_u16(handle, "bcpick", broadcast_pick_);
-    nvs_commit(handle);
-    nvs_close(handle);
+    esp_err_t err = nvs_open("espidf_ble_kb", NVS_READWRITE, &handle);
+    if (err == ESP_OK) {
+        uint16_t was = 0;
+        const bool had = nvs_get_u16(handle, "bcpick", &was) == ESP_OK;
+        err = nvs_set_u16(handle, "bcpick", pick);
+        if (err == ESP_OK) {
+            err = nvs_set_u16(handle, "bcast", mask);
+            if (err != ESP_OK) {
+                if (had) nvs_set_u16(handle, "bcpick", was);
+                else nvs_erase_key(handle, "bcpick");
+            }
+        }
+        err = close_storage(handle, err);
+    }
+    if (err != ESP_OK) ESP_LOGW(TAG, "Which hosts advertise was not saved: %s", esp_err_to_name(err));
+    return err == ESP_OK;
 }
 
-bool EspidfBleKeyboard::set_slot_broadcast(uint8_t slot, bool on) {
-    if (slot >= MAX_HOST_SLOTS) return false;
+EspidfBleKeyboard::SlotSave EspidfBleKeyboard::set_slot_broadcast(uint8_t slot, bool on, bool must_save) {
+    if (slot >= MAX_HOST_SLOTS) return SlotSave::BAD;
 #ifdef USE_BLE_KB_USB
     if (slot == usb_slot_) {
         ESP_LOGW(TAG, "Host slot %u is the USB port, which has no Bluetooth to turn on or off", slot);
-        return false;
+        return SlotSave::BAD;
     }
 #endif
     const uint16_t bit = (uint16_t) (1u << slot);
@@ -2403,17 +2505,18 @@ bool EspidfBleKeyboard::set_slot_broadcast(uint8_t slot, bool on) {
     // still takes effect.
     const bool yaml = (yaml_advertise_ & bit) != 0;
     const uint16_t pick = on == yaml ? (uint16_t) (broadcast_pick_ & ~bit) : (uint16_t) (broadcast_pick_ | bit);
-    if (was == on && pick == broadcast_pick_) return true;
+    if (was == on && pick == broadcast_pick_) return SlotSave::OK;
+    const uint16_t mask = on ? (uint16_t) (broadcast_mask_ | bit) : (uint16_t) (broadcast_mask_ & ~bit);
+    if (!save_broadcast_(mask, pick) && must_save) return SlotSave::WRITE_FAILED;
     broadcast_pick_ = pick;
-    if (on) broadcast_mask_ |= bit; else broadcast_mask_ &= (uint16_t) ~bit;
-    save_broadcast_();
+    broadcast_mask_ = mask;
     edits_++;   // an open page's tick follows a change the verb or another tab made
     ESP_LOGI(TAG, "Host slot %u %s advertise%s", slot, on ? "will" : "will not", (pick & bit) ? "" : " (as the YAML says)");
-    if (was == on) return true;   // only whose choice it is changed
+    if (was == on) return SlotSave::OK;   // only whose choice it is changed
 
     // Only the active slot's radio state is live; any other slot takes effect
     // when it is switched to.
-    if (slot != active_slot_) return true;
+    if (slot != active_slot_) return SlotSave::OK;
     pending_lcd_publish_.store(true);   // @state changes with it
     if (on) {
         // Same path switch_host() takes when it is not connected.
@@ -2427,7 +2530,7 @@ bool EspidfBleKeyboard::set_slot_broadcast(uint8_t slot, bool on) {
     } else {
         esp_ble_gap_stop_advertising();
     }
-    return true;
+    return SlotSave::OK;
 }
 
 void EspidfBleKeyboard::load_remote_style_() {
@@ -2475,7 +2578,10 @@ bool EspidfBleKeyboard::set_on_connect(uint8_t slot, const std::string &action) 
         ESP_LOGW(TAG, "On-connect action for host %u not saved: %s", (unsigned) slot, esp_err_to_name(err));
         return false;
     }
-    on_connect_[slot] = action;
+    {
+        LockGuard guard(shared_lock_);
+        on_connect_[slot] = action;
+    }
     edits_++;
     ESP_LOGI(TAG, "On-connect action for host %u: %s", (unsigned) slot,
              action.empty() ? "(none)" : action.c_str());
@@ -2575,22 +2681,6 @@ void EspidfBleKeyboard::load_typing_() {
         typing_[slot].method =
             method >= 1 && method <= UNICODE_LINUX + 1 ? (uint8_t) (method - 1) : (uint8_t) UNICODE_UNSET;
     }
-    nvs_close(handle);
-}
-
-void EspidfBleKeyboard::save_remote_style_(uint8_t slot) {
-    if (slot >= MAX_HOST_SLOTS) return;
-    nvs_handle_t handle;
-    if (nvs_open("espidf_ble_kb", NVS_READWRITE, &handle) != ESP_OK) return;
-
-    char key[12];
-    snprintf(key, sizeof(key), "rst%u", slot);
-    if (remote_style_[slot].empty()) {
-        nvs_erase_key(handle, key);
-    } else {
-        nvs_set_str(handle, key, remote_style_[slot].c_str());
-    }
-    nvs_commit(handle);
     nvs_close(handle);
 }
 
@@ -2896,9 +2986,12 @@ std::string EspidfBleKeyboard::hold_repeat_conflict(uint8_t slot,
 std::string EspidfBleKeyboard::hold_csv(uint8_t slot) const {
     if (slot >= MAX_HOST_SLOTS) return "";
     std::string csv;
-    for (size_t i = 0; i < hold_[slot].size(); i++) {
-        if (i > 0) csv += ",";
-        csv += hold_[slot][i];
+    {
+        LockGuard guard(shared_lock_);
+        for (size_t i = 0; i < hold_[slot].size(); i++) {
+            if (i > 0) csv += ",";
+            csv += hold_[slot][i];
+        }
     }
     // The keys with a long-press action ride along as <key>@long, after the
     // holds so the sensor's 255-character cut takes them first. A card from
@@ -2918,6 +3011,7 @@ std::vector<std::string> EspidfBleKeyboard::long_keys(uint8_t slot) const {
         std::string key = name.substr(0, name.size() - 5);
         if (std::find(out.begin(), out.end(), key) == out.end()) out.push_back(key);
     };
+    LockGuard guard(shared_lock_);
     for (const auto &o : nvs_overrides_[slot]) add(o.name);
     for (const auto &o : yaml_overrides_[slot]) add(o.name);
     return out;
@@ -2957,31 +3051,36 @@ void EspidfBleKeyboard::publish_key_names_() {
 
 void EspidfBleKeyboard::publish_repeat_() {
     if (repeat_sensor_ == nullptr) return;
-    const RepeatCfg &r = repeat_[style_slot()];
     // Empty = never configured, which is the card's cue to keep its own
     // defaults — distinct from a configured-but-empty list ("<delay>,<rate>"
     // with no names), which means nothing repeats on this host.
-    if (!r.set) {
-        repeat_sensor_->publish_state("");
-        return;
+    std::string csv;
+    {
+        LockGuard guard(shared_lock_);
+        const RepeatCfg &r = repeat_[style_slot()];
+        if (r.set) {
+            csv = std::to_string(r.delay) + "," + std::to_string(r.rate);
+            for (const auto &n : r.names) csv += "," + n;
+        }
     }
-    std::string csv = std::to_string(r.delay) + "," + std::to_string(r.rate);
-    for (const auto &n : r.names) csv += "," + n;
     repeat_sensor_->publish_state(clamp_csv_for_sensor("Repeat list", style_slot(), csv));
 }
 
-bool EspidfBleKeyboard::set_hold(uint8_t slot, const std::vector<std::string> &names) {
-    if (slot >= MAX_HOST_SLOTS || names.size() > MAX_HOLD) return false;
+EspidfBleKeyboard::SlotSave EspidfBleKeyboard::set_hold(uint8_t slot, const std::vector<std::string> &names) {
+    if (slot >= MAX_HOST_SLOTS || names.size() > MAX_HOLD) return SlotSave::BAD;
     for (const auto &n : names) {
-        if (!valid_override_name(n) || n.find(',') != std::string::npos) return false;
+        if (!valid_override_name(n) || n.find(',') != std::string::npos) return SlotSave::BAD;
     }
-    if (!hold_repeat_conflict(slot, names, true).empty()) return false;
-    hold_[slot] = names;
-    save_hold_(slot);
+    if (!hold_repeat_conflict(slot, names, true).empty()) return SlotSave::BAD;
+    if (!save_slot_text("hld", slot, "Press-and-hold buttons", join_names(names))) return SlotSave::WRITE_FAILED;
+    {
+        LockGuard guard(shared_lock_);
+        hold_[slot] = names;
+    }
     if (slot == style_slot()) request_publish_(PUB_HOLD);
     ESP_LOGI(TAG, "Hold-to-send for host %u: %u button(s)",
              (unsigned) slot, (unsigned) names.size());
-    return true;
+    return SlotSave::OK;
 }
 
 void EspidfBleKeyboard::load_hold_() {
@@ -3019,27 +3118,6 @@ void EspidfBleKeyboard::load_hold_() {
     nvs_close(handle);
 }
 
-void EspidfBleKeyboard::save_hold_(uint8_t slot) {
-    if (slot >= MAX_HOST_SLOTS) return;
-    nvs_handle_t handle;
-    if (nvs_open("espidf_ble_kb", NVS_READWRITE, &handle) != ESP_OK) return;
-
-    char key[12];
-    snprintf(key, sizeof(key), "hld%u", slot);
-    if (hold_[slot].empty()) {
-        nvs_erase_key(handle, key);
-    } else {
-        std::string blob;
-        for (size_t i = 0; i < hold_[slot].size(); i++) {
-            if (i > 0) blob += ",";
-            blob += hold_[slot][i];
-        }
-        nvs_set_str(handle, key, blob.c_str());
-    }
-    nvs_commit(handle);
-    nvs_close(handle);
-}
-
 // ── Per-host hold-to-repeat (NVS-persisted) ───────────────────────
 //
 // One NVS entry per slot (key "rpt<slot>"), value "<delay>,<rate>" followed by
@@ -3051,20 +3129,20 @@ void EspidfBleKeyboard::save_hold_(uint8_t slot) {
 // it so the setting follows the host rather than the phone that set it.
 //
 // Storing an empty name list is meaningful — it means "nothing repeats on this
-// host" — so unlike save_hidden_() an empty list still writes the key. Erasing
+// host" — so unlike the hidden buttons, an empty list still writes the key. Erasing
 // it (clear_repeat) is what returns the slot to the page's own defaults.
 
-bool EspidfBleKeyboard::set_repeat(uint8_t slot, uint16_t delay, uint16_t rate,
-                                   const std::vector<std::string> &names) {
-    if (slot >= MAX_HOST_SLOTS || names.size() > MAX_REPEAT_BUTTONS) return false;
+EspidfBleKeyboard::SlotSave EspidfBleKeyboard::set_repeat(uint8_t slot, uint16_t delay, uint16_t rate,
+                                                          const std::vector<std::string> &names) {
+    if (slot >= MAX_HOST_SLOTS || names.size() > MAX_REPEAT_BUTTONS) return SlotSave::BAD;
     for (const auto &n : names) {
         // valid_override_name() already rejects '=', '|' and whitespace; the
         // comma is this list's own separator.
-        if (!valid_override_name(n) || n.find(',') != std::string::npos) return false;
+        if (!valid_override_name(n) || n.find(',') != std::string::npos) return SlotSave::BAD;
     }
     // The other half of the guard in set_hold(): a button that stays down while
     // held can't also re-fire while held.
-    if (!hold_repeat_conflict(slot, names, false).empty()) return false;
+    if (!hold_repeat_conflict(slot, names, false).empty()) return SlotSave::BAD;
     // Clamped rather than rejected: the bounds exist to keep the repeat usable
     // (see REPEAT_RATE_MIN and the dedup guards), not to police the caller.
     if (delay < REPEAT_DELAY_MIN) delay = REPEAT_DELAY_MIN;
@@ -3072,23 +3150,33 @@ bool EspidfBleKeyboard::set_repeat(uint8_t slot, uint16_t delay, uint16_t rate,
     if (rate < REPEAT_RATE_MIN) rate = REPEAT_RATE_MIN;
     if (rate > REPEAT_RATE_MAX) rate = REPEAT_RATE_MAX;
 
-    repeat_[slot].set = true;
-    repeat_[slot].delay = delay;
-    repeat_[slot].rate = rate;
-    repeat_[slot].names = names;
-    save_repeat_(slot);
+    // "<delay>,<rate>,name,name". No names is still a text: nothing repeats here.
+    std::string text = std::to_string(delay) + "," + std::to_string(rate);
+    if (!names.empty()) text += "," + join_names(names);
+    if (!save_slot_text("rpt", slot, "Repeat", text)) return SlotSave::WRITE_FAILED;
+    {
+        LockGuard guard(shared_lock_);
+        repeat_[slot].set = true;
+        repeat_[slot].delay = delay;
+        repeat_[slot].rate = rate;
+        repeat_[slot].names = names;
+    }
     if (slot == style_slot()) request_publish_(PUB_REPEAT);
     ESP_LOGI(TAG, "Repeat for host %u: %u button(s), %ums then every %ums",
              (unsigned) slot, (unsigned) names.size(), (unsigned) delay, (unsigned) rate);
-    return true;
+    return SlotSave::OK;
 }
 
-void EspidfBleKeyboard::clear_repeat(uint8_t slot) {
-    if (slot >= MAX_HOST_SLOTS) return;
-    repeat_[slot] = RepeatCfg{};
-    save_repeat_(slot);  // .set is false now, so this erases the key
+EspidfBleKeyboard::SlotSave EspidfBleKeyboard::clear_repeat(uint8_t slot) {
+    if (slot >= MAX_HOST_SLOTS) return SlotSave::BAD;
+    if (!save_slot_text("rpt", slot, "Repeat", "")) return SlotSave::WRITE_FAILED;   // no text, no key
+    {
+        LockGuard guard(shared_lock_);
+        repeat_[slot] = RepeatCfg{};
+    }
     if (slot == style_slot()) request_publish_(PUB_REPEAT);
     ESP_LOGI(TAG, "Repeat for host %u reset to defaults", (unsigned) slot);
+    return SlotSave::OK;
 }
 
 void EspidfBleKeyboard::load_repeat_() {
@@ -3142,26 +3230,15 @@ void EspidfBleKeyboard::load_repeat_() {
     nvs_close(handle);
 }
 
-void EspidfBleKeyboard::save_repeat_(uint8_t slot) {
-    if (slot >= MAX_HOST_SLOTS) return;
-    nvs_handle_t handle;
-    if (nvs_open("espidf_ble_kb", NVS_READWRITE, &handle) != ESP_OK) return;
-
-    char key[12];
-    snprintf(key, sizeof(key), "rpt%u", slot);
-    if (!repeat_[slot].set) {
-        nvs_erase_key(handle, key);
-    } else {
-        std::string blob = std::to_string(repeat_[slot].delay) + "," +
-                           std::to_string(repeat_[slot].rate);
-        for (const auto &n : repeat_[slot].names) blob += "," + n;
-        nvs_set_str(handle, key, blob.c_str());
-    }
-    nvs_commit(handle);
-    nvs_close(handle);
-}
-
 // ── User-editable macros (NVS-persisted) ──────────────────────────
+//
+// Each has a place in storage, macro<N>_name and macro<N>_act, which macro_at_
+// keeps. A new one goes behind the last, so the places are in the list's order, and
+// deleting one leaves its place open: load_macros_() has passed over a place without
+// both texts in every release. So a save writes that macro alone, and a delete only
+// erases, which needs no room. Moving the rest up at every delete, as this once did,
+// needs room for each of them, and a full storage that refused some of it left names
+// with another macro's action.
 
 void EspidfBleKeyboard::load_macros_() {
     nvs_handle_t handle;
@@ -3197,6 +3274,7 @@ void EspidfBleKeyboard::load_macros_() {
             }
 
             if (!name.empty() && !action.empty()) {
+                macro_at_[macros_.size()] = i;
                 macros_.push_back({name, action});
                 ESP_LOGI(TAG, "Loaded macro %u: %s -> %s", i, name.c_str(), action.c_str());
             }
@@ -3205,31 +3283,42 @@ void EspidfBleKeyboard::load_macros_() {
     nvs_close(handle);
 }
 
-void EspidfBleKeyboard::save_macros_() {
-    edits_++;   // the list in memory has changed, whether or not it saves
-    nvs_handle_t handle;
-    if (nvs_open("espidf_ble_kb", NVS_READWRITE, &handle) != ESP_OK) return;
+// Its action first, being the one storage is likelier to refuse: nothing has changed
+// yet when it does.
+static esp_err_t write_macro(nvs_handle_t handle, uint8_t at, const std::string &name, const std::string &action) {
+    char key[16];
+    snprintf(key, sizeof(key), "macro%u_act", at);
+    const esp_err_t err = nvs_set_str(handle, key, action.c_str());
+    if (err != ESP_OK) return err;
+    snprintf(key, sizeof(key), "macro%u_name", at);
+    return nvs_set_str(handle, key, name.c_str());
+}
 
-    uint8_t count = macros_.size();
-    nvs_set_u8(handle, "macro_cnt", count);
+// Its name first: the place is open from then on.
+static esp_err_t erase_macro(nvs_handle_t handle, uint8_t at) {
+    char key[16];
+    snprintf(key, sizeof(key), "macro%u_name", at);
+    const esp_err_t err = nvs_erase_key(handle, key);
+    snprintf(key, sizeof(key), "macro%u_act", at);
+    nvs_erase_key(handle, key);
+    return err == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : err;
+}
 
-    for (uint8_t i = 0; i < MAX_MACROS; i++) {
-        char key[16];
-        if (i < count) {
-            snprintf(key, sizeof(key), "macro%u_name", i);
-            nvs_set_str(handle, key, macros_[i].name.c_str());
-            snprintf(key, sizeof(key), "macro%u_act", i);
-            nvs_set_str(handle, key, macros_[i].action.c_str());
-        } else {
-            // Erase stale entries
-            snprintf(key, sizeof(key), "macro%u_name", i);
-            nvs_erase_key(handle, key);
-            snprintf(key, sizeof(key), "macro%u_act", i);
-            nvs_erase_key(handle, key);
+// For a new macro when the last place is taken: every one behind an open place moves
+// up. It leaves its old place only once it is in the new, so one that storage refuses
+// is still where it was.
+esp_err_t EspidfBleKeyboard::close_macro_places_(uint32_t handle) {
+    for (uint8_t i = 0; i < macros_.size(); i++) {
+        if (macro_at_[i] == i) continue;
+        const esp_err_t err = write_macro(handle, i, macros_[i].name, macros_[i].action);
+        if (err != ESP_OK) {
+            erase_macro(handle, i);
+            return err;
         }
+        erase_macro(handle, macro_at_[i]);
+        macro_at_[i] = i;
     }
-    nvs_commit(handle);
-    nvs_close(handle);
+    return ESP_OK;
 }
 
 // Names are referenced by `macro:<name>`, so they have to be unambiguous and
@@ -3266,8 +3355,33 @@ bool EspidfBleKeyboard::add_macro(const std::string &name, const std::string &ac
     if (macros_.size() >= MAX_MACROS) return false;
     if (!macro_name_available(name, -1)) return false;
     if (action.size() > MAX_MACRO_LEN || !macro_text_fits(-1, name.size(), action.size())) return false;
-    macros_.push_back({name, action});
-    save_macros_();
+    // Into storage first, here and below: the list never has what storage refused.
+    uint8_t at = macros_.empty() ? 0 : macro_at_[macros_.size() - 1] + 1;
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open("espidf_ble_kb", NVS_READWRITE, &handle);
+    if (err == ESP_OK) {
+        if (at >= MAX_MACROS) {
+            err = close_macro_places_(handle);
+            at = (uint8_t) macros_.size();
+        }
+        // How far load_macros_() looks, so before the macro: raised for nothing, it finds an open place.
+        if (err == ESP_OK) err = nvs_set_u8(handle, "macro_cnt", at + 1);
+        if (err == ESP_OK) {
+            err = write_macro(handle, at, name, action);
+            if (err != ESP_OK) erase_macro(handle, at);
+        }
+        err = close_storage(handle, err);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Macro %s not saved: %s", name.c_str(), esp_err_to_name(err));
+        return false;
+    }
+    macro_at_[macros_.size()] = at;
+    {
+        LockGuard guard(shared_lock_);
+        macros_.push_back({name, action});
+    }
+    edits_++;
     ESP_LOGI(TAG, "Added macro: %s -> %s", name.c_str(), action.c_str());
     return true;
 }
@@ -3277,23 +3391,49 @@ bool EspidfBleKeyboard::update_macro(uint8_t index, const std::string &name, con
     // skip_index so renaming a macro to the name it already has still saves.
     if (!macro_name_available(name, (int) index)) return false;
     if (action.size() > MAX_MACRO_LEN || !macro_text_fits((int) index, name.size(), action.size())) return false;
-    macros_[index].name = name;
-    macros_[index].action = action;
-    save_macros_();
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open("espidf_ble_kb", NVS_READWRITE, &handle);
+    if (err == ESP_OK) {
+        err = write_macro(handle, macro_at_[index], name, action);
+        // With the name refused the action goes back, for which taking it out made room.
+        if (err != ESP_OK) write_macro(handle, macro_at_[index], macros_[index].name, macros_[index].action);
+        err = close_storage(handle, err);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Macro %s not saved: %s", name.c_str(), esp_err_to_name(err));
+        return false;
+    }
+    {
+        LockGuard guard(shared_lock_);
+        macros_[index].name = name;
+        macros_[index].action = action;
+    }
+    edits_++;
     ESP_LOGI(TAG, "Updated macro %u: %s -> %s", index, name.c_str(), action.c_str());
     return true;
 }
 
 bool EspidfBleKeyboard::delete_macro(uint8_t index) {
     if (index >= macros_.size()) return false;
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open("espidf_ble_kb", NVS_READWRITE, &handle);
+    if (err == ESP_OK) err = close_storage(handle, erase_macro(handle, macro_at_[index]));
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Macro %s not deleted: %s", macros_[index].name.c_str(), esp_err_to_name(err));
+        return false;
+    }
     ESP_LOGI(TAG, "Deleted macro %u: %s", index, macros_[index].name.c_str());
-    macros_.erase(macros_.begin() + index);
+    {
+        LockGuard guard(shared_lock_);
+        macros_.erase(macros_.begin() + index);
+    }
+    memmove(macro_at_ + index, macro_at_ + index + 1, macros_.size() - index);
+    edits_++;
     // Erasing from the middle renumbers everything after it, so any automation
     // holding one of those indices now points at a different macro. Say so here
     // — it's the moment the drift happens, and nothing else would show it.
     if (index < macros_.size())
         ESP_LOGW(TAG, "Macros %u+ shifted down; index callers now run other macros", index);
-    save_macros_();
     return true;
 }
 
@@ -3424,6 +3564,8 @@ void EspidfBleKeyboard::switch_host(uint8_t slot, bool from_action) {
         return;
     }
     if (!switch_has_room_(slot, from_action)) return;
+    // A timer on its slot's page is on a visit from here (timer_page_ctx_).
+    if (from_action && timer_page_ctx_ >= 0 && timer_left_ctx_ < 0) timer_left_ctx_ = (int8_t) active_slot_;
 
     // An action switching to the host it is already connected to — a macro that
     // visits host 5, run on host 5 — keeps that link. Dropping it would only make
@@ -3549,13 +3691,49 @@ void EspidfBleKeyboard::switch_host(uint8_t slot, bool from_action) {
     }
 }
 
+// Every bond the slot's host is filed under. The stack takes a bond out of flash
+// only by the exact address it was filed under, and a phone's is often not the
+// one it last connected from: the pairing stayed, and a forgotten phone was back
+// after a restart. keep_shared leaves a bond that another slot's host matches as
+// well. `addr` is what to ask for when no bond matches, or none can be read.
+void EspidfBleKeyboard::remove_host_bonds_(uint8_t slot, const esp_bd_addr_t addr, bool keep_shared) {
+    // Read before the walk: this takes the bond list's lock itself.
+    esp_bd_addr_t id;
+    const bool has_id = peer_identity_addr(addr, id);
+    esp_bd_addr_t filed_at[4];
+    uint8_t n = 0;
+    bool matched = false;
+    with_bond_list([&](const esp_ble_bond_dev_t *list, int count) {
+        for (int b = 0; b < count && n < 4; b++) {
+            const auto &dev = list[b];
+            const bool dev_has_id = (dev.bond_key.key_mask & ESP_BLE_ID_KEY_MASK) != 0;
+            // Either way round, as presence_refresh_() matches.
+            auto filed = [&](const esp_bd_addr_t a) {
+                return memcmp(dev.bd_addr, a, sizeof(esp_bd_addr_t)) == 0 ||
+                       (dev_has_id && memcmp(dev.bond_key.pid_key.static_addr, a, sizeof(esp_bd_addr_t)) == 0);
+            };
+            auto is_host = [&](const HostSlot &h) {
+                return h.occupied && (filed(h.addr) || (h.has_identity && filed(h.identity)));
+            };
+            if (!filed(addr) && !(has_id && filed(id)) && !is_host(hosts_[slot])) continue;
+            matched = true;
+            bool shared = false;
+            for (uint8_t i = 0; keep_shared && i < host_slots_ && !shared; i++) shared = i != slot && is_host(hosts_[i]);
+            if (!shared) memcpy(filed_at[n++], dev.bd_addr, sizeof(esp_bd_addr_t));
+        }
+    });
+    for (uint8_t i = 0; i < n; i++) esp_ble_remove_bond_device(filed_at[i]);
+    if (!matched) esp_ble_remove_bond_device(const_cast<uint8_t *>(addr));
+    else if (n == 0) ESP_LOGI(TAG, "Bond kept: another slot holds the same host");
+}
+
 void EspidfBleKeyboard::forget_host(uint8_t slot) {
     if (slot >= MAX_HOST_SLOTS || !hosts_[slot].occupied) return;
 
     ESP_LOGI(TAG, "Forgetting host slot %u", slot);
 
     // Remove the BLE bond
-    esp_ble_remove_bond_device(hosts_[slot].addr);
+    remove_host_bonds_(slot, hosts_[slot].addr, true);
     bond_log_record(BOND_LOSS_FORGET, 0, slot, hosts_[slot].addr);
 
     // Clear the slot
@@ -4075,17 +4253,20 @@ void EspidfBleKeyboard::load_presence_by_() {
     nvs_close(handle);
 }
 
-void EspidfBleKeyboard::set_presence_by(uint8_t by) {
+bool EspidfBleKeyboard::set_presence_by(uint8_t by) {
     by &= PRESENCE_BY_IRK | PRESENCE_BY_MAC;
-    if (presence_by_.exchange(by) == by) return;
+    if (presence_by_.load() == by) return true;
     nvs_handle_t handle;
-    if (nvs_open("espidf_ble_kb", NVS_READWRITE, &handle) == ESP_OK) {
-        nvs_set_u8(handle, "pres_by", by);
-        nvs_commit(handle);
-        nvs_close(handle);
+    esp_err_t err = nvs_open("espidf_ble_kb", NVS_READWRITE, &handle);
+    if (err == ESP_OK) err = close_storage(handle, nvs_set_u8(handle, "pres_by", by));
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Presence: what recognises a host was not saved: %s", esp_err_to_name(err));
+        return false;
     }
+    presence_by_.store(by);
     static const char *const names[] = {"nothing", "IRK", "MAC", "IRK and MAC"};
     ESP_LOGI(TAG, "Presence: recognising hosts by %s", names[by]);
+    return true;
 }
 
 void EspidfBleKeyboard::add_presence_binary_sensor(uint8_t slot, binary_sensor::BinarySensor *s, uint32_t timeout_ms) {
@@ -4881,20 +5062,39 @@ void EspidfBleKeyboard::load_layout_() {
     nvs_close(handle);
 }
 
-void EspidfBleKeyboard::save_goto_scale_for_host() {
-    nvs_handle_t handle;
-    if (nvs_open("espidf_ble_kb", NVS_READWRITE, &handle) != ESP_OK) return;
+// Both axes or neither: the first goes back to what it was when the second is refused,
+// for which writing it left room.
+static bool write_goto_scale(uint8_t slot, float x, float y) {
     char kx[12], ky[12];
-    snprintf(kx, sizeof(kx), "gsx%u", active_slot_);
-    snprintf(ky, sizeof(ky), "gsy%u", active_slot_);
-    uint32_t bx, by;
-    memcpy(&bx, &goto_scale_x_, sizeof(bx));  // store the float bit pattern as u32
-    memcpy(&by, &goto_scale_y_, sizeof(by));
-    nvs_set_u32(handle, kx, bx);
-    nvs_set_u32(handle, ky, by);
-    nvs_commit(handle);
-    nvs_close(handle);
-    ESP_LOGI(TAG, "Saved goto scale for host %u: x=%.4f y=%.4f", active_slot_, goto_scale_x_, goto_scale_y_);
+    snprintf(kx, sizeof(kx), "gsx%u", slot);
+    snprintf(ky, sizeof(ky), "gsy%u", slot);
+    uint32_t bx, by, was = 0;
+    memcpy(&bx, &x, sizeof(bx));  // store the float bit pattern as u32
+    memcpy(&by, &y, sizeof(by));
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open("espidf_ble_kb", NVS_READWRITE, &handle);
+    if (err == ESP_OK) {
+        const bool had = nvs_get_u32(handle, kx, &was) == ESP_OK;
+        err = nvs_set_u32(handle, kx, bx);
+        if (err == ESP_OK) {
+            err = nvs_set_u32(handle, ky, by);
+            if (err != ESP_OK) {
+                if (had) nvs_set_u32(handle, kx, was);
+                else nvs_erase_key(handle, kx);
+            }
+        }
+        err = close_storage(handle, err);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Goto scale for host %u not saved: %s", (unsigned) slot, esp_err_to_name(err));
+        return false;
+    }
+    ESP_LOGI(TAG, "Saved goto scale for host %u: x=%.4f y=%.4f", (unsigned) slot, x, y);
+    return true;
+}
+
+bool EspidfBleKeyboard::save_goto_scale_for_host() {
+    return write_goto_scale(active_slot_, goto_scale_x_, goto_scale_y_);
 }
 
 bool EspidfBleKeyboard::get_saved_goto_scale(uint8_t slot, float &x, float &y) const {
@@ -4920,28 +5120,20 @@ bool EspidfBleKeyboard::get_saved_goto_scale(uint8_t slot, float &x, float &y) c
     return got_x && got_y;
 }
 
-void EspidfBleKeyboard::set_saved_goto_scale(uint8_t slot, float x, float y) {
-    if (slot >= MAX_HOST_SLOTS) return;
-    if (x < 0.05f || x > 20.0f || y < 0.05f || y > 20.0f) return;
-    nvs_handle_t handle;
-    if (nvs_open("espidf_ble_kb", NVS_READWRITE, &handle) != ESP_OK) return;
-    char kx[12], ky[12];
-    snprintf(kx, sizeof(kx), "gsx%u", slot);
-    snprintf(ky, sizeof(ky), "gsy%u", slot);
-    uint32_t bx, by;
-    memcpy(&bx, &x, sizeof(bx));
-    memcpy(&by, &y, sizeof(by));
-    nvs_set_u32(handle, kx, bx);
-    nvs_set_u32(handle, ky, by);
-    nvs_commit(handle);
-    nvs_close(handle);
+bool EspidfBleKeyboard::set_saved_goto_scale(uint8_t slot, float x, float y) {
+    if (slot >= MAX_HOST_SLOTS) return false;
+    if (x < 0.05f || x > 20.0f || y < 0.05f || y > 20.0f) return false;
+    if (!write_goto_scale(slot, x, y)) return false;
     // Apply immediately if this is the slot in use, so a restore doesn't need a
     // host switch to take effect.
     if (slot == active_slot_) { goto_scale_x_ = x; goto_scale_y_ = y; }
-    ESP_LOGI(TAG, "Set goto scale for host %u: x=%.4f y=%.4f", (unsigned) slot, x, y);
+    return true;
 }
 
 void EspidfBleKeyboard::load_goto_scale_for_host(uint8_t slot) {
+    // A host with none saved uses the YAML's, not the last host's.
+    goto_scale_x_ = yaml_goto_scale_x_;
+    goto_scale_y_ = yaml_goto_scale_y_;
     nvs_handle_t handle;
     if (nvs_open("espidf_ble_kb", NVS_READONLY, &handle) != ESP_OK) return;
     char kx[12], ky[12];
@@ -5349,12 +5541,12 @@ void EspidfBleKeyboard::return_to_last_host_() {
         back_stays_ = false;
         ESP_LOGD(TAG, "Back: slot %u was already active",
                  (unsigned) active_slot_);
-        return;
-    }
-    if (previous_slot_ >= 0 && previous_slot_ < host_slots_ && previous_slot_ != (int8_t) active_slot_)
+    } else if (previous_slot_ >= 0 && previous_slot_ < host_slots_ && previous_slot_ != (int8_t) active_slot_) {
         switch_host((uint8_t) previous_slot_, true);
-    else
+    } else {
         ESP_LOGW(TAG, "No earlier host to return to");
+    }
+    if (timer_left_ctx_ == (int8_t) active_slot_) timer_left_ctx_ = -1;   // a timer's visit is over
 }
 
 // "spare" followed by 1..MAX_SPARES. A rule rather than a table so the count is
@@ -5426,19 +5618,18 @@ __attribute__((noinline)) static void drop_value(std::string &pressed) {
 // replaced by the number; split_valued has already made sure the number is
 // nothing else. Applied at override depth 0 only, as every Host Action is: a
 // Host Action's own body names keys, it doesn't resolve them again.
-bool EspidfBleKeyboard::run_valued_(uint8_t slot, const std::string &action) {
-    std::string name, value;
+bool EspidfBleKeyboard::run_valued_(int slot, const std::string &action) {
+    std::string name, value, body;
     if (!split_valued(action, name, value)) return false;
-    const std::string *ovr = override_depth_ == 0 ? find_override_(slot, name) : nullptr;
-    if (ovr == nullptr) {
+    if (override_depth_ != 0 ||
+        !(slot < 0 ? key_override_(name, body) : find_override_((uint8_t) slot, name, body))) {
         if (override_depth_ == 0)
             ESP_LOGW(TAG, "%s: no Host Action for %s on this host", action.c_str(), name.c_str());
         else
             ESP_LOGW(TAG, "%s: a Host Action cannot hand another one a value", action.c_str());
         return true;
     }
-    // Copied, then filled in: the stored action stays as written.
-    std::string body = *ovr;
+    // A copy, so the stored action stays as written.
     for (size_t at = body.find("{value}"); at != std::string::npos; at = body.find("{value}", at + value.size()))
         body.replace(at, 7, value);
     override_depth_++;
@@ -5463,17 +5654,13 @@ bool EspidfBleKeyboard::hold_action(const std::string &action) {
     // that slot's override when it has one, otherwise held as an ordinary key.
     if (action.rfind("host_action:", 0) == 0) {
         int slot = 0;
-        std::string name;
+        std::string name, body;
         if (!split_host_action(action, slot, name) || slot >= host_slots_) return false;
-        if (override_depth_ == 0) {
-            const std::string *ovr = find_override_((uint8_t) slot, name);
-            if (ovr != nullptr) {
-                std::string body = *ovr;
-                override_depth_++;
-                bool held = hold_action(body);
-                override_depth_--;
-                return held;
-            }
+        if (override_depth_ == 0 && find_override_((uint8_t) slot, name, body)) {
+            override_depth_++;
+            bool held = hold_action(body);
+            override_depth_--;
+            return held;
         }
         return hold_action(name);
     }
@@ -5512,9 +5699,8 @@ bool EspidfBleKeyboard::hold_action(const std::string &action) {
     // an override naming itself, or a pair naming each other, resolves to the
     // built-in rather than recursing.
     if (override_depth_ == 0) {
-        const std::string *ovr = find_override_(active_slot_, action);
-        if (ovr != nullptr) {
-            std::string body = *ovr;
+        std::string body;
+        if (key_override_(action, body)) {
             override_depth_++;
             bool held = hold_action(body);
             override_depth_--;
@@ -5879,12 +6065,15 @@ __attribute__((noinline)) void EspidfBleKeyboard::run_alternate_(const std::stri
         if (branches.empty()) return;
 
         uint8_t idx = 0;
-        auto it = alternate_index_.find(body);
-        if (it != alternate_index_.end()) {
-            idx = it->second;
-            it->second = (uint8_t) ((idx + 1) % branches.size());
-        } else if (alternate_index_.size() < MAX_ALTERNATE_COUNTERS) {
-            alternate_index_[body] = (uint8_t) (1 % branches.size());
+        {
+            LockGuard guard(shared_lock_);
+            auto it = alternate_index_.find(body);
+            if (it != alternate_index_.end()) {
+                idx = it->second;
+                it->second = (uint8_t) ((idx + 1) % branches.size());
+            } else if (alternate_index_.size() < MAX_ALTERNATE_COUNTERS) {
+                alternate_index_[body] = (uint8_t) (1 % branches.size());
+            }
         }
         // Past the cap the counter simply isn't tracked and branch 0 runs every
         // time — a bounded map matters more than toggling an unbounded number
@@ -5963,20 +6152,29 @@ __attribute__((noinline)) void EspidfBleKeyboard::run_once_(const std::string &s
     const Source *src = source.empty() ? nullptr : flag_source_(source);
     const uint32_t ons = src != nullptr ? src->ons : 0;
     const uint64_t now = (uint64_t) (esp_timer_get_time() / 1000);
-    auto it = once_ran_.find(step);
-    const OnceRec was = it != once_ran_.end() ? it->second : OnceRec{};
-    if (!once_due(was, now, period, src != nullptr, ons)) {
+    // Looked up and marked as run in one go: two tasks at this step at once must
+    // not both find it due.
+    OnceRec was;
+    bool known, due, kept = true;
+    {
+        LockGuard guard(shared_lock_);
+        auto it = once_ran_.find(step);
+        known = it != once_ran_.end();
+        if (known) was = it->second;
+        due = once_due(was, now, period, src != nullptr, ons);
+        if (due) {
+            if (known) it->second = {now, ons};
+            else if (once_ran_.size() < MAX_ONCE_GATES) once_ran_[step] = {now, ons};
+            else kept = false;
+        }
+    }
+    if (!due) {
         const std::string ago = once_ago(now - was.ran_ms);
-        ESP_LOGI(TAG, "%s skipped: %s %s ago%s%s%s", step.c_str(), it != once_ran_.end() ? "ran" : "the keyboard restarted",
+        ESP_LOGI(TAG, "%s skipped: %s %s ago%s%s%s", step.c_str(), known ? "ran" : "the keyboard restarted",
                  ago.c_str(), src != nullptr ? ", " : "", source.c_str(), src != nullptr ? " not switched on since" : "");
         return;
     }
-    const OnceRec now_rec{now, ons};
-    if (it != once_ran_.end()) {
-        it->second = now_rec;
-    } else if (once_ran_.size() < MAX_ONCE_GATES) {
-        once_ran_[step] = now_rec;
-    } else {
+    if (!kept) {
         ESP_LOGW(TAG, "More than %u once: steps: %s is not remembered, so it runs whenever it is due from boot",
                  (unsigned) MAX_ONCE_GATES, step.c_str());
     }
@@ -6032,7 +6230,12 @@ void EspidfBleKeyboard::check_on_connect_() {
 #ifdef USE_BLE_KB_HOST_EVENTS
     announce_connect_(slot);  // the YAML on_connect, whatever the action below skips
 #endif
-    if (on_connect_[slot].empty()) return;
+    std::string todo;
+    {
+        LockGuard guard(shared_lock_);
+        todo = on_connect_[slot];
+    }
+    if (todo.empty()) return;
     // Not the slot's own host — a stranger in the moment before it is refused.
 #ifdef USE_BLE_KB_USB
     if (!usb_linked_.load())  // the USB port's PC is never a stranger
@@ -6050,7 +6253,7 @@ void EspidfBleKeyboard::check_on_connect_() {
     }
     on_connect_ran_ms_[slot] = now | 1;
     ESP_LOGI(TAG, "Slot %u connected; running on-connect", (unsigned) slot);
-    queue_action(on_connect_[slot]);
+    queue_action(todo);
 }
 
 bool EspidfBleKeyboard::wait_host_ready_(uint32_t timeout_ms) {
@@ -6237,7 +6440,7 @@ __attribute__((noinline)) void EspidfBleKeyboard::run_after_(const std::string &
         return;
     }
     // The host it runs for: the one whose page the key was on, else the active one.
-    int8_t slot = page_slot_ctx_ >= 0 ? page_slot_ctx_ : (int8_t) active_slot_;
+    int8_t slot = page_slot_ctx_ >= 0 ? page_slot_ctx_ : timer_page_() >= 0 ? timer_page_() : (int8_t) active_slot_;
 #ifdef USE_BLE_KB_PEERS
     // A step of a to: run that would have gone to the linked keyboard still goes
     // there when the timer fires, to whichever host that keyboard is on then.
@@ -6294,6 +6497,7 @@ __attribute__((noinline)) void EspidfBleKeyboard::run_again_(const std::string &
         return;
     }
     std::string todo;
+    int8_t slot = -1;
     if (again_macro_ != nullptr) {
         todo = "macro:" + *again_macro_;
 #ifdef USE_BLE_KB_PEERS
@@ -6302,6 +6506,7 @@ __attribute__((noinline)) void EspidfBleKeyboard::run_again_(const std::string &
 #endif
     } else if (again_press_ != nullptr) {
         todo = again_press_action(*again_press_, TIMER_JOB);
+        slot = timer_page_ctx_;   // a timer's page, which a press on it names itself
     }
     if (todo.empty()) {
         ESP_LOGW(TAG, "%s: nothing to run again; put it in a macro with the steps it repeats", step.c_str());
@@ -6310,7 +6515,7 @@ __attribute__((noinline)) void EspidfBleKeyboard::run_again_(const std::string &
     xSemaphoreTake(timer_mutex_, portMAX_DELAY);
     int at = -1;
     for (uint8_t i = 0; i < timer_count_ && at < 0; i++) {
-        if (name.empty() ? (timers_[i].name[0] == '\0' && timers_[i].slot == -1 && timers_[i].action == todo)
+        if (name.empty() ? (timers_[i].name[0] == '\0' && timers_[i].slot == slot && timers_[i].action == todo)
                          : strcmp(timers_[i].name, name.c_str()) == 0)
             at = i;
     }
@@ -6320,7 +6525,7 @@ __attribute__((noinline)) void EspidfBleKeyboard::run_again_(const std::string &
         Timer &t = timers_[at];
         snprintf(t.name, sizeof(t.name), "%s", name.c_str());
         t.due_ms = millis() + ms;
-        t.slot = -1;
+        t.slot = slot;
         t.action = todo;
         t.again = true;   // a repeat, which stop: ends
     }
@@ -6400,28 +6605,25 @@ void EspidfBleKeyboard::stop_sleep_(uint32_t ms) {
     }
 }
 
-std::string EspidfBleKeyboard::stop_lead_(const std::string &action) {
+std::string EspidfBleKeyboard::stop_lead_(const std::string &action, int own) {
     if (action.empty()) return std::string();
-    if (action[0] == TIMER_JOB) {   // a fired timer: what it runs
+    if (action[0] == TIMER_JOB) {   // a fired timer: what it runs, for the host it was set on
         const size_t c = action.find(':');
-        return c == std::string::npos ? std::string() : stop_lead_(action.substr(c + 1));
+        return c == std::string::npos ? std::string() : stop_lead_(action.substr(c + 1), atoi(action.c_str() + 1));
     }
     if ((unsigned char) action[0] < 0x20) return std::string();   // a job of another kind
     return leading_stop(
         action,
-        [this](const std::string &name, std::string &out) {
-            for (const auto &m : macros_) {
-                if (m.name != name) continue;
-                out = m.action;
-                return true;
+        [this](const std::string &name, std::string &out) { return find_macro_(name, out); },
+        [this, own](int slot, const std::string &name, std::string &out) {
+            if (slot >= 0) return find_override_((uint8_t) slot, name, out);
+            // As the key will run (run_timer_job_): on a visit to the timer's own
+            // host, or on its slot's page, or as pressed now.
+            if (own >= 0 && own < host_slots_) {
+                if (find_override_((uint8_t) own, name, out)) return true;
+                if (slot_has_host_(own)) return false;
             }
-            return false;
-        },
-        [this](int slot, const std::string &name, std::string &out) {
-            const std::string *o = find_override_(slot < 0 ? active_slot_ : (uint8_t) slot, name);
-            if (o == nullptr) return false;
-            out = *o;
-            return true;
+            return find_override_(active_slot_, name, out);
         });
 }
 
@@ -6444,15 +6646,8 @@ __attribute__((noinline)) void EspidfBleKeyboard::run_stop_(const std::string &s
     // Its text too: a macro pressed on the web page's macro buttons, or run by
     // its number, runs as that rather than as macro:<name>.
     std::string body;
-    if (!all) {
-        bool known = false;
-        for (const auto &m : macros_) {
-            if (m.name != name) continue;
-            known = true;
-            body = m.action;
-        }
-        if (!known) ESP_LOGW(TAG, "%s: no macro of that name; stopping what runs it anyway", step.c_str());
-    }
+    if (!all && !find_macro_(name, body))
+        ESP_LOGW(TAG, "%s: no macro of that name; stopping what runs it anyway", step.c_str());
     auto its_job = [&](const std::string &j) {
         return job_runs_macro(j, name, TIMER_JOB) || press_is_body(j, body, TIMER_JOB);
     };
@@ -6557,6 +6752,9 @@ void EspidfBleKeyboard::timers_loop_() {
     }
     timer_lcd_ms_ = now;
     std::string jobs[MAX_TIMERS];
+    // What a job doesn't carry, for one the queue has no room for.
+    char names[MAX_TIMERS][sizeof(Timer::name)];
+    bool agains[MAX_TIMERS];
     uint8_t n_jobs = 0;
     uint32_t soonest = UINT32_MAX;
     for (uint8_t i = 0; i < timer_count_;) {
@@ -6586,6 +6784,8 @@ void EspidfBleKeyboard::timers_loop_() {
             continue;
         }
 #endif
+        memcpy(names[n_jobs], t.name, sizeof(t.name));
+        agains[n_jobs] = t.again;
         jobs[n_jobs++] = std::string(1, TIMER_JOB) + std::to_string((int) t.slot) + ":" + t.action;
         ESP_LOGI(TAG, "Timer%s%s due: %s", t.name[0] ? " " : "", t.name, t.action.c_str());
         drop_timer_(i);   // its place now holds the last one, looked at next
@@ -6600,11 +6800,11 @@ void EspidfBleKeyboard::timers_loop_() {
         xSemaphoreTake(timer_mutex_, portMAX_DELAY);
         if (timer_count_ < MAX_TIMERS) {
             Timer &t = timers_[timer_count_++];
-            t.name[0] = '\0';
+            memcpy(t.name, names[j], sizeof(t.name));
             t.due_ms = now + 1000;
             t.slot = (int8_t) atoi(jobs[j].c_str() + 1);
             t.action = jobs[j].substr(sep + 1);
-            t.again = false;
+            t.again = agains[j];
             if (1000 < soonest) soonest = 1000;
         }
         xSemaphoreGive(timer_mutex_);
@@ -6617,24 +6817,25 @@ void EspidfBleKeyboard::timers_loop_() {
 }
 
 // A fired timer, on the action task: its action for the host it was set on. That
-// host active, or none: as it is. A slot that never advertises: as a key on that
-// host's page, its Host Action. Any other host: a visit — there and back, as a
-// macro does it — so a monitor's power-off goes to the monitor even when the PC
-// is the host by then.
+// host active, or none: as it is. A slot that never advertises: here, whichever
+// host is active, as keys on that slot's page (timer_page_ctx_). Any other host: a
+// visit — there and back, as a macro does it — so a monitor's power-off goes to
+// the monitor even when the PC is the host by then.
 __attribute__((noinline)) void EspidfBleKeyboard::run_timer_job_(const std::string &job) {
     char *end = nullptr;
     const long slot = strtol(job.c_str() + 1, &end, 10);
     if (end == nullptr || *end != ':') return;
     const std::string todo(end + 1);
-    if (slot < 0 || slot >= host_slots_ || slot == active_slot_) {
+    const bool known = slot >= 0 && slot < host_slots_;
+    if (known && !slot_has_host_(slot)) {
+        timer_page_ctx_ = (int8_t) slot;
+        timer_left_ctx_ = -1;
         execute_action(todo);
+        timer_page_ctx_ = -1;
         return;
     }
-#ifdef USE_BLE_KB_USB
-    if (slot != usb_slot_)  // the USB port's PC is visited, as a Bluetooth host is
-#endif
-    if (!slot_broadcasts((uint8_t) slot)) {
-        execute_action("host_action:" + std::to_string(slot) + ":" + todo);
+    if (!known || slot == active_slot_) {
+        execute_action(todo);
         return;
     }
     ESP_LOGI(TAG, "Timer: visiting host %ld for %s", slot, todo.c_str());
@@ -6727,11 +6928,18 @@ void EspidfBleKeyboard::action_task_entry_(void *arg) {
 }
 
 void EspidfBleKeyboard::queue_macro_index_(int32_t index) {
-    if (index < 0 || (size_t) index >= macros_.size()) {
+    std::string body;
+    bool found;
+    {
+        LockGuard guard(shared_lock_);
+        found = index >= 0 && (size_t) index < macros_.size();
+        if (found) body = macros_[(size_t) index].action;
+    }
+    if (!found) {
         ESP_LOGW(TAG, "run_macro: no macro at index %d (try run_macro_name)", (int) index);
         return;
     }
-    queue_action(macros_[(size_t) index].action);
+    queue_action(body);
 }
 
 bool EspidfBleKeyboard::queue_action(const std::string &action) {
@@ -6775,6 +6983,123 @@ bool EspidfBleKeyboard::queue_action(const std::string &action) {
     }
     return true;
 }
+
+// The next few are parts of execute_action(), kept out of it so that their texts
+// don't grow the frame every step of a chain adds to the stack.
+
+// A press, for a panel's @last and @station.
+__attribute__((noinline)) void EspidfBleKeyboard::note_press_(const std::string &action) {
+    // A key pressed on a tab showing another host's page arrives wrapped in
+    // host_action:N:, and the panel wants the key — the style labels it — not
+    // the wrapper.
+    std::string pressed = action, body;
+    // The host the press belongs to: the one whose page it was made on.
+    int page_slot = active_slot_;
+    if (action.rfind("host_action:", 0) == 0 &&
+        (!split_host_action(action, page_slot, pressed) || page_slot >= host_slots_))
+        page_slot = active_slot_;
+    drop_value(pressed);
+    // A long press on a spare picks a station too. Kept with its @long, so
+    // the panel can tell it from a tap on the same key. Not a spare whose
+    // Host Action is App search: that is a search key, and the station it
+    // must leave alone is what App search picks the app's keyboard by.
+    const bool spare = is_spare_action(is_long_name(pressed) ? pressed.substr(0, pressed.size() - 5) : pressed);
+    const bool picks = spare && pressed.size() < sizeof(station_[0]) &&
+                       !(find_override_((uint8_t) page_slot, pressed, body) && is_screen_keys_action(body));
+    bool changed = false;
+    {
+        LockGuard guard(shared_lock_);
+        if (last_action_ != pressed) {
+            last_action_ = pressed;
+            changed = true;
+        }
+        if (picks && pressed != station_[page_slot]) {
+            memcpy(station_[page_slot], pressed.c_str(), pressed.size() + 1);
+            changed = true;
+        }
+    }
+    if (changed) pending_lcd_publish_.store(true);
+    // With a screen keyboard in use, an arrow pressed by hand moves the
+    // highlight it believes in, and a key that leaves the search screen ends it.
+    if (skb_slot_.load() >= 0 && !skb_spelling_.load()) skb_note_press_(pressed);
+}
+
+// The key's Host Action, when it has one. At depth 0 only, so one whose steps name
+// the key itself, or chain back to it, runs the built-in action instead of
+// recursing. From a copy: a save on the web page changes the list while this runs,
+// and one with a delay: or a repeat: in it can run for a long time.
+__attribute__((noinline)) bool EspidfBleKeyboard::run_override_(const std::string &action) {
+    std::string body;
+    if (override_depth_ != 0 || !key_override_(action, body)) return false;
+    override_depth_++;
+    execute_action(body);
+    override_depth_--;
+    return true;
+}
+
+// Run a key as another host's Host Action, whichever host is active. This is
+// how a tab showing a No BLE slot's page gets keys programmed on that slot
+// while the device stays on the host it is on. A key the slot leaves alone
+// runs as an ordinary press — the active host's own override, else the
+// built-in — so a volume key beside the programmed ones still reaches the TV.
+__attribute__((noinline)) void EspidfBleKeyboard::run_host_action_(const std::string &action) {
+    int slot = 0;
+    std::string name, body;
+    if (!split_host_action(action, slot, name) || slot >= host_slots_) {
+        ESP_LOGW(TAG, "host_action needs slot:name (host_action:3:spare1), got %s", action.c_str());
+        return;
+    }
+    // A timer it sets belongs to this page's host, not the active one.
+    const int8_t outer = page_slot_ctx_;
+    page_slot_ctx_ = (int8_t) slot;
+    bool ran = run_valued_(slot, name);   // a key with a value takes that slot's too
+    if (!ran && override_depth_ == 0 && find_override_((uint8_t) slot, name, body)) {
+        // Depth-counted, and run from a copy, as in run_override_().
+        override_depth_++;
+        execute_action(body);
+        override_depth_--;
+        ran = true;
+    }
+    page_slot_ctx_ = outer;
+    if (!ran) execute_action(name);
+}
+
+__attribute__((noinline)) void EspidfBleKeyboard::set_lcd_msg_(const std::string &action) {
+    std::string msg = action.substr(4);
+    if (msg.size() > MAX_LCD_MSG_LEN) msg.resize(MAX_LCD_MSG_LEN);
+    {
+        LockGuard guard(shared_lock_);
+        if (lcd_msg_ == msg) return;
+        lcd_msg_.swap(msg);
+    }
+    pending_lcd_publish_.store(true);
+}
+
+#ifdef USE_TEXT
+// A copy of what the entity holds, kept as it changes: ESPHome rewrites the
+// entity's own on the main loop, and a key that types it runs on another task.
+void EspidfBleKeyboard::add_custom_text(text::Text *t) {
+    const size_t at = custom_texts_.size();
+    custom_texts_.push_back(t->state);
+    t->add_on_state_callback([this, at](std::string state) {
+        LockGuard guard(shared_lock_);
+        custom_texts_[at].swap(state);
+    });
+}
+
+// send_custom_text, the first of them, or send_custom_text:<number>.
+__attribute__((noinline)) void EspidfBleKeyboard::send_custom_text_(const std::string &action) {
+    int idx = 0;
+    if (action.find("send_custom_text:") == 0)
+        sscanf(action.c_str(), "send_custom_text:%i", &idx);
+    std::string text;
+    if (idx >= 0 && idx < (int) custom_texts_.size()) {
+        LockGuard guard(shared_lock_);
+        text = custom_texts_[idx];
+    }
+    if (!text.empty()) send_string(text);
+}
+#endif
 
 void EspidfBleKeyboard::execute_action(const std::string &action) {
     // Depth guard for every recursive path below — repeat:, alternate: and the
@@ -6857,41 +7182,13 @@ void EspidfBleKeyboard::execute_action(const std::string &action) {
     // conditional or a repeat count on a panel instead of the key that was hit.
     // A press sent to a linked keyboard is that keyboard's to show, not this one's,
     // and so are the keys of a to: step.
-    // Only while no other task is running a chain: last_action_ is a string, and
-    // two tasks must never write it at once.
+    // Only while no other task is running a chain: a button that a macro presses
+    // runs its own action on the main loop meanwhile, and that is not the key that
+    // was pressed.
     if (action_depth_ == 1 && chains_running_.load() == 1 && action.find("lcd:") != 0 && action.find("if:") != 0 &&
         action.find("alternate:") != 0 && action.find("repeat:") != 0 && action.find("peer:") != 0 &&
-        action.find("to:") != 0 && action.find("once:") != 0) {
-        // A key pressed on a tab showing another host's page arrives wrapped in
-        // host_action:N:, and the panel wants the key — the style labels it — not
-        // the wrapper.
-        std::string pressed = action;
-        // The host the press belongs to: the one whose page it was made on.
-        int page_slot = active_slot_;
-        if (action.rfind("host_action:", 0) == 0 &&
-            (!split_host_action(action, page_slot, pressed) || page_slot >= host_slots_))
-            page_slot = active_slot_;
-        drop_value(pressed);
-        if (last_action_ != pressed) {
-            last_action_ = pressed;
-            pending_lcd_publish_.store(true);
-        }
-        // A long press on a spare picks a station too. Kept with its @long, so
-        // the panel can tell it from a tap on the same key. Not a spare whose
-        // Host Action is App search: that is a search key, and the station it
-        // must leave alone is what App search picks the app's keyboard by.
-        const bool spare = is_spare_action(is_long_name(pressed) ? pressed.substr(0, pressed.size() - 5) : pressed);
-        const std::string *body = spare ? find_override_((uint8_t) page_slot, pressed) : nullptr;
-        char *station = station_[page_slot];
-        if (spare && pressed.size() < sizeof(station_[0]) && pressed != station &&
-            (body == nullptr || !is_screen_keys_action(*body))) {
-            memcpy(station, pressed.c_str(), pressed.size() + 1);
-            pending_lcd_publish_.store(true);
-        }
-        // With a screen keyboard in use, an arrow pressed by hand moves the
-        // highlight it believes in, and a key that leaves the search screen ends it.
-        if (skb_slot_.load() >= 0 && !skb_spelling_.load()) skb_note_press_(pressed);
-    }
+        action.find("to:") != 0 && action.find("once:") != 0)
+        note_press_(action);
 
     // Repeat: run the rest of the action N times. Checked before the '|' split
     // so the count covers the whole remaining sequence. Runs inline/synchronously
@@ -6904,8 +7201,18 @@ void EspidfBleKeyboard::execute_action(const std::string &action) {
             std::string body = action.substr(sep + 1);
             const int MAX_REPEAT = 1000;  // inline safety cap
             if (count > MAX_REPEAT) count = MAX_REPEAT;
-            for (int i = 0; i < count && !body.empty(); i++)
+            uint32_t sent = last_send_string_ms_;
+            for (int i = 0; i < count && !body.empty(); i++) {
+                // Text the last round queued is typed first, as between the steps
+                // of a chain, and the same text again is not a call sent twice. A
+                // round with no text in it goes on at once, whatever is being typed.
+                if (last_send_string_ms_ != sent && !redirecting_()) {
+                    wait_typed_();
+                    forget_sent();
+                    sent = last_send_string_ms_;
+                }
                 execute_action(body);
+            }
         }
         return;
     }
@@ -7109,40 +7416,8 @@ void EspidfBleKeyboard::execute_action(const std::string &action) {
 #endif
         return;
     }
-    // Run a key as another host's Host Action, whichever host is active. This is
-    // how a tab showing a No BLE slot's page gets keys programmed on that slot
-    // while the device stays on the host it is on. A key the slot leaves alone
-    // runs as an ordinary press — the active host's own override, else the
-    // built-in — so a volume key beside the programmed ones still reaches the TV.
-    if (action.rfind("host_action:", 0) == 0) {
-        int slot = 0;
-        std::string name;
-        if (!split_host_action(action, slot, name) || slot >= host_slots_) {
-            ESP_LOGW(TAG, "host_action needs slot:name (host_action:3:spare1), got %s",
-                     action.c_str());
-            return;
-        }
-        // A key with a value takes that slot's Host Action too.
-        if (run_valued_((uint8_t) slot, name)) return;
-        if (override_depth_ == 0) {
-            const std::string *ovr = find_override_((uint8_t) slot, name);
-            if (ovr != nullptr) {
-                // Copied and depth-counted exactly as the active host's override
-                // below, for the reasons given there. A timer it sets belongs to
-                // this page's host, not the active one (page_slot_ctx_).
-                std::string body = *ovr;
-                const int8_t outer = page_slot_ctx_;
-                page_slot_ctx_ = (int8_t) slot;
-                override_depth_++;
-                execute_action(body);
-                override_depth_--;
-                page_slot_ctx_ = outer;
-                return;
-            }
-        }
-        execute_action(name);
-        return;
-    }
+    // A key as another host's Host Action, whichever host is active.
+    if (action.rfind("host_action:", 0) == 0) { run_host_action_(action); return; }
     if (action.find("switch_host:") == 0) {
         const std::string arg = action.substr(12);
         if (arg == "back") {
@@ -7181,7 +7456,8 @@ void EspidfBleKeyboard::execute_action(const std::string &action) {
                           "(advertise:4:off), got %s", action.c_str());
             return;
         }
-        set_slot_broadcast((uint8_t) slot, how == "toggle" ? !slot_broadcasts((uint8_t) slot) : how == "on");
+        // Storage that refuses it doesn't stop it: it holds until a restart.
+        set_slot_broadcast((uint8_t) slot, how == "toggle" ? !slot_broadcasts((uint8_t) slot) : how == "on", false);
         return;
     }
     // Fire a Home Assistant action — the escape hatch to hardware BLE can't
@@ -7196,40 +7472,17 @@ void EspidfBleKeyboard::execute_action(const std::string &action) {
     // Everything after the colon is the text, colons included, so a message can
     // read "Now playing: Netflix". Chain it with whatever the key really does —
     // consumer:0x0223 | lcd:Netflix — and the panel names where you are.
-    if (action.find("lcd:") == 0) {
-        std::string msg = action.substr(4);
-        if (msg.size() > MAX_LCD_MSG_LEN) msg.resize(MAX_LCD_MSG_LEN);
-        if (lcd_msg_ != msg) {
-            lcd_msg_ = msg;
-            pending_lcd_publish_.store(true);
-        }
-        return;
-    }
+    if (action.find("lcd:") == 0) { set_lcd_msg_(action); return; }
 
     // A key with a value, "spare12=40": the active host's Host Action for the
     // key, the number put into it. Never a name to type.
-    if (run_valued_(active_slot_, action)) return;
+    if (run_valued_(-1, action)) return;
 
     // Per-host override: a named action can be remapped for the active host slot
     // (e.g. "record" -> Game Bar's Win+Alt+R on a Windows host, while a TV host
     // keeps the HID Record usage). Only bare names reach here — every parametric
     // form above has already returned — so only named actions are remappable.
-    // Applied at depth 0 only, so an override body that names itself or chains
-    // back to itself runs the built-in action instead of recursing.
-    if (override_depth_ == 0) {
-        const std::string *ovr = find_override_(active_slot_, action);
-        if (ovr != nullptr) {
-            // Copy before executing: a web edit runs on the HTTP task and could
-            // reallocate the vector, and an override body can block for a long
-            // time (delay:/repeat: chains). Same unguarded read/write window as
-            // macros — the copy just closes the widest part of it.
-            std::string body = *ovr;
-            override_depth_++;
-            execute_action(body);
-            override_depth_--;
-            return;
-        }
-    }
+    if (run_override_(action)) return;
     // A long press on a key this host gives no second action. The name must not
     // reach the typed-text fallback below, or the host would receive it as text.
     if (is_long_name(action)) {
@@ -7297,13 +7550,7 @@ void EspidfBleKeyboard::execute_action(const std::string &action) {
         if (has_saved_abs_) send_mouse_move_abs(saved_abs_x_, saved_abs_y_);
     }
 #ifdef USE_TEXT
-    else if (action == "send_custom_text" || action.find("send_custom_text:") == 0) {
-        int idx = 0;
-        if (action.find("send_custom_text:") == 0)
-            sscanf(action.c_str(), "send_custom_text:%i", &idx);
-        if (idx >= 0 && idx < (int) custom_texts_.size() && !custom_texts_[idx]->state.empty())
-            send_string(custom_texts_[idx]->state);
-    }
+    else if (action == "send_custom_text" || action.find("send_custom_text:") == 0) send_custom_text_(action);
 #endif
     // Press another ESPHome button (wake_on_lan, template, …) by object id.
     // Must precede the remote/string/typed-text fallbacks below, or the action
@@ -7350,14 +7597,22 @@ void EspidfBleKeyboard::execute_action(const std::string &action) {
 }
 
 bool EspidfBleKeyboard::execute_macro(uint8_t index) {
+    // From a copy: saving or deleting a macro while this one runs moves the rest.
+    std::string body;
+    size_t stored;
+    {
+        LockGuard guard(shared_lock_);
+        stored = macros_.size();
+        if (index < stored) body = macros_[index].action;
+    }
     // Logged, not silent: the caller is usually a lambda that discards the
     // return, so without this a macro deleted out from under an index-based
     // automation would do nothing with no trace of why.
-    if (index >= macros_.size()) {
-        ESP_LOGW(TAG, "No macro at index %u (%u stored); try execute_macro(\"<name>\")", index, (unsigned) macros_.size());
+    if (index >= stored) {
+        ESP_LOGW(TAG, "No macro at index %u (%u stored); try execute_macro(\"<name>\")", index, (unsigned) stored);
         return false;
     }
-    execute_action(macros_[index].action);
+    execute_action(body);
     return true;
 }
 
@@ -7365,6 +7620,16 @@ bool EspidfBleKeyboard::execute_macro(uint8_t index) {
 // `macro:<name>` already uses, and it survives a delete that renumbers the rest.
 bool EspidfBleKeyboard::execute_macro(const std::string &name) {
     return run_macro_by_name_(name);
+}
+
+bool EspidfBleKeyboard::find_macro_(const std::string &name, std::string &out) const {
+    LockGuard guard(shared_lock_);
+    for (const auto &m : macros_) {
+        if (m.name != name) continue;
+        out = m.action;
+        return true;
+    }
+    return false;
 }
 
 // Backs the `macro:<name>` action, so a host override can *reference* a macro
@@ -7381,28 +7646,28 @@ bool EspidfBleKeyboard::run_macro_by_name_(const std::string &name) {
         ESP_LOGW(TAG, "Macro nesting too deep at '%s' — stopping", name.c_str());
         return false;
     }
-    for (const auto &m : macros_) {
-        if (m.name != name) continue;
-        macro_depth_++;
-        const std::string *outer_macro = again_macro_;   // what an again: step in it runs
-        again_macro_ = &name;
-        const uint8_t stop_frame = stop_push_(&name);    // what a stop:<name> reaches
-        // A macro runs as it does when pressed by itself, wherever it is called
-        // from: called from a key's Host Action, its keys still take the active
-        // host's Host Actions. Only a Host Action's own steps mean the built-in
-        // key (override_depth_). A macro that comes back round to itself stops at
-        // MAX_MACRO_DEPTH, as one calling itself always has.
-        const uint8_t outer_override = override_depth_;
-        override_depth_ = 0;
-        execute_action(m.action);
-        override_depth_ = outer_override;
-        stop_pop_(stop_frame);
-        again_macro_ = outer_macro;
-        macro_depth_--;
-        return true;
+    std::string body;   // a copy, as in execute_macro()
+    if (!find_macro_(name, body)) {
+        ESP_LOGW(TAG, "No macro named '%s'", name.c_str());
+        return false;
     }
-    ESP_LOGW(TAG, "No macro named '%s'", name.c_str());
-    return false;
+    macro_depth_++;
+    const std::string *outer_macro = again_macro_;   // what an again: step in it runs
+    again_macro_ = &name;
+    const uint8_t stop_frame = stop_push_(&name);    // what a stop:<name> reaches
+    // A macro runs as it does when pressed by itself, wherever it is called
+    // from: called from a key's Host Action, its keys still take the active
+    // host's Host Actions. Only a Host Action's own steps mean the built-in
+    // key (override_depth_). A macro that comes back round to itself stops at
+    // MAX_MACRO_DEPTH, as one calling itself always has.
+    const uint8_t outer_override = override_depth_;
+    override_depth_ = 0;
+    execute_action(body);
+    override_depth_ = outer_override;
+    stop_pop_(stop_frame);
+    again_macro_ = outer_macro;
+    macro_depth_--;
+    return true;
 }
 
 void EspidfBleKeyboard::press_external_button_(const std::string &object_id) {

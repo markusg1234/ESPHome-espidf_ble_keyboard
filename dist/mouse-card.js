@@ -221,7 +221,7 @@ class BleMouseCard extends HTMLElement {
       device: config.device,
       name: config.name || null,
       sensitivity: config.sensitivity || 1.5,
-      mouse_acceleration: config.mouse_acceleration || 0.15,
+      mouse_acceleration: config.mouse_acceleration ?? 0.15,
       mouse_max_speed: config.mouse_max_speed || 4.5,
       scroll_sensitivity: config.scroll_sensitivity || 2,
       tap_to_click: config.tap_to_click !== false,
@@ -726,8 +726,8 @@ class BleMouseCard extends HTMLElement {
     if (chain.length < 2) return;
     let i = this._chainIndex(chain);
     if (wholeKeyboard) {
-      const from = chain[i].peer;
-      do { i = (i + 1) % chain.length; } while (chain[i].peer === from && chain[i].slot !== 0);
+      const from = chain[i].peer, next = chain.findIndex((c, j) => j > i && c.peer !== from);
+      i = next < 0 ? 0 : next;
     } else {
       i = (i + delta + chain.length) % chain.length;
     }
@@ -873,6 +873,7 @@ class BleMouseCard extends HTMLElement {
   disconnectedCallback() {
     clearInterval(this._hostPollInterval);
     this._hostPollInterval = null;
+    if (this._stopScroll) this._stopScroll();   // the card is going away mid-press
   }
 
   // Resolves the ESP's base URL: an explicit host_url wins, otherwise the
@@ -1076,18 +1077,22 @@ class BleMouseCard extends HTMLElement {
 
     let scrollInterval = null;
 
-    const startScroll = (amount) => {
-      this._callService('mouse_scroll', { amount });
-      scrollInterval = setInterval(() => {
-        this._callService('mouse_scroll', { amount });
-      }, 150);
-    };
-
     const stopScroll = () => {
       if (scrollInterval) {
         clearInterval(scrollInterval);
         scrollInterval = null;
       }
+    };
+    this._stopScroll = stopScroll;
+
+    // stopScroll() first: both buttons share the one interval, so a second finger
+    // on the other would leave the first one's running with nothing to stop it.
+    const startScroll = (amount) => {
+      stopScroll();
+      this._callService('mouse_scroll', { amount });
+      scrollInterval = setInterval(() => {
+        this._callService('mouse_scroll', { amount });
+      }, 150);
     };
 
     for (const [btn, amount] of [[upBtn, 3], [downBtn, -3]]) {
@@ -1098,6 +1103,7 @@ class BleMouseCard extends HTMLElement {
       });
       btn.addEventListener('pointerup', () => { btn.classList.remove('pressed'); stopScroll(); });
       btn.addEventListener('pointerleave', () => { btn.classList.remove('pressed'); stopScroll(); });
+      btn.addEventListener('pointercancel', () => { btn.classList.remove('pressed'); stopScroll(); });
     }
   }
 
@@ -1151,17 +1157,23 @@ customElements.define('ble-mouse-card', BleMouseCard);
 // one linked keyboard per line, its fields in the order the YAML keys come in.
 //   bedroom | 2 | Bed TV, Bed PC | Bedroom
 // Trailing fields can be left off, and the host count fills itself in from the
-// names when it is missing.
+// names when it is missing. A plain number is a count and anything else picks the
+// hosts out, so one host picked by its number is written 3-3.
+const hostSpecText = (spec) => {
+  if (typeof spec === 'number') return String(spec);
+  const t = (Array.isArray(spec) ? spec.join(', ') : String(spec ?? '')).trim();
+  return /^[1-9]\d*$/.test(t) ? `${t}-${t}` : t;
+};
 const peerHostsToText = (list) => (Array.isArray(list) ? list : []).map((k) =>
-  [k.peer || '', k.slots || 0, (k.names || []).join(', '), k.label || '']
-    .join(' | ').replace(/(\s*\|)+$/, '')).join('\n');
+  [k.peer || '', hostSpecText(k.slots || 0), (k.names || []).join(', '), k.label || '']
+    .join(' | ').replace(/[\s|]+$/, '')).join('\n');
 
 const peerHostsFromText = (text) => String(text).split('\n').map((line) => {
   const f = line.split('|').map((x) => x.trim());
   if (!f[0]) return null;
   const names = (f[2] || '').split(',').map((n) => n.trim()).filter(Boolean);
-  const slots = parseInt(f[1], 10);
-  const entry = { peer: f[0], slots: slots > 0 ? slots : (names.length || 1) };
+  const spec = f[1] || '', count = /^\d+$/.test(spec) ? Number(spec) : 0;
+  const entry = { peer: f[0], slots: count || (hostSlotList(spec).length ? spec : names.length || 1) };
   if (names.length) entry.names = names;
   if (f[3]) entry.label = f[3];
   return entry;
@@ -1229,11 +1241,15 @@ class BleMouseCardEditor extends HTMLElement {
       this._config.host_names = this._config.host_names.join(', ');
     }
     // host_slots edits as text, so it can hold a list as well as a count.
-    if (typeof this._config.host_slots === 'number')
-      this._config.host_slots = String(this._config.host_slots);
-    // Same for peer_hosts, a list of mappings that edits as one line each.
+    this._config.host_slots = hostSpecText(this._config.host_slots);
+    // Same for peer_hosts, a list of mappings that edits as one line each. Home
+    // Assistant hands every change back here, so what is being typed is left as it
+    // is while it still says the same: a line half written would be tidied under
+    // the cursor.
     if (Array.isArray(this._config.peer_hosts)) {
-      this._config.peer_hosts = peerHostsToText(this._config.peer_hosts);
+      const typed = this._peerText || '';
+      const same = JSON.stringify(peerHostsFromText(typed)) === JSON.stringify(this._config.peer_hosts);
+      this._config.peer_hosts = same ? typed : peerHostsToText(this._config.peer_hosts);
     }
     this._render();
   }
@@ -1261,6 +1277,7 @@ class BleMouseCardEditor extends HTMLElement {
     }
     // peer_hosts edits as lines of text; hand the card its list back.
     if (typeof out.peer_hosts === 'string') {
+      this._peerText = out.peer_hosts;
       const list = peerHostsFromText(out.peer_hosts);
       if (list.length) out.peer_hosts = list;
       else delete out.peer_hosts;

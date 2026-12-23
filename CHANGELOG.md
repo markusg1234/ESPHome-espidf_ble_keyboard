@@ -20,6 +20,9 @@ web control page shows the matching version badge.
   replace it.
 - **The Keyboard card's text size is one Aa button** instead of a list: each tap goes to the next
   size and shows it for a moment, then back to auto. A size picked from the old list still applies.
+- **The Host Actions card stays on the host you are editing** when the keyboard changes host, instead
+  of moving your edit to the new one, until you save or press the new Cancel under Save. Unsaved
+  changes in its other panels hold it the same way.
 
 ### Fixed
 - **A key's size in a grid beside other sections, or in a group's panel**, set only its height. It
@@ -46,6 +49,44 @@ web control page shows the matching version badge.
   has room for. They now shrink to share it.
 - **The style builder draws a group as wide as its panel opens**, instead of stretching its keys
   across the remote.
+- **Pressing a key before the last one is let go**, as when typing with two thumbs, lost the first
+  one on the on-screen keyboard and the web page's remote. On the cards a second finger could also
+  leave a key or the scrolling repeating for ever, or a held key down. Each press now ends with its
+  own finger, and one that turns into a scroll types nothing.
+- **Ctrl, Alt, Win and AltGr on the German, Belgian and UK keyboards** pressed the wrong key: German
+  Ctrl+Z was Ctrl+Y. The web page, the keyboard card and the macro editor's shortcuts now use the
+  layout's own keys. A macro saved with a wrong shortcut needs it picked again.
+- **Characters typed wrong**: a German `~` came with a space after it, a Belgian `` ` `` came out as
+  something else, `[` and `{` were wrong on Linux hosts, and `¨` typed nothing.
+- **Repeated text**: `repeat:` typed its text only once, or pressed the next key in the middle of it,
+  and a double letter tapped quickly on the web page's keyboard could lose one.
+- **Changing macros**: saving or deleting one while another ran could make that one carry on in the
+  wrong text, deleting a macro above the one being edited put the edit in the wrong place, and a new
+  macro typed after emptying an edit's boxes replaced the one that had been opened.
+- **A macro or setting the keyboard could not store**, as when its storage is full, was shown as saved
+  and gone after a restart, and deleting a macro then could leave others with each other's actions.
+  The web page now says so and the old one stays, a restore stops there, and deleting a macro needs
+  no free space.
+- **A timer with several steps, set on a slot with no Bluetooth**, used that slot's Host Action for its
+  first step only, and the active host's for the rest. Every step now uses that slot's, in a macro,
+  an `if:` or an `again:` too, and a `stop:` one of its keys starts with is no longer late.
+- **Saving at the moment a key runs**: a macro or Host Action saved just as it was pressed could run as
+  scrambled text or restart the keyboard. So could a text entity that changed while it was being
+  typed, and a panel's values read as they were updated.
+- **The Host Actions card could miss a host change**, and stayed on a host visited by a group if Remote
+  Style was opened during the visit.
+- **Forget host could leave the pairing behind**, so a forgotten phone came back by itself.
+- **A host with no `mouse_goto` calibration** used the one of the host before it after a switch.
+- **Restoring a backup from a keyboard with more host slots** stopped part-way. The slots this
+  keyboard lacks are now left out and named, and everything else goes in.
+- **Hosts on the cards.** Tapping the host's name froze the dashboard on a card with only a linked
+  keyboard's hosts, without its host 1. The visual editor turned hosts picked by number into a count,
+  and rewrote the linked keyboards while they were being typed. A remote's panel could name the wrong
+  host, and now changes as soon as the switcher does.
+- **Smaller ones**: typing from the cards failed with a device name written with dashes, the mouse card
+  ignored an acceleration of 0, stopping a search while its app opened still turned the screen
+  keyboard on, a timer due while the keyboard was busy could no longer be cancelled by name, and the
+  style picker could jump back to the old style just after a change.
 
 ## v1.24.0 — 2026-12-21
 

@@ -303,7 +303,7 @@ class StackHeadroomProbe {
 // part of handleRequest's frame on the 4352-byte web task.
 
 static size_t status_json_size(EspidfBleKeyboard *kb) {
-  size_t n = 512 + kb->lcd_status_json().size() + 40 * (size_t) kb->timer_count();
+  size_t n = 512 + kb->lcd_status_size() + 40 * (size_t) kb->timer_count();
 #ifdef USE_BLE_KB_PRESENCE
   n += 11 * (size_t) kb->host_slots();
 #endif
@@ -314,7 +314,7 @@ __attribute__((noinline)) static void append_status_json(std::string &json, Espi
   // The panel values are already built, on the main loop. This endpoint used to
   // walk every source and format each one here, which put a chain of
   // string-building frames on the web task — 4352 bytes of stack, ~860 of them
-  // spare. A const ref and one append is all it costs now.
+  // spare. One append is all it costs now.
   json += "{\"connected\":";
   json += kb->is_connected() ? "true" : "false";
   json += ",\"paired\":";
@@ -412,7 +412,7 @@ __attribute__((noinline)) static void append_status_json(std::string &json, Espi
   // canHandle() pays a URL buffer and a heap string for every request the
   // web server sees, so a second polled path is the expensive way to do it.
   json += ",\"lcd\":";
-  json += kb->lcd_status_json();
+  kb->append_lcd_status(json);
   json += "}";
 }
 
@@ -691,7 +691,7 @@ static uint32_t fnv1a(const std::string &s) {
   }
   return h;
 }
-// The macro saves' two refusals, worded from the limits themselves.
+// The macro saves' refusals, the first two worded from the limits themselves.
 __attribute__((noinline)) static std::string macro_len_text() {
   return "name max 31, action max " + std::to_string(EspidfBleKeyboard::MAX_MACRO_LEN) + " chars";
 }
@@ -702,6 +702,20 @@ __attribute__((noinline)) static std::string macro_text_full(EspidfBleKeyboard *
            (unsigned) EspidfBleKeyboard::MAX_MACRO_TEXT);
   return "Macros together are at their " + std::to_string(EspidfBleKeyboard::MAX_MACRO_TEXT) +
          "-character limit, which keeps them from running the keyboard out of memory. Delete or shorten one first.";
+}
+// What a save answers when storage refuses it: nothing has changed. The log has why.
+__attribute__((noinline)) static std::string storage_refused(const std::string &what) {
+  return "The keyboard could not " + what + " — its storage refused the write. If it is full, "
+         "deleting a macro, an icon or a custom style makes room.";
+}
+// By name, as a restore saves them all and stops at this one.
+__attribute__((noinline)) static std::string macro_refused(const std::string &name) {
+  return storage_refused("store \"" + name + "\"");
+}
+// The answer to one of a slot's settings, and what is wrong with a BAD one.
+__attribute__((noinline)) static std::string slot_save_text(EspidfBleKeyboard::SlotSave done, const char *bad) {
+  if (done == EspidfBleKeyboard::SlotSave::OK) return "OK";
+  return done == EspidfBleKeyboard::SlotSave::BAD ? bad : storage_refused("store the change");
 }
 // One slot's names for its Host Actions, {"spare20":"Monitor on"}: the size, for
 // the reply's reserve, and the text. Out of line, so the blob read from NVS never
@@ -2003,8 +2017,8 @@ class BleKbWebHandler : public AsyncWebHandler {
       // Live mouse_goto calibration. v sets both axes; vx/vy set each; reset
       // restores the YAML defaults; save persists to the active host (NVS).
       if (request->hasArg("reset")) {
-        kb_->reset_goto_scale_for_host();
-        send_response(200, "text/plain", "OK");
+        const bool kept = kb_->reset_goto_scale_for_host();
+        send_response(kept ? 200 : 400, "text/plain", kept ? "OK" : storage_refused("store the calibration"));
       } else {
         // A value outside the range used to be dropped while the endpoint still
         // answered OK, so the Finder's live preview could not tell a rejected
@@ -2041,8 +2055,8 @@ class BleKbWebHandler : public AsyncWebHandler {
           if (has_v) kb_->set_mouse_goto_scale(fv);
           if (has_vx) kb_->set_mouse_goto_scale_x(fx);
           if (has_vy) kb_->set_mouse_goto_scale_y(fy);
-          if (save) kb_->save_goto_scale_for_host();  // persist to active host
-          send_response(200, "text/plain", "OK");
+          const bool kept = !save || kb_->save_goto_scale_for_host();  // persist to active host
+          send_response(kept ? 200 : 400, "text/plain", kept ? "OK" : storage_refused("store the calibration"));
         }
       }
 
@@ -2075,6 +2089,8 @@ class BleKbWebHandler : public AsyncWebHandler {
           send_response(409, "text/plain", "Still spelling; send the rest shortly");
           return;
         }
+        // The same letter tapped twice can arrive in one go; both are typed.
+        kb_->forget_sent();
         kb_->send_string(keys);
       }
       send_response(200, "text/plain", "OK");
@@ -2153,8 +2169,10 @@ class BleKbWebHandler : public AsyncWebHandler {
         send_response(400, "text/plain", "A macro with that name already exists");
       } else if (!kb_->macro_text_fits(-1, name.size(), action.size())) {
         send_response(409, "text/plain", macro_text_full(kb_, name));
-      } else if (!kb_->add_macro(name, action)) {
+      } else if (kb_->get_macros().size() >= EspidfBleKeyboard::MAX_MACROS) {
         send_response(400, "text/plain", "Max macros reached");
+      } else if (!kb_->add_macro(name, action)) {
+        send_response(400, "text/plain", macro_refused(name));
       } else {
         send_response(200, "text/plain", "OK");
       }
@@ -2165,6 +2183,8 @@ class BleKbWebHandler : public AsyncWebHandler {
       std::string action = request->hasArg("action") ? request->arg("action").c_str() : "";
       if (index < 0 || name.empty() || action.empty()) {
         send_response(400, "text/plain", "index, name, and action required");
+      } else if ((size_t) index >= kb_->get_macros().size()) {
+        send_response(404, "text/plain", "Invalid index");
       } else if (name.size() > 31 || action.size() > EspidfBleKeyboard::MAX_MACRO_LEN) {
         send_response(400, "text/plain", macro_len_text());
       } else if (name.find('|') != std::string::npos) {
@@ -2174,7 +2194,7 @@ class BleKbWebHandler : public AsyncWebHandler {
       } else if (!kb_->macro_text_fits(index, name.size(), action.size())) {
         send_response(409, "text/plain", macro_text_full(kb_, name));
       } else if (!kb_->update_macro((uint8_t) index, name, action)) {
-        send_response(404, "text/plain", "Invalid index");
+        send_response(400, "text/plain", macro_refused(name));
       } else {
         send_response(200, "text/plain", "OK");
       }
@@ -2200,10 +2220,12 @@ class BleKbWebHandler : public AsyncWebHandler {
         }
         if (!kb_->macro_text_fits(at, name.size(), action.size())) {
           send_response(409, "text/plain", macro_text_full(kb_, name));
+        } else if (at < 0 && macros.size() >= EspidfBleKeyboard::MAX_MACROS) {
+          send_response(400, "text/plain", "Max macros reached");
         } else if (at >= 0 ? kb_->update_macro((uint8_t) at, name, action) : kb_->add_macro(name, action)) {
           send_response(200, "text/plain", "OK");
         } else {
-          send_response(400, "text/plain", "Max macros reached");
+          send_response(400, "text/plain", macro_refused(name));
         }
       }
 
@@ -2348,10 +2370,10 @@ class BleKbWebHandler : public AsyncWebHandler {
         std::string msg = "Too many hidden buttons (max " +
                           std::to_string(EspidfBleKeyboard::MAX_HIDDEN) + ")";
         send_response(400, "text/plain", msg);
-      } else if (!kb_->set_hidden((uint8_t) slot, list)) {
-        send_response(400, "text/plain", "Invalid button name in list");
       } else {
-        send_response(200, "text/plain", "OK");
+        const auto done = kb_->set_hidden((uint8_t) slot, list);
+        send_response(done == EspidfBleKeyboard::SlotSave::OK ? 200 : 400, "text/plain",
+                      slot_save_text(done, "Invalid button name in list"));
       }
 
     } else if (path == "repeat_set") {
@@ -2387,8 +2409,8 @@ class BleKbWebHandler : public AsyncWebHandler {
       if (slot < 0 || slot >= kb_->host_slots()) {
         send_response(400, "text/plain", "Invalid slot");
       } else if (reset) {
-        kb_->clear_repeat((uint8_t) slot);
-        send_response(200, "text/plain", "OK");
+        const auto done = kb_->clear_repeat((uint8_t) slot);
+        send_response(done == EspidfBleKeyboard::SlotSave::OK ? 200 : 400, "text/plain", slot_save_text(done, "Invalid slot"));
       } else if (list.size() > EspidfBleKeyboard::MAX_REPEAT_BUTTONS) {
         std::string msg = "Too many repeat buttons (max " +
                           std::to_string(EspidfBleKeyboard::MAX_REPEAT_BUTTONS) + ")";
@@ -2398,10 +2420,10 @@ class BleKbWebHandler : public AsyncWebHandler {
       } else if (!clash.empty()) {
         std::string msg = "\"" + clash + "\" is set to hold on this host — untick it there first";
         send_response(400, "text/plain", msg);
-      } else if (!kb_->set_repeat((uint8_t) slot, (uint16_t) delay, (uint16_t) rate, list)) {
-        send_response(400, "text/plain", "Invalid button name in list");
       } else {
-        send_response(200, "text/plain", "OK");
+        const auto done = kb_->set_repeat((uint8_t) slot, (uint16_t) delay, (uint16_t) rate, list);
+        send_response(done == EspidfBleKeyboard::SlotSave::OK ? 200 : 400, "text/plain",
+                      slot_save_text(done, "Invalid button name in list"));
       }
 
     } else if (path == "hold_set") {
@@ -2428,10 +2450,10 @@ class BleKbWebHandler : public AsyncWebHandler {
       } else if (!clash.empty()) {
         std::string msg = "\"" + clash + "\" is set to repeat on this host — untick it there first";
         send_response(400, "text/plain", msg);
-      } else if (!kb_->set_hold((uint8_t) slot, list)) {
-        send_response(400, "text/plain", "Invalid button name in list");
       } else {
-        send_response(200, "text/plain", "OK");
+        const auto done = kb_->set_hold((uint8_t) slot, list);
+        send_response(done == EspidfBleKeyboard::SlotSave::OK ? 200 : 400, "text/plain",
+                      slot_save_text(done, "Invalid button name in list"));
       }
 
     } else if (path == "broadcast_set") {
@@ -2442,8 +2464,9 @@ class BleKbWebHandler : public AsyncWebHandler {
       if (slot < 0 || slot >= kb_->host_slots()) {
         send_response(400, "text/plain", "Invalid slot");
       } else {
-        kb_->set_slot_broadcast((uint8_t) slot, on);
-        send_response(200, "text/plain", "OK");
+        // The USB port's slot has no such choice, which a restore need not stop at.
+        const bool kept = kb_->set_slot_broadcast((uint8_t) slot, on) != EspidfBleKeyboard::SlotSave::WRITE_FAILED;
+        send_response(kept ? 200 : 400, "text/plain", kept ? "OK" : storage_refused("store the change"));
       }
 
     } else if (path == "presence_by") {
@@ -2456,8 +2479,8 @@ class BleKbWebHandler : public AsyncWebHandler {
       uint8_t by = 0;
       if (on("irk")) by |= EspidfBleKeyboard::PRESENCE_BY_IRK;
       if (on("mac")) by |= EspidfBleKeyboard::PRESENCE_BY_MAC;
-      kb_->set_presence_by(by);
-      send_response(200, "text/plain", "OK");
+      const bool kept = kb_->set_presence_by(by);
+      send_response(kept ? 200 : 400, "text/plain", kept ? "OK" : storage_refused("store the change"));
 #else
       send_response(400, "text/plain", "This firmware was built without presence_scan: true");
 #endif
@@ -2470,10 +2493,10 @@ class BleKbWebHandler : public AsyncWebHandler {
       std::string id = request->hasArg("id") ? request->arg("id").c_str() : "";
       if (slot < 0 || slot >= kb_->host_slots()) {
         send_response(400, "text/plain", "Invalid slot");
-      } else if (!kb_->set_remote_style((uint8_t) slot, id)) {
-        send_response(400, "text/plain", "Invalid style id (max 15 chars: a-z, 0-9, _)");
       } else {
-        send_response(200, "text/plain", "OK");
+        const auto done = kb_->set_remote_style((uint8_t) slot, id);
+        send_response(done == EspidfBleKeyboard::SlotSave::OK ? 200 : 400, "text/plain",
+                      slot_save_text(done, "Invalid style id (max 15 chars: a-z, 0-9, _)"));
       }
 
     } else if (path == "remote_tpl_chunk") {
@@ -2633,8 +2656,8 @@ class BleKbWebHandler : public AsyncWebHandler {
       } else if (x < 0.05f || x > 20.0f || y < 0.05f || y > 20.0f) {
         send_response(400, "text/plain", "Scale must be 0.05-20.0");
       } else {
-        kb_->set_saved_goto_scale((uint8_t) slot, x, y);
-        send_response(200, "text/plain", "OK");
+        const bool kept = kb_->set_saved_goto_scale((uint8_t) slot, x, y);
+        send_response(kept ? 200 : 400, "text/plain", kept ? "OK" : storage_refused("store the calibration"));
       }
 
     } else if (path == "set_host_slot") {
@@ -2657,9 +2680,10 @@ class BleKbWebHandler : public AsyncWebHandler {
       } else {
         esp_bd_addr_t addr;
         for (int i = 0; i < 6; i++) addr[i] = (uint8_t) b[i];
-        kb_->assign_host_slot_((uint8_t) slot, addr, (esp_ble_addr_type_t) type);
-        kb_->save_host_slots_();
-        send_response(200, "text/plain", kb_->host_slot_bonded((uint8_t) slot) ? "OK" : "OK-NOBOND");
+        if (!kb_->restore_host_slot((uint8_t) slot, addr, (esp_ble_addr_type_t) type))
+          send_response(400, "text/plain", storage_refused("store the host"));
+        else
+          send_response(200, "text/plain", kb_->host_slot_bonded((uint8_t) slot) ? "OK" : "OK-NOBOND");
       }
 
     } else if (path == "override_clear") {
@@ -2667,19 +2691,28 @@ class BleKbWebHandler : public AsyncWebHandler {
       std::string name = request->hasArg("name") ? request->arg("name").c_str() : "";
       if (slot < 0 || slot >= kb_->host_slots() || name.empty()) {
         send_response(400, "text/plain", "slot and name required");
-      } else if (!kb_->clear_override((uint8_t) slot, name)) {
-        send_response(404, "text/plain", "No saved override with that name");
       } else {
-        drop_label(kb_, (uint8_t) slot, name);
-        send_response(200, "text/plain", "OK");
+        switch (kb_->clear_override((uint8_t) slot, name)) {
+          case EspidfBleKeyboard::OverrideSave::OK:
+            drop_label(kb_, (uint8_t) slot, name);
+            send_response(200, "text/plain", "OK");
+            break;
+          case EspidfBleKeyboard::OverrideSave::WRITE_FAILED:
+            send_response(400, "text/plain", storage_refused("delete \"" + name + "\""));
+            break;
+          default:
+            send_response(404, "text/plain", "No saved override with that name");
+        }
       }
 
     } else if (path == "macro_delete") {
       int index = request->hasArg("index") ? atoi(request->arg("index").c_str()) : -1;
       if (index < 0) {
         send_response(400, "text/plain", "index required");
-      } else if (!kb_->delete_macro((uint8_t) index)) {
+      } else if ((size_t) index >= kb_->get_macros().size()) {
         send_response(404, "text/plain", "Invalid index");
+      } else if (!kb_->delete_macro((uint8_t) index)) {
+        send_response(400, "text/plain", "The keyboard could not delete the macro — its storage refused the write");
       } else {
         send_response(200, "text/plain", "OK");
       }
