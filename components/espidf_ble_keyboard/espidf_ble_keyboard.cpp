@@ -1630,9 +1630,58 @@ bool EspidfBleKeyboard::find_override_(uint8_t slot, const std::string &name, st
     return false;
 }
 
-bool EspidfBleKeyboard::key_override_(const std::string &name, std::string &out) const {
+int8_t EspidfBleKeyboard::key_override_(const std::string &name, std::string &out) const {
     const int8_t page = timer_page_();
-    return (page >= 0 && find_override_((uint8_t) page, name, out)) || find_override_(active_slot_, name, out);
+    if (page >= 0 && find_override_((uint8_t) page, name, out)) return page;
+    const uint8_t active = active_slot_;
+    return find_override_(active, name, out) ? (int8_t) active : (int8_t) -1;
+}
+
+int8_t EspidfBleKeyboard::spare_override_(int8_t page, const std::string &name, std::string &out) const {
+    return page >= 0 && find_override_((uint8_t) page, name, out) ? page : key_override_(name, out);
+}
+
+bool EspidfBleKeyboard::is_spare_key_(const std::string &name) {
+    return is_spare_action(is_long_name(name) ? name.substr(0, name.size() - 5) : name);
+}
+
+bool EspidfBleKeyboard::key_here_(int slot, const std::string &name, std::string &body, KeyRun &run) const {
+    const bool nested = override_depth_ != 0;
+    if (nested && !is_spare_key_(name)) return false;
+    // The page the Host Action it is named in is on, until its steps visit a host.
+    const int8_t page = nested && key_run_ != nullptr && key_run_->page && page_left_ctx_ < 0 ? key_run_->slot
+                                                                                              : (int8_t) -1;
+    if (slot >= 0)
+        run.slot = find_override_((uint8_t) slot, name, body) ? (int8_t) slot : (int8_t) -1;
+    else
+        run.slot = spare_override_(page, name, body);
+    if (run.slot < 0) return false;
+    run.name = &name;
+    run.page = slot >= 0 || run.slot == page;
+    run.up = key_run_;
+    if (!nested) return true;
+    const char *why = override_depth_ >= MAX_KEY_DEPTH ? "too many Host Actions inside each other" : nullptr;
+    for (const KeyRun *r = key_run_; r != nullptr && why == nullptr; r = r->up)
+        if (r->slot == run.slot && *r->name == name) why = "it is running already";
+    if (why != nullptr) {
+        ESP_LOGW(TAG, "%s in a Host Action not run: %s", name.c_str(), why);
+        body.clear();
+    }
+    return true;
+}
+
+bool EspidfBleKeyboard::held_body_(int slot, const std::string &name, std::string &body) const {
+    KeyRun run;
+    if (!key_here_(slot, name, body, run)) return false;
+    int8_t page = run.page ? run.slot : (int8_t) -1;
+    std::string next;
+    for (uint8_t n = override_depth_ + 1; n < MAX_KEY_DEPTH && is_spare_key_(body); n++) {
+        const int8_t from = spare_override_(page, body, next);
+        if (from < 0) break;
+        if (from != page) page = -1;
+        body.swap(next);
+    }
+    return true;
 }
 
 EspidfBleKeyboard::OverrideSave EspidfBleKeyboard::set_override(uint8_t slot, const std::string &name,
@@ -3566,6 +3615,8 @@ void EspidfBleKeyboard::switch_host(uint8_t slot, bool from_action) {
     if (!switch_has_room_(slot, from_action)) return;
     // A timer on its slot's page is on a visit from here (timer_page_ctx_).
     if (from_action && timer_page_ctx_ >= 0 && timer_left_ctx_ < 0) timer_left_ctx_ = (int8_t) active_slot_;
+    // And a Host Action run from another slot's page (page_slot_ctx_).
+    if (from_action && page_slot_ctx_ >= 0 && page_left_ctx_ < 0) page_left_ctx_ = (int8_t) active_slot_;
 
     // An action switching to the host it is already connected to — a macro that
     // visits host 5, run on host 5 — keeps that link. Dropping it would only make
@@ -5547,6 +5598,7 @@ void EspidfBleKeyboard::return_to_last_host_() {
         ESP_LOGW(TAG, "No earlier host to return to");
     }
     if (timer_left_ctx_ == (int8_t) active_slot_) timer_left_ctx_ = -1;   // a timer's visit is over
+    if (page_left_ctx_ == (int8_t) active_slot_) page_left_ctx_ = -1;     // and a page's
 }
 
 // "spare" followed by 1..MAX_SPARES. A rule rather than a table so the count is
@@ -5616,25 +5668,23 @@ __attribute__((noinline)) static void drop_value(std::string &pressed) {
 // in one go: Home Assistant gets brightness_pct=40 in one call instead of a run
 // of steps. The key's Host Action on `slot` runs with every {value} in it
 // replaced by the number; split_valued has already made sure the number is
-// nothing else. Applied at override depth 0 only, as every Host Action is: a
-// Host Action's own body names keys, it doesn't resolve them again.
+// nothing else. Where a press of the key would run its Host Action, and nowhere
+// else: in a Host Action's own body, a spare's only (key_here_).
 bool EspidfBleKeyboard::run_valued_(int slot, const std::string &action) {
     std::string name, value, body;
     if (!split_valued(action, name, value)) return false;
-    if (override_depth_ != 0 ||
-        !(slot < 0 ? key_override_(name, body) : find_override_((uint8_t) slot, name, body))) {
-        if (override_depth_ == 0)
+    KeyRun run;
+    if (!key_here_(slot, name, body, run)) {
+        if (override_depth_ == 0 || is_spare_key_(name))
             ESP_LOGW(TAG, "%s: no Host Action for %s on this host", action.c_str(), name.c_str());
         else
-            ESP_LOGW(TAG, "%s: a Host Action cannot hand another one a value", action.c_str());
+            ESP_LOGW(TAG, "%s: in a Host Action only a spare key takes a value", action.c_str());
         return true;
     }
     // A copy, so the stored action stays as written.
     for (size_t at = body.find("{value}"); at != std::string::npos; at = body.find("{value}", at + value.size()))
         body.replace(at, 7, value);
-    override_depth_++;
-    execute_action(body);
-    override_depth_--;
+    run_key_(run, body);
     return true;
 }
 
@@ -5656,10 +5706,11 @@ bool EspidfBleKeyboard::hold_action(const std::string &action) {
         int slot = 0;
         std::string name, body;
         if (!split_host_action(action, slot, name) || slot >= host_slots_) return false;
-        if (override_depth_ == 0 && find_override_((uint8_t) slot, name, body)) {
-            override_depth_++;
+        if (held_body_(slot, name, body)) {
+            const uint8_t depth = override_depth_;
+            override_depth_ = MAX_KEY_DEPTH;   // no further: held_body_ has followed it to its end
             bool held = hold_action(body);
-            override_depth_--;
+            override_depth_ = depth;
             return held;
         }
         return hold_action(name);
@@ -5695,15 +5746,16 @@ bool EspidfBleKeyboard::hold_action(const std::string &action) {
         return true;
     }
     // Per-host override, so holding `record` on a Windows slot holds whatever
-    // that slot remapped it to. Depth 0 only, exactly as in execute_action():
-    // an override naming itself, or a pair naming each other, resolves to the
-    // built-in rather than recursing.
-    if (override_depth_ == 0) {
+    // that slot remapped it to. Where execute_action() would run it, and only
+    // there: an override naming itself, or a pair naming each other, resolves to
+    // the built-in rather than recursing.
+    {
         std::string body;
-        if (key_override_(action, body)) {
-            override_depth_++;
+        if (held_body_(-1, action, body)) {
+            const uint8_t depth = override_depth_;
+            override_depth_ = MAX_KEY_DEPTH;
             bool held = hold_action(body);
-            override_depth_--;
+            override_depth_ = depth;
             return held;
         }
     }
@@ -6615,7 +6667,8 @@ std::string EspidfBleKeyboard::stop_lead_(const std::string &action, int own) {
     return leading_stop(
         action,
         [this](const std::string &name, std::string &out) { return find_macro_(name, out); },
-        [this, own](int slot, const std::string &name, std::string &out) {
+        [this, own](int slot, const std::string &name, std::string &out, bool nested) {
+            if (nested && !is_spare_key_(name)) return false;   // the built-in key, in a Host Action
             if (slot >= 0) return find_override_((uint8_t) slot, name, out);
             // As the key will run (run_timer_job_): on a visit to the timer's own
             // host, or on its slot's page, or as pressed now.
@@ -7024,16 +7077,16 @@ __attribute__((noinline)) void EspidfBleKeyboard::note_press_(const std::string 
     if (skb_slot_.load() >= 0 && !skb_spelling_.load()) skb_note_press_(pressed);
 }
 
-// The key's Host Action, when it has one. At depth 0 only, so one whose steps name
-// the key itself, or chain back to it, runs the built-in action instead of
-// recursing. From a copy: a save on the web page changes the list while this runs,
-// and one with a delay: or a repeat: in it can run for a long time.
+// The key's Host Action, when it has one. In another one's steps a spare's only, so
+// one whose steps name the key itself, or chain back to it, runs the built-in action
+// instead of recursing (key_here_). From a copy: a save on the web page changes the
+// list while this runs, and one with a delay: or a repeat: in it can run for a long
+// time.
 __attribute__((noinline)) bool EspidfBleKeyboard::run_override_(const std::string &action) {
     std::string body;
-    if (override_depth_ != 0 || !key_override_(action, body)) return false;
-    override_depth_++;
-    execute_action(body);
-    override_depth_--;
+    KeyRun run;
+    if (!key_here_(-1, action, body, run)) return false;
+    run_key_(run, body);
     return true;
 }
 
@@ -7051,16 +7104,20 @@ __attribute__((noinline)) void EspidfBleKeyboard::run_host_action_(const std::st
     }
     // A timer it sets belongs to this page's host, not the active one.
     const int8_t outer = page_slot_ctx_;
+    int8_t left = page_left_ctx_;
     page_slot_ctx_ = (int8_t) slot;
+    page_left_ctx_ = -1;
     bool ran = run_valued_(slot, name);   // a key with a value takes that slot's too
-    if (!ran && override_depth_ == 0 && find_override_((uint8_t) slot, name, body)) {
-        // Depth-counted, and run from a copy, as in run_override_().
-        override_depth_++;
-        execute_action(body);
-        override_depth_--;
+    KeyRun run;
+    if (!ran && key_here_(slot, name, body, run)) {
+        run_key_(run, body);   // from a copy, as in run_override_()
         ran = true;
     }
     page_slot_ctx_ = outer;
+    // In a Host Action of another page, a visit this one began goes on there, and
+    // one it came back from is over.
+    if (left < 0) left = page_left_ctx_;
+    page_left_ctx_ = outer < 0 || left == (int8_t) active_slot_ ? (int8_t) -1 : left;
     if (!ran) execute_action(name);
 }
 

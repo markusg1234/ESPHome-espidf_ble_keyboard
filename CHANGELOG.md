@@ -23,6 +23,10 @@ web control page shows the matching version badge.
 - **The Host Actions card stays on the host you are editing** when the keyboard changes host, instead
   of moving your edit to the new one, until you save or press the new Cancel under Save. Unsaved
   changes in its other panels hold it the same way.
+- **A spare key named in a Host Action runs its own Host Action** instead of nothing, so
+  `spare1 | delay:3000 | ok` on another key starts with what spare1 does on that host. The presets
+  there list the host's spares. Other keys named in one are still the built-in keys, and two spares
+  that name each other can't loop.
 
 ### Fixed
 - **A key's size in a grid beside other sections, or in a group's panel**, set only its height. It
@@ -70,6 +74,8 @@ web control page shows the matching version badge.
 - **A timer with several steps, set on a slot with no Bluetooth**, used that slot's Host Action for its
   first step only, and the active host's for the rest. Every step now uses that slot's, in a macro,
   an `if:` or an `again:` too, and a `stop:` one of its keys starts with is no longer late.
+- **A Host Action could stop a macro it shouldn't**, when it began with a key whose own Host Action
+  starts with `stop:`, though that step only presses the built-in key.
 - **Saving at the moment a key runs**: a macro or Host Action saved just as it was pressed could run as
   scrambled text or restart the keyboard. So could a text entity that changed while it was being
   typed, and a panel's values read as they were updated.

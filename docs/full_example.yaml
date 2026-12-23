@@ -101,6 +101,7 @@ espidf_ble_keyboard:
         ok: "consumer:0x0041"          # Menu Pick instead of Enter
         back@long: "home"              # hold Back for Home
         spare12: "ha_action:light.turn_on;entity_id=light.living_room;brightness_pct={value}"   # a pot's "set" fills {value}
+        spare13: "spare12=20 | delay:1000 | home"   # a spare named here runs its own: the light down, then Home
     - slot: 3                    # laptop
       name: "Laptop"
       layout: us

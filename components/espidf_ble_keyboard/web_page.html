@@ -1260,7 +1260,7 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 </datalist>
 <input id="ov-label" placeholder="Its name on this host (optional)" maxlength="31" title="What you call this key on this host, e.g. Monitor on for spare20. Only shown: in this list, the key lists, the macro presets and the style builder, and on a spare key the remote's style leaves without a label of its own. Macros still name the key itself.&#10;&#10;Copy takes it to other hosts along with the action. Empty = no name.">
 
-<textarea id="ov-act" placeholder="Replacement action" maxlength="255" rows="5" title="What this action should do on the selected host.&#10;&#10;Examples:&#10;combo:0x0C:0x15 = Win+Alt+R (Game Bar record)&#10;combo:0x01:0x15 = Ctrl+R (Sound Recorder, needs focus)&#10;consumer:0x00B2 = raw HID usage&#10;play_pause = another named action&#10;string:hello = type text&#10;ha_action:remote.send_command;entity_id=remote.X;command=power = fire a Home Assistant action (needs ha_action: true in YAML, and Allow the device to perform Home Assistant actions in HA)&#10;ha_action:button.X = press a Home Assistant button&#10;&#10;Chain steps with a | between them:&#10;combo:0x0C:0x15 | delay:500 | string:rec&#10;&#10;Modifier bits add up: 1=Ctrl, 2=Shift, 4=Alt, 8=Win&#10;so Win+Alt = 12 = 0x0C. Decimal or 0x hex both work."></textarea>
+<textarea id="ov-act" placeholder="Replacement action" maxlength="255" rows="5" title="What this action should do on the selected host.&#10;&#10;Examples:&#10;combo:0x0C:0x15 = Win+Alt+R (Game Bar record)&#10;combo:0x01:0x15 = Ctrl+R (Sound Recorder, needs focus)&#10;consumer:0x00B2 = raw HID usage&#10;play_pause = another named action&#10;spare5 = what spare5 does on this host&#10;string:hello = type text&#10;ha_action:remote.send_command;entity_id=remote.X;command=power = fire a Home Assistant action (needs ha_action: true in YAML, and Allow the device to perform Home Assistant actions in HA)&#10;ha_action:button.X = press a Home Assistant button&#10;&#10;Chain steps with a | between them:&#10;combo:0x0C:0x15 | delay:500 | string:rec&#10;&#10;Modifier bits add up: 1=Ctrl, 2=Shift, 4=Alt, 8=Win&#10;so Win+Alt = 12 = 0x0C. Decimal or 0x hex both work."></textarea>
 <select id="ov-preset"><option value="">Preset...</option></select>
 <div class="ov-btns"><button id="ov-save">Save</button><button id="ov-cancel" class="cancel" title="Empty the boxes without saving">Cancel</button></div>
 </div>
@@ -4709,6 +4709,9 @@ let knownMacroNames=null;
 // Set by the Host Actions card so a macro rename/delete can re-flag its rows
 // without a page reload.
 let reflagOverrides=null;
+// The shown host's spares in the Host Actions preset. The list is made again
+// whenever the macros load, which leaves them to be put back.
+let spareOverrides=null;
 
 // Where the step starting at `start` ends, as the firmware's once_step_end has
 // it: at its '|', except that a once: step whose action is a group in brackets
@@ -5140,8 +5143,7 @@ function presetText(sel,layout){
       const ov=document.getElementById('ov-preset');
       if(ov){
         ov.innerHTML=presetSel.innerHTML;
-        // Not the spare keys by name: in a Host Action's own steps a spare is
-        // the built-in key, which sends nothing.
+        // Not every host's named spares: only what the shown host's do runs here.
         ov.querySelectorAll('optgroup.spare-preset').forEach(g=>g.remove());
         const mog=document.createElement('optgroup');
         mog.label='Macros'; mog.className='macro-preset';
@@ -5159,6 +5161,7 @@ function presetText(sel,layout){
           const ref=ov.querySelector('optgroup.yaml-preset');
           if(ref)ref.after(mog); else ov.insertBefore(mog, ov.children[1]||null);
         }
+        if(spareOverrides)spareOverrides();
       }
       if(macrosCard.classList.contains('editing'))keyNames().then(spareGroup);
     }).catch(()=>{
@@ -5439,6 +5442,19 @@ function presetText(sel,layout){
     });
   }
   reflagOverrides=applyMacroFlags;
+  // The spares this host has a Host Action for: named in another one, or in its
+  // on-connect action, a spare runs its own.
+  function syncSpares(){
+    const old=preset.querySelector('optgroup.spare-preset');if(old)old.remove();
+    const spares=shownItems.filter(it=>/^spare\d+$/.test(it.name)).sort((x,y)=>x.name.slice(5)-y.name.slice(5));
+    if(!spares.length)return;
+    const og=document.createElement('optgroup');
+    og.label='Spare keys';og.className='spare-preset';
+    spares.forEach(it=>{const o=document.createElement('option');o.value=it.name;
+      o.textContent=it.label?it.label+' ('+it.name+')':it.name;og.appendChild(o)});
+    preset.insertBefore(og,preset.children[1]||null);
+  }
+  spareOverrides=syncSpares;
   // When /status says Host Actions were saved elsewhere: the shown host's list
   // again. Its on-connect box is left alone while it has unsaved edits (load()).
   // The slot list too: an advertise: action changes the tick from elsewhere.
@@ -5461,6 +5477,7 @@ function presetText(sel,layout){
       if(typDelay&&d.typing&&!typDirty)showTyping(d.typing);
       list.innerHTML='';
       shownItems=withLabels(d);
+      syncSpares();
       // The name picker shows what this host calls each key it has named.
       const named=d.labels&&typeof d.labels==='object'?d.labels:{};
       document.querySelectorAll('#ov-names option').forEach(o=>{

@@ -362,7 +362,7 @@ To run a Home Assistant script from a style key, put a spare in the style (`["sp
 
 - **What can be overridden:** only named actions (those without `:`). Every key in section 4.2 except the `num` keys, `group:` and `host:`.
 - **Long press:** `<key>@long` (e.g. `back@long` → `home`) adds a second action on a half-second press.
-- **Order of precedence:** web-page override, then YAML `hosts: - actions:`, then built-in behaviour. A body runs with overrides off, so `record: "record"` is safe.
+- **Order of precedence:** web-page override, then YAML `hosts: - actions:`, then built-in behaviour. A body runs with overrides off, so `record: "record"` is safe. Spares are the exception: `spare1 | delay:3000 | ok` in another key's body runs spare1's own Host Action, up to four inside each other, never one that is already running.
 - **Limits:**
   - Names are 1-31 chars, with no `=`, `|` or whitespace.
   - Actions are at most 255 chars.

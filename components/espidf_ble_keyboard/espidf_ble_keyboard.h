@@ -1460,6 +1460,18 @@ class EspidfBleKeyboard : public Component
   // waiting in a delay: on one task must not switch Host Actions off on another,
   // use up its depth caps or lend it its page slot.
   static inline thread_local uint8_t override_depth_{0};
+  // The spares are the exception: with no built-in action to run, one named in a
+  // Host Action runs its own (key_here_), up to this many inside each other, and
+  // never one that is running already.
+  static const uint8_t MAX_KEY_DEPTH = 4;
+  // A Host Action that is running, and the one it was named in. Per task.
+  struct KeyRun {
+    const std::string *name{nullptr};
+    int8_t slot{-1};    // whose Host Action it is
+    bool page{false};   // from the page of host_action:<slot>:, whose spares come first in it
+    const KeyRun *up{nullptr};
+  };
+  static inline thread_local const KeyRun *key_run_{nullptr};
   /// Table-driven remote button actions (D-pad, Power, Channel, colour, apps).
   /// Returns false if the name isn't one of them, so the caller falls through.
   bool execute_remote_action_(const std::string &action);
@@ -1487,8 +1499,29 @@ class EspidfBleKeyboard : public Component
   /// A copy of a slot's Host Action for a key. False when it has none.
   bool find_override_(uint8_t slot, const std::string &name, std::string &out) const;
   /// The Host Action a key takes when it is pressed: the active host's, or its own
-  /// page's first in a timer set there (timer_page_ctx_).
-  bool key_override_(const std::string &name, std::string &out) const;
+  /// page's first in a timer set there (timer_page_ctx_). The slot it is from, -1
+  /// for none.
+  int8_t key_override_(const std::string &name, std::string &out) const;
+  /// The one a spare named in a Host Action takes: from the page that Host Action
+  /// is on (-1: none), else as when it is pressed.
+  int8_t spare_override_(int8_t page, const std::string &name, std::string &out) const;
+  /// The one `name` takes at this point of a chain, of `slot` or (-1) as a press
+  /// of it: any key's outside a Host Action, only a spare's inside one. False for
+  /// none. Refused, for being one too many or running already, is an empty `body`.
+  bool key_here_(int slot, const std::string &name, std::string &body, KeyRun &run) const;
+  /// Runs what key_here_ found. Here, so that it is part of each caller: another
+  /// frame for every Host Action would come off the chain's stack.
+  __attribute__((always_inline)) inline void run_key_(KeyRun &run, const std::string &body) {
+    if (body.empty()) return;   // refused, and it said why
+    key_run_ = &run;
+    override_depth_++;
+    execute_action(body);
+    override_depth_--;
+    key_run_ = run.up;
+  }
+  /// key_here_ for a hold: a Host Action that is only a spare's name is that spare's.
+  bool held_body_(int slot, const std::string &name, std::string &body) const;
+  static bool is_spare_key_(const std::string &name);   // spare5, or its long press, spare5@long
   bool run_override_(const std::string &action);      // a key with a Host Action; false when it has none
   void run_host_action_(const std::string &action);   // host_action:<slot>:<name>
   void load_overrides_();
@@ -1625,6 +1658,8 @@ class EspidfBleKeyboard : public Component
   // The host whose Host Action is running under host_action:N: — the page a key
   // was pressed on, when that is not the active host. -1 otherwise. Per task.
   static inline thread_local int8_t page_slot_ctx_{-1};
+  // The host its steps left to visit another one, as timer_left_ctx_ is for a timer.
+  static inline thread_local int8_t page_left_ctx_{-1};
   // While a timer set on a slot that never advertises runs: that slot, else -1.
   // Each key in it, a macro's too, takes that slot's Host Action first, as on its
   // page. timer_left_ctx_ is the host its own steps left to visit another one, -1
