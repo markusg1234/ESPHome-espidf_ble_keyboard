@@ -7729,6 +7729,8 @@ bool EspidfBleKeyboard::run_macro_by_name_(const std::string &name) {
 
 void EspidfBleKeyboard::press_external_button_(const std::string &object_id) {
     if (!expose_buttons_) return;
+    // App has no get_buttons() at all when the config has no `button:`.
+#ifdef USE_BUTTON
     char oid_buf[OBJECT_ID_MAX_LEN];
     for (auto *b : App.get_buttons()) {
         if (b == nullptr) continue;
@@ -7766,6 +7768,7 @@ void EspidfBleKeyboard::press_external_button_(const std::string &object_id) {
         });
         return;
     }
+#endif  // USE_BUTTON
     ESP_LOGW(TAG, "No button with object id '%s'", object_id.c_str());
 }
 
@@ -7858,6 +7861,7 @@ const std::vector<EspidfBleKeyboard::ButtonInfo> &EspidfBleKeyboard::get_externa
     if (external_scanned_ || !expose_buttons_) return external_buttons_;
     external_scanned_ = true;
 
+#ifdef USE_BUTTON
     char oid_buf[OBJECT_ID_MAX_LEN];
     for (auto *b : App.get_buttons()) {
         if (b == nullptr || b->is_internal()) continue;
@@ -7880,6 +7884,7 @@ const std::vector<EspidfBleKeyboard::ButtonInfo> &EspidfBleKeyboard::get_externa
         external_buttons_.push_back({std::move(name),
                                      "press_button:" + b->get_object_id_to(oid_buf).str()});
     }
+#endif  // USE_BUTTON
     ESP_LOGI(TAG, "Discovered %u external button(s) for the web page",
              (unsigned) external_buttons_.size());
     return external_buttons_;

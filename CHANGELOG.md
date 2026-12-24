@@ -85,6 +85,7 @@ web control page shows the matching version badge.
 - **A host with no `mouse_goto` calibration** used the one of the host before it after a switch.
 - **Restoring a backup from a keyboard with more host slots** stopped part-way. The slots this
   keyboard lacks are now left out and named, and everything else goes in.
+- **A config without any `button:`** failed to compile, with an error about `get_buttons`.
 - **Hosts on the cards.** Tapping the host's name froze the dashboard on a card with only a linked
   keyboard's hosts, without its host 1. The visual editor turned hosts picked by number into a count,
   and rewrote the linked keyboards while they were being typed. A remote's panel could name the wrong
