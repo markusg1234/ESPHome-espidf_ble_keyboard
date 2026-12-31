@@ -71,7 +71,7 @@ void EspidfBleKeyboard::send_remote_code_(const std::string &code) {
     const uint16_t bit = (uint16_t) (1u << slot);
     if ((remote_codes_known_.fetch_or(bit) & bit) == 0)
         ESP_LOGI(TAG, "The TV hasn't read what this keyboard sends since the keyboard started, so it may not know these "
-                      "codes yet. If nothing happens, unplug it for a moment, or unpair this keyboard on the TV and pair it again");
+                      "codes yet. If nothing happens, press Forget Host for it and pair it again");
     const esp_err_t err = send_remote_report_(press, codes->size);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "remote:%s not sent: %s", code.c_str(), esp_err_to_name(err));

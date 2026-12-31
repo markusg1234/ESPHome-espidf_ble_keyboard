@@ -360,13 +360,13 @@ binary_sensor:
 * **ir_carrier_frequency** (Optional, frequency): What a learned code is sent at. A receiver hears a code with its carrier already taken off, so it can't tell. Defaults to `38kHz`, which most remotes use; 1–500 kHz.
 * **wake_packets** (Optional, list): Up to 16 [wake packets](#turning-a-tv-on-over-bluetooth) that turn a TV on, sent with `wake:<name>`. Without it, none of its code is in the firmware. Each entry has:
   * **name** (Required, string): 1–15 of `a-z`, `0-9`, `_`; `listen` is taken.
-  * **packet** (Required, string): Up to 31 bytes in hex, as [the listener](#finding-a-tvs-wake-packet) logs them. In them, `own` stands for the address the packet is sent from, and `own_reversed` for the same with its last byte first.
-  * **slot** (Optional, int): The host slot whose address it is sent from. Defaults to the active host's.
-  * **remote_address** (Optional, MAC address): Send it from this address instead, that of the TV's own remote.
+  * **packet** (Required, string): Up to 31 bytes in hex, as [the listener](#finding-a-tvs-wake-packet) logs them. If the sender's own address is among them, write `own` there, or `own_reversed` if its bytes are in reverse order: the keyboard fills in the address it sends from.
+  * **remote_address** (Optional, MAC address): The Bluetooth address of the TV's remote, not the TV's own. The packet is then sent as that remote, for a TV that listens to nothing else.
   * **remote_address_type** (Optional, string): `public` (default) or `random`, as the listener shows it.
+  * **slot** (Optional, int): Without `remote_address`, the packet is sent from the keyboard's own address, which is a different one for each host slot. This picks the slot. Defaults to the active host's.
   * **duration** (Optional, time): How long it is sent for, 100 ms to 60 s. Defaults to `8s`.
-  * **interval** (Optional, time): From one advert to the next, 20 ms to 10 s. Defaults to `30ms`. An original ESP32 sends one that nothing can connect to every 100 ms at most.
-* **wake_listen** (Optional, MAC address or bool): Add the `wake:listen` step, which logs what a TV's own remote sends, for [finding a packet](#finding-a-tvs-wake-packet). Give the TV's Bluetooth address, or `true` without it, which misses a remote that calls its TV directly. Take it out once you have the packet. Defaults to `false`.
+  * **interval** (Optional, time): The time between two sends, 20 ms to 10 s. Defaults to `30ms`. An original ESP32 sends most packets every 100 ms at best.
+* **wake_listen** (Optional, MAC address or bool): Add the `wake:listen` step, which logs what a TV's own remote sends, for [finding a packet](#finding-a-tvs-wake-packet). Give the TV's Bluetooth address, or `true` if you don't know it, which misses a remote that calls its TV directly. Take it out once you have the packet. Defaults to `false`.
 * **remote_learn** (Optional, bool or MAC address): Add the `remote:learn` step, which logs [what a TV remote's buttons send](#learning-a-remotes-buttons). `true` takes any remote in pairing mode, a Bluetooth address only that one. Take it out once you have the codes; without it, none of its code is in the firmware. Defaults to `false`.
 * **usb_vbus_pin** (Optional, pin): For the host with `usb:` on a board with its own power: a GPIO that reads VBUS from the USB socket through a divider to 3.3 V, so a pulled cable reads as unplugged rather than as the computer asleep. Not on the ESP32-S31.
 * **keyboard_layout** (Optional, string): Default keyboard layout. One of `us` (default), `uk`, `de`, `be`. Controls how `send_string` maps each character to USB HID keycodes — must match the *host's* keyboard layout. A host can have its own: `layout:` in its `hosts:` entry, or one picked for it on the web page. See [Keyboard layouts](#keyboard-layouts) below.
@@ -379,8 +379,8 @@ binary_sensor:
   * **unicode_input** (Optional, string): `fold`, `windows` or `linux` for this host, instead of the top-level one.
   * **layout** (Optional, string): This host's keyboard layout, instead of `keyboard_layout`. One picked for it on the web page wins. See [Setting the layout](#setting-the-layout).
   * **appearance** (Optional): What the slot shows up as to a host scanning for it: `keyboard` (default), `audio`, or any Bluetooth appearance number. `audio` lets a watch whose Bluetooth menu lists only audio devices find the slot; paired, it is still a keyboard, mouse and media keys. Only the slot's advertising changes. See [Pairing with a Galaxy Watch](#pairing-with-a-galaxy-watch).
-  * **remote_codes** (Optional, string): For a TV whose own remote sends [codes only that TV knows](#codes-only-its-tv-knows): the line `remote:learn` logs, for `remote:<bytes>`. The absolute mouse doesn't work on this host.
-  * **remote_identity** (Optional, string): For a TV that ignores those codes from anything but its own remote: the second line `remote:learn` logs, which makes this slot [show up as that remote](#showing-up-as-the-tvs-own-remote). The TV has to be paired again, and pairs without a passkey, so it doesn't go with `passkey` on the same host. An `appearance` there wins over the remote's.
+  * **remote_codes** (Optional, string): For a TV whose own remote sends [codes only that TV knows](#codes-only-its-tv-knows): the line `remote:learn` logs, for `remote:<bytes>`. Or the line for [app buttons on a Samsung Smart Monitor](#app-buttons-on-a-samsung-smart-monitor). The absolute mouse doesn't work on this host.
+  * **remote_identity** (Optional, string): For a TV that ignores those codes from anything but its own remote: the second line `remote:learn` logs, which makes this slot [show up as that remote](#showing-up-as-the-tvs-own-remote). The TV has to be paired again, and pairs without a passkey, so it doesn't go with `passkey` on the same host. A TV may then leave the keyboard out of its Bluetooth menu. An `appearance` there wins over the remote's.
   * **advertise** (Optional, bool): `false` makes the slot [one that never advertises](#a-slot-that-never-advertises). Defaults to `true`. The Host Actions tick and the `advertise:` action override it until set back to this value, or until a reflash changes it.
   * **usb** (Optional): `keyboard`, `mouse` or `all` makes this slot the ESP32-S3's USB port, plugged into the host with a cable. One host at most. See [A slot on the USB port](#a-slot-on-the-usb-port-esp32-s3).
   * **monitors**, **screen_width** / **screen_height** (Optional): This host's own desktop, used instead of the top-level ones while it is the active host. `monitors` takes the same entries, counted from the top-left of the whole desktop, so none is negative. A size left out is where the monitors reach. A host with none of the three uses the top-level ones. See [A different layout on each host](#a-different-layout-on-each-host).
@@ -636,7 +636,7 @@ espidf_ble_keyboard:
 | `"hibernate"` | Hibernate the PC — saves to disk, full power off. Requires `powercfg /hibernate on`. |
 | `"restart"` | Restart a Windows PC through the Run dialog, as hibernate does. An app with unsaved work still gets to ask first. |
 | `"shutdown"` | HID System Power Down signal — clean OS-level shutdown. |
-| `"power"` | HID power button — triggers Windows power button action. |
+| `"power"` | HID power button — triggers Windows power button action. It also [turns a Samsung Smart Monitor off and on](#displays-that-stay-connected-in-standby), without the prompt `"remote_power"` brings up there. |
 | `"mute"` | Toggle mute (`0x00E2`). Android mutes whatever its volume keys would change: on a Samsung phone with *Use Volume keys for media* on, that's media, so the slider drops to 0. It never selects the phone's Sound / Vibrate / Mute mode — see [Phone sound modes](#phone-sound-modes-android). |
 | `"do_not_disturb"` | Toggle Do Not Disturb — HID System Do Not Disturb (Generic Desktop `0x9B`). Android 16 and later — works on a Galaxy Z Fold8; a host that doesn't know it ignores it. |
 | `"volume_up"` | Volume up. |
@@ -1812,8 +1812,8 @@ The panel is a deliberate 16 characters wide, so it sits inside the 280px body a
 | `"advertise:N:on"` / `":off"` / `":toggle"` | Turn host slot N's Bluetooth on or off, as the Host Actions tick does; without N, the active host's. Off on the active host disconnects it. See [A Slot That Never Advertises](#a-slot-that-never-advertises). |
 | `"press_button:<object_id>"` | Press another ESPHome button — e.g. `press_button:samsung_43_m70f_wol`. See [Pressing other ESPHome buttons](#pressing-other-esphome-buttons). |
 | `"ir:<name>"` | Send a learned or pasted [IR code](#ir-codes). `ir:<name>:3` sends it three times, 40 ms apart, and `ir:<name>:3:100` sets the gap, 0–1000 ms. |
-| `"wake:<name>"` | Turn a TV on with its [wake packet](#turning-a-tv-on-over-bluetooth). The steps after it run straight away. `wake:listen` logs what a TV's own remote sends. |
-| `"remote:<bytes>"` | Press a button of the TV's own remote by [a code only that TV knows](#codes-only-its-tv-knows), such as `remote:02`. Needs `remote_codes:` in the TV's `hosts:` entry. |
+| `"wake:<name>"` | Turn a TV on with its [wake packet](#turning-a-tv-on-over-bluetooth). The next step doesn't wait for the TV. `wake:listen` logs what a TV's own remote sends. |
+| `"remote:<bytes>"` | Press a button of the TV's own remote by [a code only that TV knows](#codes-only-its-tv-knows), such as `remote:02`, or [open an app on a Samsung Smart Monitor](#app-buttons-on-a-samsung-smart-monitor). Needs `remote_codes:` in the TV's `hosts:` entry. |
 | `"remote:learn"` | Pair with a TV's Bluetooth remote and log [what each of its buttons sends](#learning-a-remotes-buttons). Over after 60 seconds without a press; `remote:learn:120` makes it 2 minutes. |
 | `"pc_click:<x>:<y>"` | Click at a spot on a PC's screen through its [PC Helper](#clicking-without-moving-the-cursor), sent straight to the window there: the cursor stays put and no host needs to be active. Add `:look` to see which window it would click, a slot to pick the PC, or an app's name to click that app even when it is covered. |
 | `"alternate:<a> \|\| <b> \|\| …"` | Run **one branch** per press, advancing each time. Branches split on `\|\|`; a single `\|` still means "next step", so a branch can be a whole sequence. See [Toggling one button between two actions](#toggling-one-button-between-two-actions). |
@@ -1828,7 +1828,7 @@ The panel is a deliberate 16 characters wide, so it sits inside the 280px body a
 
 ## Pressing Other ESPHome Buttons
 
-Some things a keyboard simply can't do over BLE. The clearest case is power: a monitor or PC can be told to sleep with a HID consumer code, but once it has switched its Bluetooth off, nothing can wake it over Bluetooth — that needs Wake-on-LAN. Some displays keep Bluetooth on in standby instead and can be woken with a key — see [displays that stay connected](#displays-that-stay-connected-in-standby) — and some TVs listen for a [wake packet](#turning-a-tv-on-over-bluetooth).
+Some things a keyboard simply can't do over BLE. The clearest case is power: a monitor or PC can be told to sleep with a HID consumer code, but once it has switched its Bluetooth off, nothing can wake it over Bluetooth — that needs Wake-on-LAN. Some displays keep Bluetooth on in standby instead and can be woken with a key — see [displays that stay connected](#displays-that-stay-connected-in-standby) — and some TVs disconnect but still listen for a [wake packet](#turning-a-tv-on-over-bluetooth).
 
 So every non-internal `button:` in your config is listed on the web control page automatically, next to the component's own buttons. **No configuration is needed** — define the button as usual and it appears:
 
@@ -1888,7 +1888,7 @@ alternate:consumer:0x30 | delay:1000 | ok || press_button:samsung_43_m70f_wol
          └──────── branch 1: press, wait, confirm ────────┘    └─ branch 2 ─┘
 ```
 
-That matters for real hardware. The M70F won't sleep from the power code alone — it puts a confirmation prompt on screen, so the off sequence is three steps that must run together on one press. Using a single `|` between them would spread them across three presses.
+That matters for real hardware. The M70F won't sleep from `consumer:0x30` alone — it puts a confirmation prompt on screen, so the off sequence is three steps that must run together on one press. With `||` between them they would take three presses. (With newer firmware it [takes `power`](#displays-that-stay-connected-in-standby), which needs none of this.)
 
 Put it in **Host Actions** as the replacement for `remote_power` on the monitor's slot and the remote's power button sleeps it, then wakes it, then sleeps it. No reflash — Host Actions persist to NVS, so this can be edited from the web UI at any time. It also works in macros, YAML `actions:`, and the REST API.
 
@@ -1935,7 +1935,17 @@ Same `||` grammar as `alternate:`, so switching an existing button over is a one
 If the monitor is one of the keyboard's hosts and drops Bluetooth in standby, the keyboard can tell for itself: a [paired sensor with `slot:`](#paired-sensor-default) set to the monitor's slot is on only while it is connected. It reads off while another host is active, so the press then falls to the wake branch.
 
 <a id="displays-that-stay-connected-in-standby"></a>
-**Which signal follows the panel can change with the display's firmware**, so check before trusting one. On a Samsung Smart Monitor M7, older firmware reported standby to Home Assistant while the panel was lit, and the slot sensor was the one to use. A November 2026 update reversed that: the monitor now keeps its Bluetooth link in standby, so the slot sensor reads on either way, while Home Assistant's media player for it follows the panel. It also wakes on any key from the keyboard except Power, which it ignores in standby. So branch on the Home Assistant source, wake it with a key, and keep Wake-on-LAN behind that for when the link is down:
+**Which signal follows the panel can change with the display's firmware**, so check before trusting one. On a Samsung Smart Monitor M7, older firmware reported standby to Home Assistant while the panel was lit, and the slot sensor was the one to use. A November 2026 update reversed that: the monitor now keeps its Bluetooth link in standby, so the slot sensor reads on either way, while Home Assistant's media player for it follows the panel.
+
+**On a display that stays connected, try `power` first.** That monitor goes off and comes back on with it, without a prompt, so one key does both and there is no state to follow. Before the update it ignored `power`. Wake-on-LAN is then only for when the link is down, here with the slot sensor as a source called `link`:
+
+```
+if:link: power || press_button:samsung_43_m70f_wol
+```
+
+The keyboard can [open that monitor's apps](#app-buttons-on-a-samsung-smart-monitor) too, with one line in the YAML.
+
+`consumer:0x30` is the harder way: that monitor asks before it turns off and ignores the key in standby, though any other key wakes it. For a display that takes nothing else, branch on the Home Assistant source, wake it with a key, and keep Wake-on-LAN behind that:
 
 ```
 if:monitor: consumer:0x30 | delay:1000 | ok || home | press_button:samsung_43_m70f_wol
@@ -2118,64 +2128,95 @@ Both share the hardware with the keyboard: what the receiver hears goes to Home 
 
 ## Turning a TV On over Bluetooth
 
-Some TVs disconnect in standby but keep listening for one Bluetooth advert, the wake packet their own remote sends when you press Power. The keyboard can send it too, with a `wake:<name>` step in a remote key, a macro, a Host Action or a YAML button. Each make waits for its own packet, so yours goes in the YAML: [let the keyboard find it](#finding-a-tvs-wake-packet), or put in one you already know. A TV that stays connected in standby needs none: [any key may turn it on](#displays-that-stay-connected-in-standby).
+What turns a TV on depends on what it does in standby, so turn it off and see whether the keyboard stays connected:
+
+| In standby, the TV | What turns it on |
+|---|---|
+| stays connected, as a Samsung Smart Monitor does with recent firmware | [`power`, or any other key](#displays-that-stay-connected-in-standby), with nothing to set up |
+| disconnects, but its own remote turns it on over Bluetooth | A wake packet, as described here |
+| disconnects, and its remote turns it on by infrared | An [IR code](#ir-codes) |
+| can be woken over the network | [Wake-on-LAN](#pressing-other-esphome-buttons) |
+
+A wake packet is a short Bluetooth broadcast. The TV's own remote sends it when you press Power, and the TV listens for it in standby. The keyboard can send the same one with a `wake:<name>` step, in a remote key, a macro, a Host Action or a YAML button. Each make has its own, so yours goes in the YAML: [let the keyboard find it](#finding-a-tvs-wake-packet), or put in one you already know.
 
 ```yaml
 espidf_ble_keyboard:
   id: my_keyboard
   wake_packets:
-    - name: tv                            # wake:tv
-      packet: "02 01 06 05 FF 12 34 56 78"
-      remote_address: AA:BB:CC:DD:EE:FF   # the TV's own remote
+    - name: tv                              # sent with wake:tv
+      packet: "02 01 06 05 FF 12 34 56 78"  # an example: put in your TV's
+      remote_address: AA:BB:CC:DD:EE:FF     # its remote's address, not the TV's
 ```
 
-**One Power key.** Make the TV's [paired sensor](#paired-sensor-default), with `slot:` set to the TV's, a [source](#branching-on-real-state) called `tv`. A Host Action for `remote_power` can then turn the TV off while it is connected and on while it isn't:
+**`remote_address:`** is the Bluetooth address of the remote that came with the TV. The packet goes out as if that remote had sent it, for a TV that listens to nothing else. The TV can't connect to such a packet, so it doesn't take the keyboard for its remote and pair with it. Leave the line out if the TV comes on without it: the packet then comes from the keyboard's own address.
+
+**One key for off and on.** The keyboard has to know whether the TV is connected. A [paired sensor](#paired-sensor-default) for the TV's slot tells it, as a [source](#branching-on-real-state):
+
+```yaml
+espidf_ble_keyboard:
+  id: my_keyboard
+  sources:
+    - key: tv
+      binary_sensor: tv_connected
+
+binary_sensor:
+  - platform: espidf_ble_keyboard
+    keyboard_id: my_keyboard
+    id: tv_connected
+    slot: 2                  # the TV's
+```
+
+As the Host Action for `remote_power` on the TV's slot, this then turns the TV off while it is connected, and on while it isn't:
 
 ```
 if:tv: consumer:0x30 || wake:tv
 ```
 
-The steps after `wake:` run straight away, so a macro that goes on once the TV is up has to wait for it: `wake:tv | wait:connected:20000 | ok`.
+**In a macro,** the step after `wake:` doesn't wait for the TV. `wake:tv | wait:connected:20000 | ok` does: it presses OK once the TV has connected, or after 20 seconds.
 
-**While it is sent,** for about 8 seconds unless you set `duration:`, the packet takes the place of the keyboard's own advertising. A connected host stays connected. A TV that is the active host can connect as soon as it wakes; other hosts have to wait until the packet is over.
+**While the packet goes out,** for 8 seconds unless you set `duration:`, the keyboard doesn't advertise itself. A host that is connected stays connected, and others can connect once the packet is over. The TV can sooner, if it is the active host and the packet has no `remote_address:`.
 
-**Sent as the TV's remote.** Some TVs listen only to their own remote. With `remote_address:` the packet goes out from that remote's address. Nothing can connect to it, so the TV doesn't pair with the keyboard in the remote's place, and connects once the packet is over. The ESP32 can copy only one public address, so packets that need two different ones can't share a keyboard. Your hosts aren't affected, as each host slot has an address of its own.
+**For more than one TV:** a keyboard can copy only one `public` address, so packets that need two different ones can't share a keyboard. Any number of `random` ones can. Your hosts aren't affected, as each host slot has an address of its own.
 
 ### Finding a TV's Wake Packet
 
-The keyboard can listen to the TV's remote and log what it sends. Give it the TV's Bluetooth address, from the TV's settings or from the [host MAC sensor](#host-mac) while the TV is connected:
+The keyboard can listen to the TV's remote and log what it sends. Give it the TV's Bluetooth address, from the TV's settings, or from the [host MAC sensor](#host-mac) while the TV is connected:
 
 ```yaml
 espidf_ble_keyboard:
   id: my_keyboard
-  wake_listen: A0:B1:C2:D3:E4:F5
+  wake_listen: A0:B1:C2:D3:E4:F5   # the TV's address, not its remote's
 ```
 
-`wake_listen: true` works without the address, but misses a remote that calls its TV directly, as a phone's scanner app does.
+`wake_listen: true` works without the address, but can't hear a remote that calls its TV directly. A phone's scanner app can't either.
 
-Turn the TV off and run `wake:listen`, for instance as a macro on the web page. Then hold the TV's remote against the ESP32 and press its power button. The log shows each different packet once:
+1. Turn the TV off.
+2. Run `wake:listen`, for instance as a macro on the web page.
+3. Hold the TV's remote against the ESP32 and press its Power button.
+
+The log shows each different packet once, with the address it came from:
 
 ```
 Heard AA:BB:CC:DD:EE:FF (public), -38 dBm, connectable: "02 01 06 05 FF 12 34 56 78"
 ```
 
-Other devices close by show up too, whether you press or not: phones, watches and headphones broadcast all the time. The remote's line is the one that only comes when you press, and usually the strongest.
+Other devices close by show up too, whether you press or not: phones, watches and headphones broadcast all the time. The remote's line is the one that only comes when you press, and usually the strongest: -38 dBm is stronger than -60.
 
-Put the bytes in `packet:` and the address in `remote_address:`, adding `remote_address_type: random` if it is marked `random`. One marked `random, changes` can't be copied, so leave the address out. Take `wake_listen:` out when you're done.
+The bytes go in `packet:` and the address in `remote_address:`. Add `remote_address_type: random` if it is marked `random`. One marked `random, changes` can't be copied, so leave that line out. Take `wake_listen:` out when you're done.
 
 | The log shows | What it means |
 |---|---|
-| A packet as you press the button | The one to try |
-| A direct call | The remote only calls the TV by its address. There are no bytes to copy, and `wake:` can't turn that TV on |
-| Nothing as you press, or only weaker packets | The remote is still connected to the TV, as a Samsung Smart Monitor's is in standby, and sends no packet. Such a TV may [wake on any key](#displays-that-stay-connected-in-standby). To hear what its remote sends without it, leave the two paired, unplug the TV and listen again, with the TV's address in `wake_listen:`. Or the button uses infrared: a phone's camera shows it light up (see [IR codes](#ir-codes)) |
+| A packet as you press Power | The one to try |
+| `a direct call` | The remote only calls the TV by its address. There are no bytes to copy, and `wake:` can't turn that TV on |
+| Nothing as you press, or only weaker packets | Either the remote stays connected to the TV in standby, as a Samsung Smart Monitor's does. Such a TV needs no packet: [try `power`](#displays-that-stay-connected-in-standby). Or the button uses infrared, which a phone's camera shows as a light: use an [IR code](#ir-codes) |
 
-It listens for 30 seconds, to packets of -60 dBm or stronger. `wake:listen:60:-75` sets both, and -45 leaves out nearly everything that isn't held against the ESP32. No new host can connect meanwhile. The remote's other keys can't be heard this way, as they reach the TV over an encrypted connection: [learn them](#learning-a-remotes-buttons) instead.
+It listens for 30 seconds, to packets of -60 dBm or stronger. `wake:listen:60:-75` makes that 60 seconds and -75 dBm, and -45 leaves out nearly everything that isn't held against the ESP32. No new host can connect meanwhile. The remote's other buttons can't be heard this way, as they reach the TV over an encrypted connection: [learn them](#learning-a-remotes-buttons) instead.
 
 ---
 
 ## Learning a Remote's Buttons
 
-To send what a button of a TV's Bluetooth remote sends, you need its code. The keyboard can find it by pairing with the remote for a moment:
+The keyboard can find out what the buttons of a TV's Bluetooth remote send, so that it can send the same. A remote sends them only to what it is paired with, and nothing else nearby can read them. So the keyboard takes the TV's place for a moment: it pairs with the remote itself and logs each button you press:
 
 ```yaml
 espidf_ble_keyboard:
@@ -2197,30 +2238,30 @@ Button: consumer:0x30
 Button: combo:0x00:0x28
 ```
 
-Each step works in a remote key, a macro, a Host Action or a YAML button. Learning ends after 60 seconds without a press; `remote:learn:120` makes that 2 minutes, and `remote:learn:1` while it runs ends it. **Then pair the remote with its TV again**, and take `remote_learn:` out.
+What comes after `Button:` is a step to use in a remote key, a macro, a Host Action or a YAML button. Learning ends after 60 seconds without a press; `remote:learn:120` makes that 2 minutes, and `remote:learn:1` while it runs ends it. **Then pair the remote with its TV again**, and take `remote_learn:` out.
 
 | The log shows | What it means |
 |---|---|
-| `remote:` and bytes | A [code only its TV knows](#codes-only-its-tv-knows), which needs one more line in the YAML |
-| The maker's own code, which can't be sent | The same, but the keyboard can't tell the TV about it. The log says why |
+| `remote:` and bytes | A [code only its TV knows](#codes-only-its-tv-knows), which needs a line in the YAML |
+| `the maker's own code`, `which this keyboard can't send` | Also one that only its TV knows, but there is no line for it. The log says why |
 | Nothing for a button | It most likely sends infrared only: learn it as an [IR code](#ir-codes) |
-| `No remote was found` | It isn't in pairing mode, or its TV was quicker |
+| `No remote was found` | It isn't in pairing mode, or its TV took it first |
 | `The remote wouldn't pair` | It may take nothing but its own TV |
 | `It called with "…"` | What it sends its TV in standby: try it as a [wake packet](#turning-a-tv-on-over-bluetooth) |
 
-A connected host stays connected, and no other can connect meanwhile. With more than one remote in pairing mode nearby, put the address of yours in place of `true`. It needs 22 KB of free memory while it runs, and says so if there is less.
+A connected host stays connected, and no other can connect meanwhile. With more than one remote in pairing mode nearby, put the address of yours in place of `true`. It needs 22 KB of free memory while it runs, and says so if there is less. So far it has been tried with one remote, a Samsung of 2016.
 
 ### Codes Only Its TV Knows
 
-Some remotes send the maker's own codes instead of a keyboard's. Here a Samsung remote of 2016, with Power and then an app's own button:
+Some remotes send the maker's own codes instead of a keyboard's. This is a Samsung remote of 2016, first its Power button, then an app's own:
 
 ```
 Button: remote:02
-To send that, put this in the TV's hosts: entry in the YAML: remote_codes: "06 F0 FF 09 01 A1 01 85 F7 09 2F 75 08 95 06 15 00 26 FF 00 81 06 C0 release 00 00 00 01 00 06"
+To send that, put this in the TV's hosts: entry in the YAML: remote_codes: "06 F0 FF 09 01 A1 01 85 F7 09 2F 75 08 95 06 15 00 26 FF 00 81 06 C0"
 Button: remote:F3
 ```
 
-A TV only takes codes that the keyboard has told it about, which is what that line is for:
+A TV only takes codes that the keyboard has told it about. That is what the `remote_codes:` line is for, so copy the one from your log:
 
 ```yaml
 espidf_ble_keyboard:
@@ -2228,35 +2269,70 @@ espidf_ble_keyboard:
   hosts:
     - slot: 2
       name: TV
-      remote_codes: "06 F0 FF 09 01 A1 01 85 F7 09 2F 75 08 95 06 15 00 26 FF 00 81 06 C0 release 00 00 00 01 00 06"
+      remote_codes: "06 F0 FF 09 01 A1 01 85 F7 09 2F 75 08 95 06 15 00 26 FF 00 81 06 C0"
 ```
 
-`remote:02` then presses that button, over the connection the keyboard already has. A TV that does nothing may take them [from its own remote only](#showing-up-as-the-tvs-own-remote).
+`remote:02` then sends what that button sends, over the connection the keyboard already has. It is a step like any other: a remote key, a macro or a Host Action runs it, without a button in the YAML.
 
-- **The TV has to read about them first.** The log says when it has. Many TVs keep what they read when they were paired, so if nothing happens, unplug the TV for a moment, or unpair the keyboard on the TV and pair it again.
+Whether the TV takes it from a keyboard is up to its maker. A Samsung Smart Monitor doesn't, but it has [keys for its apps](#app-buttons-on-a-samsung-smart-monitor) instead. Another TV that does nothing may take the codes [from its own remote only](#showing-up-as-the-tvs-own-remote).
+
+- **The TV has to read about them first.** The log says when it has. Many TVs keep what they read when they were paired, so press **Forget Host** for it in [Host Actions](#host-actions-per-host-overrides) and pair it again. On a host with these codes that also gives the keyboard a new Bluetooth address, so the TV takes it for a new device. If the TV still lists the old one, remove it there.
 - **It has to be connected,** and the active host. A TV that disconnects in standby needs a [wake packet](#turning-a-tv-on-over-bluetooth) to turn on.
 - **The absolute mouse doesn't work on that host,** as the codes take its place: no `mouse_abs`, no `mouse_goto`. The normal mouse does.
+- **On a Samsung remote like this one,** the byte is the button's number in Samsung's infrared codes, so a button the remote lacks may work too.
+
+#### App Buttons on a Samsung Smart Monitor
+
+To this monitor, the app buttons on Samsung's remotes are keys, and it takes them from a keyboard too. No keyboard has them, so `remote_codes:` adds them here:
+
+```yaml
+espidf_ble_keyboard:
+  id: my_keyboard
+  hosts:
+    - slot: 2
+      name: Monitor
+      remote_codes: "06 F0 FF 09 01 A1 01 85 06 15 01 25 07 75 08 95 01 0B 84 00 0C 00 0B 30 00 0C 00 0B 86 00 7F FF 05 09 0A 12 01 0A 31 01 0A 73 01 0A F2 00 81 00 C0"
+```
+
+Copy that line as it is and flash the keyboard. Then press **Forget Host** for the monitor in [Host Actions](#host-actions-per-host-overrides) and pair it again from its Bluetooth menu. It pairs as a keyboard, so the monitor's own remote keeps working beside it.
+
+The `remote_codes:` line is what makes these steps. It is a list of keys, and the number in a step is the key's place in it. The monitor reads the list as it pairs, and opens the app itself:
+
+| Step | What it does |
+|---|---|
+| `remote:01` | OK |
+| `remote:02` | Power, off and on, without a prompt. For that alone, the [`power`](#displays-that-stay-connected-in-standby) action doesn't need the line |
+| `remote:03` to `remote:06` | Each opens one of the apps that Samsung's remotes have a button for. Press each once to see which |
+
+Use them in a remote key, a macro or a Host Action, such as a spare key's. They need no button in the YAML. This was tried on a Smart Monitor M7 of 2025. For an app that isn't among them, use a macro of arrow keys.
 
 #### Showing Up as the TV's Own Remote
 
 For a TV that ignores the codes from anything but its own remote, `remote:learn` logs a second line, with the remote's name, who made it (its Bluetooth PnP ID) and the advert it calls its TV with. The last two can be left out.
 
+These are the two lines of that Samsung remote of 2016, and a Smart Monitor M7 of 2025 takes the keyboard for it. For any other TV, use what `remote:learn` logs of its own remote:
+
 ```yaml
 espidf_ble_keyboard:
   id: my_keyboard
   hosts:
     - slot: 2
       name: TV
-      remote_codes: "06 F0 FF 09 01 A1 01 85 F7 09 2F 75 08 95 06 15 00 26 FF 00 81 06 C0 release 00 00 00 01 00 06"
+      remote_codes: "06 F0 FF 09 01 A1 01 85 F7 09 2F 75 08 95 06 15 00 26 FF 00 81 06 C0"
       remote_identity: "Smart Control 2016 | 01 5D 00 01 00 03 00 | 02 01 05 05 12 10 00 20 00 03 19 80 01 07 03 12 18 0F 18 0A 18"
 ```
 
-Then unpair the keyboard on the TV, make the TV the active host, and pair it with the remote's name in its Bluetooth list. The log shows what the TV reads and whether it asks for the codes.
+The keyboard has another Bluetooth address on this host then, so to the TV it is another device. Press **Forget Host** for it in [Host Actions](#host-actions-per-host-overrides), make it the active host, and pair it on the TV again. The log shows what the TV reads and whether it asks for the codes.
 
-- **A TV may keep one such remote only.** Pairing its own again then takes the keyboard's place.
-- **This host pairs without a passkey,** as a remote does, also with a `passkey` for the others.
-- **The other hosts** still see the keyboard under its own name.
-- **It may not be enough:** what a TV goes by is up to its maker.
+On a Samsung Smart Monitor, try its [app keys](#app-buttons-on-a-samsung-smart-monitor) first, which need none of this. It takes its remote's own codes only this way, and with a few catches:
+
+- **Its Bluetooth menu no longer lists the keyboard,** as it hides remotes. It looks for one only when asked by infrared, which its own remote does while you hold Back and Play/Pause. Leave that remote alone, or it pairs itself, and send the code from an infrared LED or blaster: Samsung `0xE0E08B74` for about 5 seconds, and once more if the TV says that it found another remote. In ESPHome that is `remote_transmitter.transmit_samsung` with `data: 0xE0E08B74` and `repeat: {times: 46, wait_time: 46ms}`.
+- **Only one of the two remotes is connected at a time.** While the keyboard is, the TV's own remote works by infrared, which other Samsung TVs in the room receive too.
+- **It may not take the keyboard back** once you have switched to another host. Then pair it again.
+
+To make it a normal keyboard again, take `remote_identity:` out, press **Forget Host** and pair it from the TV's Bluetooth menu.
+
+This host pairs without a passkey, as a remote does, also with a `passkey` for the others. The other hosts still see the keyboard under its own name. Another make of TV may go by something else.
 
 ---
 

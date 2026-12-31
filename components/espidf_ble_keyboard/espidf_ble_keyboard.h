@@ -2028,6 +2028,7 @@ class EspidfBleKeyboard : public Component
   std::vector<RemoteCodes> remote_codes_;             // set once, before setup()
   std::atomic<uint16_t> remote_codes_known_{0};       // a bit for each slot: its host has read of them, or it was said
   void send_remote_code_(const std::string &code);
+  void new_slot_addr_(uint8_t slot);                  // for a slot with these codes, as it is forgotten
   esp_err_t send_remote_report_(const uint8_t *data, uint8_t len);  // in espidf_ble_keyboard.cpp, with the handles
   bool no_abs_mouse_() const;                         // on this host; says so
 #endif

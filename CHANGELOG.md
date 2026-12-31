@@ -12,17 +12,21 @@ web control page shows the matching version badge.
   screen, wakes a sleeping computer and switches like any other host. Not yet tested on hardware.
 - **Turn a TV on over Bluetooth.** A `wake:<name>` step sends the packet a TV waits for in standby,
   as its own remote does. `wake:listen` logs what that remote sends, to find the packet. Neither is in
-  the firmware unless it is in the YAML. Not yet tried on a TV.
+  the firmware unless it is in the YAML. Not yet seen to turn a TV on.
 - **Learn a TV remote's buttons.** `remote:learn` pairs the keyboard with a TV's Bluetooth remote for a
   moment and logs each button as the step that sends the same. A connected host stays connected. Only
   in the firmware with `remote_learn:` in the YAML.
 - **A TV remote's own codes.** Some remotes, such as a Samsung of 2016, send codes only their TV knows, an
   app's own button included. With `remote_codes:` on the TV's host, as `remote:learn` logs it, `remote:<bytes>`
-  presses them over the connection the keyboard already has. The absolute mouse doesn't work on that
-  host. Not yet seen to work on a TV.
-- **Show up as a TV's own remote.** For a TV that ignores those codes from anything else:
-  `remote_identity:` on its host, as `remote:learn` logs it, gives the keyboard that remote's name, maker
-  and advert there. The other hosts see no change. The TV has to be paired again. Not yet tried on a TV.
+  presses them over the connection the keyboard already has. That host has no absolute mouse, and Forget
+  Host gives it a new Bluetooth address, so that the TV takes the keyboard for a new device.
+- **App buttons on a Samsung Smart Monitor.** It ignores its remote's codes from a keyboard, but opens four
+  apps by key. The README has the `remote_codes:` line that adds those keys, with a Power that doesn't ask.
+  The keyboard pairs from the monitor's Bluetooth menu as any other, and the monitor's own remote keeps working.
+- **Show up as a TV's own remote.** For a TV that takes those codes from nothing else: `remote_identity:` on
+  its host, as `remote:learn` logs it, gives the keyboard that remote's name, maker and advert there. A Samsung
+  Smart Monitor then takes its remote's codes, but has to be asked by infrared to pair, and connects to one
+  remote at a time.
 - **Home Assistant buttons by name**: `ha_action:button.<name>` presses that button, as
   `ha_action:script.<name>` runs a script, instead of failing in Home Assistant.
 

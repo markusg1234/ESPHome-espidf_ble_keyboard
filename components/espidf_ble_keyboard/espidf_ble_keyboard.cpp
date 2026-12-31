@@ -469,6 +469,9 @@ static bool wake_has_radio() {
     WakeAdvert w;
     const WakeRadio radio = s_instance->wake_advert_(w);
     if (radio == WakeRadio::OFF) {
+        // A packet's type first. The stack's task may start with these at any moment, and refuses
+        // one nobody can connect to as often as this: nothing went out for ADV_RETRY_MS.
+        if (adv_params.adv_type == ADV_TYPE_NONCONN_IND) adv_params.adv_type = ADV_TYPE_IND;
         adv_params.adv_int_min = 0x20;  // as at the top of this file
         adv_params.adv_int_max = 0x40;
         return false;
@@ -1347,6 +1350,10 @@ void EspidfBleKeyboard::generate_slot_addrs_() {
     for (uint8_t i = 0; i < MAX_HOST_SLOTS; i++) {
         char key[16];
         snprintf(key, sizeof(key), "slot%u_laddr", i);
+#ifdef USE_BLE_KB_REMOTE_IDENTITY
+        // As its TV's remote it is another device than the keyboard: see new_slot_addr_().
+        if (remote_identity_of(i) != nullptr) snprintf(key, sizeof(key), "slot%u_raddr", i);
+#endif
         size_t len = sizeof(esp_bd_addr_t);
         if (nvs_get_blob(handle, key, slot_addrs_[i], &len) == ESP_OK) {
             ESP_LOGI(TAG, "Loaded slot %u local addr: %02X:%02X:%02X:%02X:%02X:%02X", i,
@@ -3966,7 +3973,56 @@ void EspidfBleKeyboard::remove_host_bonds_(uint8_t slot, const esp_bd_addr_t add
     else if (n == 0) ESP_LOGI(TAG, "Bond kept: another slot holds the same host");
 }
 
+#ifdef USE_BLE_KB_REMOTE_CODES
+// A TV files what it knows of a device under its address, and forgetting the TV here changes
+// nothing there. One that had the slot as its remote leaves it out of its Bluetooth menu for
+// good, and one that read what this keyboard sends before there were codes may not read it
+// again. Under a new address it meets a device it has never seen. Other slots keep theirs.
+void EspidfBleKeyboard::new_slot_addr_(uint8_t slot) {
+    char key[16] = "";
+    if (remote_codes_of(slot) != nullptr) snprintf(key, sizeof(key), "slot%u_laddr", slot);
+#ifdef USE_BLE_KB_REMOTE_IDENTITY
+    if (remote_identity_of(slot) != nullptr) snprintf(key, sizeof(key), "slot%u_raddr", slot);
+#endif
+    if (key[0] == 0) return;
+
+    esp_bd_addr_t addr;
+    esp_fill_random(addr, sizeof(addr));
+    addr[0] |= 0xC0;  // random static, as in generate_slot_addrs_()
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open("espidf_ble_kb", NVS_READWRITE, &handle);
+    if (err == ESP_OK) {
+        err = nvs_set_blob(handle, key, addr, sizeof(addr));
+        if (err == ESP_OK) err = nvs_commit(handle);
+        nvs_close(handle);
+    }
+    if (err != ESP_OK) {  // it would be gone with the next restart, and the pairing with it
+        ESP_LOGW(TAG, "Slot %u keeps its address, as a new one can't be stored: %s", slot, esp_err_to_name(err));
+        return;
+    }
+    memcpy(slot_addrs_[slot], addr, sizeof(addr));
+    char text[18];
+    format_bd_addr(addr, text);
+    ESP_LOGI(TAG, "Slot %u has a new address, %s: its TV takes it for a new device", slot, text);
+#ifdef USE_BLE_KB_WAKE
+    if (wake_now_.load() != 0) adv_again();  // a packet may be going out from the old one
+#endif
+    if (slot != active_slot_) return;
+    // Called from it at once, or as soon as the host that is connected is gone. One the slot
+    // doesn't know yet, as it is still pairing, is hung up on here, the slot's own below.
+    if (!is_connected_) {
+        esp_ble_gap_stop_advertising();
+        do_start_advertising();
+    } else if (!hosts_[slot].occupied) {
+        esp_ble_gatts_close(s_gatts_if, conn_id_);
+    }
+}
+
+#endif
 void EspidfBleKeyboard::forget_host(uint8_t slot) {
+#ifdef USE_BLE_KB_REMOTE_CODES
+    new_slot_addr_(slot);  // of an empty slot too, as its TV may still know it
+#endif
     if (slot >= MAX_HOST_SLOTS || !hosts_[slot].occupied) return;
 
     ESP_LOGI(TAG, "Forgetting host slot %u", slot);

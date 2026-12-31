@@ -103,8 +103,8 @@ espidf_ble_keyboard:
         back@long: "home"              # hold Back for Home
         spare12: "ha_action:light.turn_on;entity_id=light.living_room;brightness_pct={value}"   # a pot's "set" fills {value}
         spare13: "spare12=20 | delay:1000 | home"   # a spare named here runs its own: the light down, then Home
-      # remote_codes: "06 F0 FF 09 01 A1 01 85 F7 09 2F 75 08 95 06 15 00 26 FF 00 81 06 C0 release 00 00 00 01 00 06"   # its own remote's codes, as remote:learn logs them: for remote:<bytes>, in place of the absolute mouse
-      # remote_identity: "Smart Control 2016 | 01 5D 00 01 00 03 00 | 02 01 05 05 12 10 00 20 00 03 19 80 01 07 03 12 18 0F 18 0A 18"   # for a TV that takes them from its own remote only: shows up as that remote here, also logged by remote:learn. Pair again afterwards
+      # remote_codes: "06 F0 FF 09 01 A1 01 85 F7 09 2F 75 08 95 06 15 00 26 FF 00 81 06 C0"   # its own remote's codes, as remote:learn logs them, or the README's line for a Samsung Smart Monitor's app buttons: for remote:<bytes>, in place of the absolute mouse
+      # remote_identity: "Smart Control 2016 | 01 5D 00 01 00 03 00 | 02 01 05 05 12 10 00 20 00 03 19 80 01 07 03 12 18 0F 18 0A 18"   # for a TV that takes them from its own remote only: shows up as that remote here, also logged by remote:learn. Pair again afterwards; a Samsung TV's Bluetooth menu then no longer lists it
     - slot: 3                    # laptop
       name: "Laptop"
       layout: us
@@ -169,7 +169,7 @@ espidf_ble_keyboard:
   # wake_packets:                # turn a TV on over Bluetooth with wake:<name>
   #   - name: tv
   #     packet: "02 01 06 05 FF 12 34 56 78"   # as wake:listen logs it
-  #     remote_address: AA:BB:CC:DD:EE:FF   # sent as the TV's own remote
+  #     remote_address: AA:BB:CC:DD:EE:FF   # the address of the TV's remote, not the TV's: sent as that remote
   #     remote_address_type: public         # or random, as wake:listen shows it
   #   - name: projector
   #     packet: "02 01 06 07 FF own"        # own, or own_reversed: the address it is sent from
