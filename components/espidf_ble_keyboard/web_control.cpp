@@ -2540,6 +2540,10 @@ class BleKbWebHandler : public AsyncWebHandler {
         // Deliberately does not touch the hosts pointing at it: the page falls
         // back to the default for an id it can't resolve, so re-importing the
         // style under the same id puts every one of them back.
+        // Logged, so a style that is gone can be told from one that could not be
+        // sent, which logs "Styles (… B) deferred".
+        if (kb_->get_custom_template_size((uint8_t) index) > 0)
+          ESP_LOGI(TAG, "Deleted custom remote style %d", index);
         kb_->delete_template((uint8_t) index);
         send_response(200, "text/plain", "OK");
       }

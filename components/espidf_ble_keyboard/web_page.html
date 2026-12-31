@@ -287,6 +287,7 @@ h2 svg{width:18px;height:18px;fill:var(--accent)}
 .mod-btn.on{background:var(--active);color:#fff;border-color:var(--active)}
 .macro-edit-btn{margin-left:auto;padding:4px 11px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--name);font-size:11px;cursor:pointer}
 .macro-edit-btn.on{background:var(--active);color:#fff;border-color:var(--active)}
+.macro-edit-btn:disabled{opacity:.55;cursor:default}
 /* Second button in a heading sits next to the first, not spaced apart —
    .macro-edit-btn's margin-left:auto would otherwise split the free space. */
 #bk-load,#macro-rec{margin-left:0}
@@ -1520,7 +1521,7 @@ function oneAtATime(fn){
   HEAVY_Q=p.catch(()=>{});
   return p;
 }
-function apiGetHeavy(pathAndQuery){return oneAtATime(()=>apiGetJSON(pathAndQuery))}
+function apiGetHeavy(pathAndQuery,tries){return oneAtATime(()=>apiGetJSON(pathAndQuery,tries))}
 // One /hosts read, shared by everything that wants it at the same moment: the
 // host bar, the remote's style, the style card and Host Actions all ask on a
 // page load, and the device builds each reply whole — a couple of KB at a time,
@@ -3597,10 +3598,14 @@ const RMT_BUILTIN=[
          ['spare7','Kodi','icon:kodi lg squircle'],['spare8','TV','icon:tv lg squircle']]]}];
 // User-authored styles, fetched from the device. `index` is the storage slot
 // they came from, which is what an update or a delete addresses.
-// RMT_CUSTOM_LOADED says whether the device has been asked yet, which is what
-// separates "this style hasn't arrived" from "this style is gone" — see the
-// unknown-id branch in applyTemplate.
+// RMT_CUSTOM_LOADED says whether they have been read yet, and RMT_UNREAD whether
+// the last read failed, as it does while the device is short of memory for a long
+// style. Only while they are known is a style this page hasn't got one that is
+// gone, rather than one still to arrive — see the unknown-id branch in
+// applyTemplate.
 let RMT_CUSTOM=[],RMT_CUSTOM_MAX=8,RMT_CUSTOM_LEN=5000,RMT_CUSTOM_LOADED=false;
+let RMT_UNREAD=false,RMT_READING=0;
+function stylesKnown(){return RMT_CUSTOM_LOADED&&!RMT_UNREAD}
 function allTemplates(){return RMT_BUILTIN.concat(RMT_CUSTOM)}
 function tplById(id){
   for(const t of allTemplates())if(t.id===id)return t;
@@ -3608,8 +3613,11 @@ function tplById(id){
 }
 // The device stores each template as the compact JSON the page sent, and never
 // looks inside; anything unparseable is skipped rather than breaking the list.
-function loadCustomTpls(){
-  return apiGetHeavy('remote_templates').then(d=>{
+// Rejects when they could not be read, with the list left as it was: a failed read
+// that passed for an empty list had the next save go over a style that was there.
+function loadCustomTpls(tries){
+  RMT_READING++;
+  return apiGetHeavy('remote_templates',tries).then(d=>{
     RMT_CUSTOM_MAX=d.max||RMT_CUSTOM_MAX;RMT_CUSTOM_LEN=d.len||RMT_CUSTOM_LEN;
     const out=[];
     (d.items||[]).forEach(it=>{
@@ -3618,8 +3626,16 @@ function loadCustomTpls(){
         if(t&&t.id&&Array.isArray(t.sections)){t.index=it.index;t.custom=true;out.push(t)}
       }catch(e){}
     });
-    RMT_CUSTOM=out;RMT_CUSTOM_LOADED=true;
-  }).catch(()=>{});
+    RMT_CUSTOM=out;RMT_CUSTOM_LOADED=true;RMT_UNREAD=false;
+  }).catch(e=>{RMT_UNREAD=true;throw e}).finally(()=>{RMT_READING--});
+}
+// Asks again after a read that failed: once with each host poll, a single attempt
+// each time, until they are here.
+function retryCustomTpls(){
+  if(!RMT_UNREAD||RMT_READING)return;
+  refreshActiveTemplate(false,4).then(()=>{
+    if(stylesKnown()&&LOCAL_HOSTS&&window.onHostsChanged)window.onHostsChanged(LOCAL_HOSTS,true);
+  });
 }
 // The slot the remote is drawn for, out of a /hosts response: the active one,
 // except while an action that switched host is still running on the device — a
@@ -3766,8 +3782,8 @@ function pageSlotQuery(){return RMT_HOST!==null?'?slot='+RMT_HOST:''}
 // the id is unchanged — used after an import, which edits a style in place.
 // Pass false on load, where the drawn style came from the remembered one below
 // and a forced redraw would repaint it for no reason.
-function refreshActiveTemplate(force){
-  return loadCustomTpls()
+function refreshActiveTemplate(force,tries){
+  return loadCustomTpls(tries).catch(()=>{})
     .then(()=>{
       // A linked keyboard's style comes from its cached state, not from /hosts.
       if(peerLock()!==null){if(window.applyPeerTarget)window.applyPeerTarget(force!==false);return}
@@ -4275,6 +4291,9 @@ function hostBtn(s,active,kb){
     // below leaves the bar as it is and the next poll asks again.
     hostsText(force===true).then(txt=>{
       hostWaiting(txt);
+      // Before the line below: styles that could not be read are asked for again
+      // whether or not anything about the hosts has changed.
+      retryCustomTpls();
       if(txt===lastHostsRaw)return;
       lastHostsRaw=txt;
       const d=JSON.parse(txt);
@@ -4302,7 +4321,7 @@ function hostBtn(s,active,kb){
       // set of unknown ids, so a host left on a deleted style doesn't refetch on
       // every change.
       const act=(d.slots||[]).find(s=>s.slot===drawSlot(d));
-      const missing=RMT_CUSTOM_LOADED?(d.slots||[]).map(s=>s.tpl).filter(id=>id&&!tplById(id)).join(','):'';
+      const missing=stylesKnown()?(d.slots||[]).map(s=>s.tpl).filter(id=>id&&!tplById(id)).join(','):'';
       const refetch=missing&&missing!==lastMissing;
       lastMissing=missing;
       let drew=false;
@@ -4471,7 +4490,7 @@ function hostBtn(s,active,kb){
         // The style comes from this keyboard's own list, so one it lacks draws
         // the full remote instead. Styles are copied across by hand.
         const id=styleOf(st,drawnSlot(name,st));
-        if(id!=='default'&&RMT_CUSTOM_LOADED&&!tplById(id))
+        if(id!=='default'&&stylesKnown()&&!tplById(id))
           note.textContent='style '+id+" isn't on this keyboard — Export it there and Import it here";
       }
       if(note.textContent)head.appendChild(note);
@@ -6336,13 +6355,23 @@ function presetText(sel,layout){
   let slotTpl={};                       // slot -> stored style id ('' = default)
   let slotNames={};                     // slot -> the name the host bar shows
   let tplOpts=[],tplIdx=0;              // the styles to step through, and where we are
+  let tplHeld='';                       // the host's own style, while it could not be read
   // The slot the remote is drawn for. Not activeSlot, which is the visited host's
   // while a group is away on one, its remote still in the style it opened in.
   const drawnSlot=()=>LOCAL_HOSTS?styleSlot(LOCAL_HOSTS):activeSlot;
+  let noteUnread=false;                 // the note showing is tplUnreadNote's
   // Shown beside the builder's Save as well, so what a save did is read where it was pressed.
   function tplNote(m,err){
+    noteUnread=false;
     for(const el of [tplMsg,document.getElementById('sb-note')])
       if(el){el.textContent=m||'';el.style.color=err?'#c44':'var(--muted)'}
+  }
+  // The styles could not be read. The host poll keeps asking (retryCustomTpls), and
+  // this goes by itself once they are here (onHostsChanged).
+  function tplUnreadNote(){
+    tplNote(RMT_CUSTOM_LOADED?'Could not re-read the saved styles, so this list may be out of date. Still trying.':
+                              'Could not read the saved styles yet, so they are not shown. Still trying.',true);
+    noteUnread=true;
   }
 
   // Both steppers show their choice in a dropdown, so the whole list can be
@@ -6360,7 +6389,7 @@ function presetText(sel,layout){
   const tplLabels=()=>tplOpts.map(t=>t.name+(t.custom?' (custom)':''));
 
   function showTpl(){
-    fillStep(tplName,tplLabels(),tplIdx,tplOpts.length?'':'—');
+    fillStep(tplName,tplLabels(),tplIdx,!tplOpts.length?'—':tplHeld?tplHeld+' (not read yet)':'');
     // The builder's Start button names the style it would start from.
     sbStartLabel();
   }
@@ -6371,6 +6400,9 @@ function presetText(sel,layout){
     tplOpts=allTemplates();
     const cur=slotTpl[slot]||'default';
     tplIdx=tplOpts.findIndex(t=>t.id===cur);
+    // One that isn't here because the styles could not be read is still the
+    // host's: it is named, and stays the choice (goTpl) until they are.
+    tplHeld=tplIdx<0&&!stylesKnown()?cur:'';
     // A style this host points at but that no longer exists (deleted, or a
     // backup from a device that had it) shows as the default, which is what
     // the remote itself falls back to.
@@ -6390,7 +6422,12 @@ function presetText(sel,layout){
     slotTpl=next;
     if(!tplPanel||!tplPanel.classList.contains('open')||(same&&!fresh))return;
     fillTplSel();
-    if(fresh)renderCustomList();
+    if(!fresh)return;
+    renderCustomList();
+    if(!stylesKnown())tplUnreadNote();
+    else if(noteUnread)tplNote('');
+    // Only the builder's count: rebuilding its fields would drop what is being typed.
+    if(sbT&&sbState&&sbState.t&&sbMain&&!sbMain.hidden)sbMeter(sbT);
   };
 
   // ── This tab ──
@@ -6419,7 +6456,7 @@ function presetText(sel,layout){
     // An address naming a style or a slot this device doesn't have says so, in
     // the address's own terms. The remote falls back meanwhile — the full remote
     // for a style, the active host for a slot.
-    if(lockIdx<0){lockIdx=0;fillStep(lockName,names,0,(h!==null?'?host='+h:k)+' (not found)');return}
+    if(lockIdx<0){lockIdx=0;fillStep(lockName,names,0,h!==null?'?host='+h+' (not found)':k+(stylesKnown()?' (not found)':' (not read yet)'));return}
     fillStep(lockName,names,lockIdx);
   }
   function stepLock(d){
@@ -6463,6 +6500,8 @@ function presetText(sel,layout){
   // Saving one style, wherever the choice came from — a step or the dropdown.
   function goTpl(i){
     if(!tplOpts[i])return;
+    // + would step on from a style that is not in the list yet, and save the next one.
+    if(tplHeld){showTpl();tplUnreadNote();return}
     // Whatever is in the box is not what this host is getting, so the preview
     // goes back to the real style before the choice draws over it.
     tplEndPreview();
@@ -6522,10 +6561,16 @@ function presetText(sel,layout){
       db.className='macro-act del';db.textContent='✕';db.title='Delete this style. Hosts using it fall back to the full remote.';
       db.addEventListener('click',()=>{
         if(!confirm('Delete the custom style "'+t.name+'"?\n\nAny host set to it falls back to the full remote.'))return;
-        post('remote_tpl_delete',{index:t.index})
-          .then(()=>refreshActiveTemplate())
-          .then(()=>{fillTplSel();renderCustomList();tplNote('Deleted.')})
-          .catch(e=>tplNote(e.message,true));
+        tplNote('Deleting…');
+        // By the place it is in now, read again first: another browser may have put
+        // a different style where this one was.
+        loadCustomTpls().then(()=>{
+          const now=RMT_CUSTOM.find(c=>c.id===t.id);
+          return (now?post('remote_tpl_delete',{index:now.index}):Promise.resolve())
+            .then(()=>{RMT_CUSTOM=RMT_CUSTOM.filter(c=>c.id!==t.id);return refreshActiveTemplate()})
+            .then(()=>{fillTplSel();renderCustomList();tplNote('Deleted.')})
+            .catch(e=>tplNote(e.message,true));
+        },()=>tplNote('The saved styles could not be read, so nothing was deleted. Try again in a moment.',true));
       });
       row.appendChild(n);row.appendChild(a);row.appendChild(eb);row.appendChild(db);
       tplCustom.appendChild(row);
@@ -7287,7 +7332,7 @@ function presetText(sel,layout){
     let chain=Promise.resolve();
     parts.forEach((p,i)=>{
       chain=chain.then(()=>apiPost(ep,{seq:i,data:p})
-        .then(r=>r.text().then(t=>{if(!r.ok)throw new Error(t);})));
+        .then(r=>r.text().then(t=>{if(!r.ok)throw new Error(t);if(bkTick)bkTick()})));
     });
     return chain;
   }
@@ -7307,7 +7352,9 @@ function presetText(sel,layout){
     const icons=t.icons||{};
     let chain=Promise.resolve(),sent=0;
     Object.keys(icons).forEach(n=>{
-      chain=chain.then(()=>fetchIcon(n).catch(()=>null)).then(cur=>{
+      // Read again rather than taken from what this page read before: another
+      // browser may have changed or deleted it since.
+      chain=chain.then(()=>{delete ICON_FRESH[n];return fetchIcon(n).catch(()=>null)}).then(cur=>{
         if(cur&&JSON.stringify(cur)===JSON.stringify(icons[n]))return;
         return uploadIcon(n,icons[n]).then(()=>{sent++});
       });
@@ -7319,6 +7366,7 @@ function presetText(sel,layout){
   // New are what open the builder — Start takes the same copy, with open set.
   function tplExportShown(open){
     const t=tplOpts[tplIdx];
+    if(tplHeld){tplUnreadNote();return}
     if(!t){tplNote('Nothing to export.',true);return}
     if(!sbLeave())return;
     // A built-in is exported under a free id, so importing it straight back
@@ -7349,6 +7397,7 @@ function presetText(sel,layout){
   // edit, and six styles indented is an unreadable wall of textarea.
   if(tplExportAll)tplExportAll.addEventListener('click',()=>{
     if(!RMT_CUSTOM.length){
+      if(!stylesKnown()){tplUnreadNote();return}
       tplNote('No custom styles yet — Import one first, then Export all.',true);
       return;
     }
@@ -7388,7 +7437,9 @@ function presetText(sel,layout){
   // a list that cannot fit or carries one bad style leaves the device alone
   // rather than half-importing. What follows is a chain, never parallel: the
   // device builds each upload on the heap the Bluetooth stack shares.
+  let tplSaving=false;
   if(tplImport)tplImport.addEventListener('click',()=>{
+    if(tplSaving)return;
     const r=tplParse(tplJson.value);
     if(r.err){
       tplNote(r.err,true);
@@ -7415,44 +7466,64 @@ function presetText(sel,layout){
       if(p.err){tplNote(which(i)+p.err,true);return}
       plans.push(p);ids.push(list[i].id);
     }
-    // Then the slots, for the list as a whole: an id the device already holds
-    // keeps its own — so a host pointing at it still gets what it asked for —
-    // and the rest take free ones. Counted before anything is written, because
-    // running out half way through leaves a set of styles split across two
-    // keyboards with no way to tell which arrived.
-    const used=RMT_CUSTOM.map(c=>c.index),free=[];
-    for(let i=0;i<RMT_CUSTOM_MAX;i++)if(used.indexOf(i)<0)free.push(i);
-    let want=0;
-    plans.forEach((p,i)=>{
-      const existing=RMT_CUSTOM.find(c=>c.id===list[i].id);
-      p.index=existing?existing.index:(free[want++]);
-    });
-    if(want>free.length){
-      tplNote(many?'No room: '+want+' new style'+(want>1?'s':'')+', '+free.length+' free slot'+
-                   (free.length===1?'':'s')+' of '+RMT_CUSTOM_MAX+'. Delete one first.'
-                  :'No room — the device holds '+RMT_CUSTOM_MAX+' custom styles. Delete one first.',true);
-      return;
-    }
-    tplNote('Uploading…');
-    let sentIcons=0,saved=0;
-    let chain=Promise.resolve();
-    list.forEach((t,i)=>{
-      // Icons first: the style saved after them draws with them straight away.
-      chain=chain.then(()=>uploadCarriedIcons(t)).then(n=>{sentIcons+=n})
-                 .then(()=>uploadTpl(plans[i].index,plans[i].compact)).then(()=>{saved++})
-                 .catch(e=>{throw new Error(which(i)+e.message)});
-    });
-    chain.then(()=>refreshActiveTemplate())
-      // After the refresh, so the style it draws in the preview's place is the
-      // one that was just saved rather than the one being replaced.
-      .then(()=>{tplEndPreview();fillTplSel();renderCustomList();sbRenderSoon();
-                 const icons=sentIcons?' and '+sentIcons+' icon'+(sentIcons>1?'s':''):'';
-                 tplNote(many?'Saved '+saved+' styles'+icons+'. Pick one above to give it to a host.'
-                             :'Saved "'+list[0].name.trim()+'"'+icons+'. Pick it above to give it to a host.')})
-      // A chain that stops part-way has already written what came before it, so
-      // the message says how far it got rather than just that it failed.
-      .catch(e=>tplNote(many&&saved?'Saved '+saved+' of '+list.length+' — stopped at '+e.message
-                                   :'Import failed: '+e.message,true));
+    // The list is read again before any style is given a place. This page's can be
+    // old, or empty because it could not be read, and by such a list a new style
+    // went over one the device had.
+    const knew=RMT_CUSTOM.map(c=>c.id);
+    tplSaving=true;
+    tplNote('Saving…');
+    loadCustomTpls().then(()=>{
+      fillTplSel();renderCustomList();
+      // Then the slots, for the list as a whole: an id the device already holds
+      // keeps its own — so a host pointing at it still gets what it asked for —
+      // and the rest take free ones. Counted before anything is written, because
+      // running out half way through leaves a set of styles split across two
+      // keyboards with no way to tell which arrived.
+      const used=RMT_CUSTOM.map(c=>c.index),free=[];
+      for(let i=0;i<RMT_CUSTOM_MAX;i++)if(used.indexOf(i)<0)free.push(i);
+      let want=0;
+      plans.forEach((p,i)=>{
+        const existing=RMT_CUSTOM.find(c=>c.id===list[i].id);
+        p.index=existing?existing.index:(free[want++]);
+      });
+      if(want>free.length){
+        tplNote(many?'No room: '+want+' new style'+(want>1?'s':'')+', '+free.length+' free slot'+
+                     (free.length===1?'':'s')+' of '+RMT_CUSTOM_MAX+'. Delete one first.'
+                    :'No room — the device holds '+RMT_CUSTOM_MAX+' custom styles. Delete one first.',true);
+        return;
+      }
+      // One that turned up only now was never shown as one this save replaces.
+      const found=RMT_CUSTOM.filter(c=>ids.indexOf(c.id)>=0&&knew.indexOf(c.id)<0);
+      if(found.length){
+        const names=found.map(c=>'"'+c.name+'"').join(', '),two=found.length>1;
+        if(!confirm('The keyboard already has '+names+', which '+(two?'were':'was')+' not in this list before.\n\nReplace '+
+                    (two?'them':'it')+'?')){
+          tplNote('Kept '+names+', so nothing was saved. Give yours another id to have both.');
+          return;
+        }
+      }
+      let sentIcons=0,saved=0;
+      let chain=Promise.resolve();
+      list.forEach((t,i)=>{
+        // Icons first: the style saved after them draws with them straight away.
+        chain=chain.then(()=>uploadCarriedIcons(t)).then(n=>{sentIcons+=n})
+                   .then(()=>uploadTpl(plans[i].index,plans[i].compact)).then(()=>{saved++})
+                   .catch(e=>{throw new Error(which(i)+e.message)});
+      });
+      return chain.then(()=>refreshActiveTemplate())
+        // After the refresh, so the style it draws in the preview's place is the
+        // one that was just saved rather than the one being replaced.
+        .then(()=>{tplEndPreview();fillTplSel();renderCustomList();sbRenderSoon();
+                   const icons=sentIcons?' and '+sentIcons+' icon'+(sentIcons>1?'s':''):'';
+                   tplNote((many?'Saved '+saved+' styles':'Saved "'+list[0].name.trim()+'"')+icons+'. '+
+                           (!stylesKnown()?(many?'They':'It')+' will be in the list shortly.':
+                            many?'Pick one above to give it to a host.':'Pick it above to give it to a host.'))})
+        // A chain that stops part-way has already written what came before it, so
+        // the message says how far it got rather than just that it failed.
+        .catch(e=>tplNote(many&&saved?'Saved '+saved+' of '+list.length+' — stopped at '+e.message
+                                     :'Import failed: '+e.message,true));
+    },()=>tplNote('The saved styles could not be read, so nothing was saved. Try again in a moment.',true))
+      .finally(()=>{tplSaving=false});
   });
 
   // ── Editing aids ──
@@ -7842,7 +7913,7 @@ function presetText(sel,layout){
   window.sbRedraw=()=>{if(sbT&&sbState&&sbState.t&&sbMain&&!sbMain.hidden)sbDraw(sbT)};
   function sbStartLabel(){
     if(!sbStartBtn)return;
-    const c=tplOpts[tplIdx];
+    const c=tplHeld?null:tplOpts[tplIdx];
     sbStartBtn.textContent=c?(c.custom?'Edit “'+c.name+'”':'Start from “'+c.name+'”'):'Start';
   }
 
@@ -8125,6 +8196,7 @@ function presetText(sel,layout){
     const was=RMT_CUSTOM.find(c=>c.id===t.id),full=!was&&RMT_CUSTOM.length>=RMT_CUSTOM_MAX;
     sbLen.textContent=len+' of '+RMT_CUSTOM_LEN+' characters · '+(was?'saving replaces “'+was.name+'”':
       full?'all '+RMT_CUSTOM_MAX+' places are taken, so delete a style first':
+      !stylesKnown()?'the saved styles are not read yet':
       'saving adds it as a new style ('+RMT_CUSTOM.length+' of '+RMT_CUSTOM_MAX+' used)');
     sbLen.classList.toggle('over',len>RMT_CUSTOM_LEN||full);
   }
@@ -8764,12 +8836,14 @@ function presetText(sel,layout){
     });
   }
 
+  // The host poll keeps slotTpl current as well, so a /hosts that fails here doesn't
+  // stop the styles from being read.
   function loadTpl(){
     return hostsJSON().then(d=>{
       slotTpl={};
       (d.slots||[]).forEach(s=>{slotTpl[s.slot]=s.tpl||'';slotNames[s.slot]=s.name||('Host '+(s.slot+1))});
-    }).then(loadCustomTpls).then(()=>{fillTplSel();renderCustomList()})
-      .catch(()=>tplNote('Could not read the styles.',true));
+    }).catch(()=>{}).then(()=>loadCustomTpls()).catch(()=>{})
+      .then(()=>{fillTplSel();renderCustomList();if(!stylesKnown())tplUnreadNote()});
   }
 
   if(tplToggle)tplToggle.addEventListener('click',()=>{
@@ -9340,6 +9414,7 @@ function presetText(sel,layout){
   const bkFile=document.getElementById('bk-file');
   const bkStatus=document.getElementById('bk-status');
   function status(msg,err){if(bkStatus){bkStatus.textContent=msg;bkStatus.style.color=err?'#c44':'var(--muted)'}}
+  let bkTick=null;                      // counts a restore's requests while one runs
 
   if(bkSave)bkSave.addEventListener('click',()=>{
     status('Reading settings...');
@@ -9393,6 +9468,7 @@ function presetText(sel,layout){
     return apiPost(ep,params)
       .then(r=>r.text().then(t=>{
         if(!r.ok)throw new Error(ep+': '+t);
+        if(bkTick)bkTick();
         return t;
       }));
   }
@@ -9442,7 +9518,21 @@ function presetText(sel,layout){
 
   function restore(d,macros,overrides,scales,hosts,doHosts){
     const notes=[];
-    status('Restoring: clearing macros...');
+    // It is hundreds of small requests, and with many icons takes a while, so the
+    // line under the buttons counts them, and leaving the page part-way is asked
+    // about: that would leave the device partly restored.
+    const steps=9/*feature:ir*/+1/*/feature:ir*/+(doHosts?1:0);
+    let at=0,what='',sent=0;
+    const say=()=>status('Restoring, step '+at+' of '+steps+': '+what+(sent?' ('+sent+' sent)':'')+'. Keep this page open.');
+    const step=w=>{at++;what=w;say()};
+    const leaving=e=>{e.preventDefault();e.returnValue=''};
+    const running=on=>{
+      bkTick=on?()=>{sent++;say()}:null;
+      [bkSave,bkLoad].forEach(b=>{if(b)b.disabled=on});
+      window[on?'addEventListener':'removeEventListener']('beforeunload',leaving);
+    };
+    running(true);
+    step('clearing macros');
     // Which slots exist comes from the device, not from the Host Actions
     // picker. Every clear-then-apply pass below walks this list, and the picker
     // is populated by a card that may not have loaded yet — a restore started
@@ -9468,7 +9558,7 @@ function presetText(sel,layout){
       idx.forEach(i=>{chain=chain.then(()=>post('macro_delete',{index:i}))});
       return chain;
     }).then(()=>{
-      status('Restoring: macros...');
+      step('macros');
       let chain=Promise.resolve();
       macros.forEach(m=>{
         if(!m||!m.name||!m.action)return;
@@ -9476,7 +9566,7 @@ function presetText(sel,layout){
       });
       return chain;
     }).then(()=>{
-      status('Restoring: host actions...');
+      step('host actions');
       // Clear every saved override on every slot, then apply the file's.
       let chain=Promise.resolve();
       slots.forEach(sl=>{
@@ -9500,7 +9590,7 @@ function presetText(sel,layout){
       });
       return chain;
     }).then(()=>{
-      status('Restoring: hidden buttons...');
+      step('hidden buttons');
       // Post every slot, including ones absent from the file, so Replace really
       // clears a slot the backup doesn't mention.
       const hid=d.hidden&&typeof d.hidden==='object'?d.hidden:{};
@@ -9521,7 +9611,7 @@ function presetText(sel,layout){
       });
       return chain;
     }).then(()=>{
-      status('Restoring: hold to repeat...');
+      step('hold to repeat');
       // Same every-slot rule as above, except a slot the file doesn't mention
       // is reset rather than emptied — an empty list is itself a setting here.
       const rpt=d.repeat&&typeof d.repeat==='object'?d.repeat:{};
@@ -9537,7 +9627,7 @@ function presetText(sel,layout){
       });
       return chain;
     }).then(()=>{
-      status('Restoring: press and hold...');
+      step('press and hold');
       const hld=d.hold&&typeof d.hold==='object'?d.hold:{};
       let chain=Promise.resolve();
       slots.forEach(sl=>{
@@ -9546,37 +9636,57 @@ function presetText(sel,layout){
       });
       return chain;
     }).then(()=>{
-      status('Restoring: button icons...');
-      // The same replace rule as the styles below: what the device holds is
-      // cleared, then the file's are written. A file from before icons existed
-      // carries none, and restoring it leaves none — which is what Replace means.
-      const icons=d.icons&&typeof d.icons==='object'&&!Array.isArray(d.icons)?d.icons:{};
+      step('button icons');
+      // The device ends up with the file's icons and no others. A file from before
+      // icons existed carries none, and restoring it leaves none — which is what
+      // Replace means. Those the file lacks go, which makes room, and the rest are
+      // written over the old ones, so one the file has is never missing meanwhile.
+      const icons=d.icons&&typeof d.icons==='object'&&!Array.isArray(d.icons)?d.icons:{},good={};
+      Object.keys(icons).forEach(n=>{
+        if(!RMT_ICON_NAME.test(n)||iconBad(icons[n]))notes.push('icon "'+n+'" was not valid and was skipped');
+        else good[n]=icons[n];
+      });
       return fetch('api/ble_keyboard/icons').then(r=>r.json()).then(l=>{
         let chain=Promise.resolve();
         (l.items||[]).forEach(it=>{
-          chain=chain.then(()=>post('icon_delete',{name:it.name})).then(()=>setIcon(it.name,null));
+          if(!Object.prototype.hasOwnProperty.call(good,it.name))
+            chain=chain.then(()=>post('icon_delete',{name:it.name})).then(()=>setIcon(it.name,null));
         });
-        Object.keys(icons).forEach(n=>{
-          if(!RMT_ICON_NAME.test(n)||iconBad(icons[n])){notes.push('icon "'+n+'" was not valid and was skipped');return}
-          chain=chain.then(()=>uploadIcon(n,icons[n]));
-        });
-        return chain;
+        return chain.then(()=>uploadCarriedIcons({icons:good}));
       });
     })/*feature:ir*/.then(()=>{
-      status('Restoring: IR codes...');
+      step('IR codes');
       return irRestore(d,notes);
     })/*/feature:ir*/.then(()=>{
-      status('Restoring: remote styles...');
+      step('remote styles');
       // Custom styles first, then the per-host assignments that point at them.
-      // Every storage slot is cleared first so one the file doesn't mention
-      // can't survive under a host that now expects something else.
-      const tpls=Array.isArray(d.remote_templates)?d.remote_templates:[];
-      let chain=Promise.resolve();
-      for(let i=0;i<RMT_CUSTOM_MAX;i++)chain=chain.then(()=>post('remote_tpl_delete',{index:i}));
-      tpls.forEach(t=>{
-        if(!t||typeof t.index!=='number'||typeof t.tpl!=='string')return;
-        chain=chain.then(()=>uploadTpl(t.index,t.tpl));
+      // Each goes over the one with its id, where the device has one, and the rest
+      // into the places left. The places the file has no use for are cleared only
+      // after that, so none it doesn't mention survives, and one it has is there
+      // the whole time, as it was or as the file has it. When the device's list
+      // can't be read they go where the file had them.
+      const tpls=(Array.isArray(d.remote_templates)?d.remote_templates:[])
+        .filter(t=>t&&typeof t.index==='number'&&typeof t.tpl==='string');
+      const idOf=t=>{try{return JSON.parse(t.tpl).id}catch(e){}};
+      return loadCustomTpls().catch(()=>{}).then(()=>{
+        const place=Array(RMT_CUSTOM_MAX).fill(null);
+        let out=0;
+        tpls.filter(t=>{
+          const was=RMT_CUSTOM.find(c=>c.id===idOf(t)&&place[c.index]===null);
+          if(was)place[was.index]=t;
+          return !was;
+        }).forEach(t=>{
+          const i=place[t.index]===null?t.index:place.indexOf(null);
+          if(i<0)out++;else place[i]=t;
+        });
+        if(out)notes.push(out+' style(s) left out, as this keyboard holds only '+RMT_CUSTOM_MAX);
+        let chain=Promise.resolve();
+        place.forEach((t,i)=>{if(t)chain=chain.then(()=>uploadTpl(i,t.tpl))});
+        place.forEach((t,i)=>{if(!t)chain=chain.then(()=>post('remote_tpl_delete',{index:i}))});
+        return chain;
       });
+    }).then(()=>{
+      let chain=Promise.resolve();
       // Every slot, including ones the file omits, so Replace really does put
       // an unmentioned host back on the full remote.
       const sty=d.remote_styles&&typeof d.remote_styles==='object'?d.remote_styles:{};
@@ -9615,7 +9725,7 @@ function presetText(sel,layout){
       });
       return chain;
     }).then(()=>{
-      status('Restoring: calibration...');
+      step('calibration');
       let chain=Promise.resolve();
       Object.keys(scales).filter(sl=>slots.includes(+sl)).forEach(sl=>{
         const v=scales[sl]||{};
@@ -9625,7 +9735,7 @@ function presetText(sel,layout){
       return chain;
     }).then(()=>{
       if(!doHosts)return;
-      status('Restoring: host slots...');
+      step('host slots');
       let chain=Promise.resolve();
       hosts.forEach(h=>{
         if(!h||!slots.includes(h.slot)||!h.addr)return;
@@ -9641,6 +9751,7 @@ function presetText(sel,layout){
       }
       let msg='Restore complete.';
       if(notes.length)msg+=' Note: '+notes.join(', ')+'.';
+      running(false);
       status(msg);
       if(uiRestored){
         alert(msg+'\n\nReloading to apply the interface preferences.');
@@ -9655,7 +9766,10 @@ function presetText(sel,layout){
           if(tplPanel&&tplPanel.classList.contains('open'))loadTpl();
         });
       }
-    }).catch(e=>status('Restore stopped at "'+e.message+'" — the device is partly restored.',true));
+    }).catch(e=>{
+      running(false);
+      status('Restore stopped at "'+e.message+'" — the device is partly restored.',true);
+    });
   }
 })();
 
@@ -11720,7 +11834,7 @@ if(!POPOUT)addMouseRoot(document.getElementById('mouse-card'));
       // happened on every host switch to a custom style too. Wait instead. Once
       // the styles have actually been read, an unknown id really is one that was
       // deleted, and the default is the right answer.
-      if(id&&id!=='default'&&!RMT_CUSTOM_LOADED)return;
+      if(id&&id!=='default'&&!stylesKnown())return;
       t=tplById('default');
     }
     const k=tplKey(t);
