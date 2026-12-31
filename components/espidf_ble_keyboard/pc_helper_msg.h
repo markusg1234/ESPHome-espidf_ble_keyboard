@@ -24,6 +24,8 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "goto_route.h"
+
 namespace esphome {
 namespace espidf_ble_keyboard {
 
@@ -32,10 +34,7 @@ static const size_t PC_HELPER_APP_LEN = 32;
 static const size_t PC_HELPER_DID_LEN = 15;
 static const size_t PC_HELPER_WHAT_LEN = 48;
 
-struct PcHelperMonitor {
-  int16_t x, y, w, h;  // Windows virtual-desktop pixels, the primary's top-left at 0,0
-  bool primary;
-};
+using PcHelperMonitor = GotoScreen;  // goto_route.h finds a goto's way across them
 
 struct PcHelperMsg {
   uint8_t slot{0};
@@ -322,17 +321,9 @@ inline void pc_helper_press_text(char *out, size_t size, const char *did, const 
     snprintf(out, size, "%s%s%s", did, sep, what);
 }
 
-// ── A goto's route ──
-// With the cursor's real place known, a goto goes straight there rather than by
-// the desktop's corner. Windows stops a pointer at a monitor's edge with no
-// monitor beyond it, so every report of the way must land on a monitor.
-
-inline bool pc_helper_on_screen(const PcHelperMonitor *mon, uint8_t n, int32_t x, int32_t y) {
-  for (uint8_t i = 0; i < n; i++) {
-    if (x >= mon[i].x && x < mon[i].x + mon[i].w && y >= mon[i].y && y < mon[i].y + mon[i].h) return true;
-  }
-  return false;
-}
+// ── A goto's runs ──
+// The helper says where each one took the cursor, so the next sets out from there
+// (goto_route.h finds the way) at the pace the last one showed.
 
 // Reports a straight run of `cx`, `cy` mouse counts takes, at most 127 a report.
 inline int32_t pc_helper_run_steps(int32_t cx, int32_t cy) {
@@ -348,48 +339,159 @@ inline int32_t pc_helper_run_at(int32_t c, int32_t steps, int32_t i) {
   return (int32_t) (a < 0 ? -r : r);
 }
 
-inline int32_t pc_helper_round(float f) { return (int32_t) (f < 0 ? f - 0.5f : f + 0.5f); }
+// How many mouse counts a pixel takes on this PC: 1 at Windows' middle pointer speed,
+// 0.3 to 32 at the others. With "Enhance pointer precision" on, a count is worth more
+// the more of them a report holds, so what shorter runs came to is kept by itself.
+struct PcHelperPace {
+  static const int32_t LONG_RUN = 64;  // counts: from here on, reports are full enough to be worth the same
+  float far[2];       // counts a pixel along X and Y in a long run: the host's goto scale at first
+  int32_t over[2]{};  // how many pixels that was measured over, 0 until it is
+  struct Short {
+    int16_t n, px;    // so many counts took the cursor so many pixels; n 0 until measured
+  } near[2]{};        // under 16 counts, and under LONG_RUN; under 4 it is mostly rounding
 
-// Whether every report of a run of (cx, cy) counts from pixel (x, y) lands on a
-// monitor, its counts turned back into pixels with the goto scale (sx, sy).
-inline bool pc_helper_run_ok(const PcHelperMonitor *mon, uint8_t n, int32_t x, int32_t y, int32_t cx, int32_t cy,
-                             float sx, float sy) {
-  const int32_t steps = pc_helper_run_steps(cx, cy);
-  for (int32_t i = 1; i <= steps; i++) {
-    const int32_t px = x + pc_helper_round((float) pc_helper_run_at(cx, steps, i) / sx);
-    const int32_t py = y + pc_helper_round((float) pc_helper_run_at(cy, steps, i) / sy);
-    if (!pc_helper_on_screen(mon, n, px, py)) return false;
+  PcHelperPace(float x, float y) : far{x, y} {}
+
+  static float within(float k) { return k < 0.05f ? 0.05f : (k > 40.0f ? 40.0f : k); }
+
+  // Whether a count is worth the same in a short run as in a long one, as far as is known.
+  bool steady() const {
+    for (const Short &m : near) {
+      const float out = (float) m.n / far[0] - (float) m.px, some = 2 + 0.1f * (float) m.px;
+      if (m.n != 0 && (out > some || out < -some)) return false;
+    }
+    return true;
   }
-  return true;
-}
 
-struct PcHelperRun {
-  int32_t cx, cy;  // mouse counts
+  // The counts for `px` pixels at `by` a pixel, where the monitor ends `room` past them. A
+  // cursor that goes over an edge is held there or put on another monitor, so where the
+  // pace is only roughly known, a run toward one stops well short of it.
+  int32_t whole(int32_t px, int32_t room, float by, bool is_long) const {
+    const float want = (float) px * by, over = steady() ? 1.0f : (is_long ? 1.07f : 1.2f);
+    const float most = (float) (px + room) * by / over + 0.1f;
+    return (int32_t) (most < want + 0.5f ? most : want + 0.5f);
+  }
+
+  // The counts for a run of `e` pixels. 0 along an axis where a count would bring it no
+  // nearer, unless it is on `another` monitor, where being a pixel off is not near.
+  void counts(const int32_t e[2], const int32_t room[2], bool another, int32_t n[2]) const {
+    const int32_t most = goto_max(goto_abs(e[0]), goto_abs(e[1]));
+    float by[2] = {far[0], far[1]};
+    const float k = goto_abs(e[0]) > goto_abs(e[1]) ? by[0] : by[1];
+    const bool is_long = (float) most * k >= LONG_RUN;
+    if (most > 0 && !is_long) {
+      // Read off between the nearest shorter runs that took it less far and further.
+      float n0 = 0, px0 = 0, n1 = LONG_RUN, px1 = LONG_RUN / k;
+      for (const Short &m : near) {
+        if (m.n == 0) continue;
+        if (m.px <= most && m.px >= px0) {
+          n0 = m.n;
+          px0 = m.px;
+        } else if (m.px > most && m.px < px1) {
+          n1 = m.n;
+          px1 = m.px;
+        }
+      }
+      by[0] = by[1] = (n0 + ((float) most - px0) * (n1 - n0) / (px1 - px0)) / (float) most;
+    }
+    for (int a = 0; a < 2; a++) {
+      const int32_t px = goto_abs(e[a]);
+      int32_t c = whole(px, room[a], by[a], is_long);
+      if (c == 1 && by[a] * (float) (2 * px - 1) < 1) c = 0;  // as far past as it is short of it
+      if (c == 0 && px > 0 && another) c = 1;
+      n[a] = e[a] < 0 ? -c : c;
+    }
+  }
+
+  // What changes a PC's pointer speed changes it along both axes, so one that hasn't
+  // been measured follows the other.
+  void set(int axis, float k, int32_t px) {
+    const int other = 1 - axis;
+    if (over[other] == 0) far[other] = within(far[other] * k / far[axis]);
+    far[axis] = k;
+    over[axis] = px;
+  }
+
+  // A run of `n` counts along an axis took the cursor `px` pixels, both above 0. `cut`
+  // when it ended at an edge, so they would have taken it further. No single run makes the
+  // pointer more than four times as fast: an edge may have put it on another monitor.
+  void took(int axis, int32_t n, int32_t px, bool cut) {
+    if (px > 20 * n) return;  // no pointer speed does that
+    const float was = far[axis], r = (float) n / (float) px;
+    const float k = within(r < was / 4 ? was / 4 : r);
+    if (n >= LONG_RUN && !cut) {
+      // As far as it should, or measured better by a longer run that agrees: no news.
+      const float out = (float) n / was - (float) px;
+      if ((out > -2 && out < 2) || (px < over[axis] && k > was * 0.95f && k < was * 1.05f)) return;
+      set(axis, k, px);
+      return;
+    }
+    if (n < 4) return;
+    if (n < LONG_RUN) {
+      Short &m = near[n >= 16];
+      if (!cut || (m.n != 0 && m.px * n < px * m.n)) m = {(int16_t) n, (int16_t) goto_min(px, 32767)};
+    }
+    // A longer run never takes more counts a pixel than a shorter one. The cursor may
+    // have been part of a pixel along already, which matters over a few of them.
+    if (!cut && px < 2) return;
+    const float most = cut ? k : within((float) n / (float) (px - 1));
+    if (was > most) set(axis, most, 0);
+  }
+
+  // A run of `n` counts that moved the cursor nowhere, with no edge in its way: twice as
+  // many may move it a pixel. A long one is more than any pointer speed needs for that, so
+  // something holds the cursor, such as a game that keeps it in its window.
+  void took_none(int32_t n) {
+    if (n >= 4 && n < LONG_RUN) near[n >= 16] = {(int16_t) (2 * n), 1};
+  }
 };
 
-// The way from pixel (x0, y0) to (x1, y1): one straight run, else X then Y, else Y
-// then X, the first whose every report lands on a monitor. Returns how many runs
-// `out` holds; 0 when none does, or either end is off the monitors.
-inline uint8_t pc_helper_route(const PcHelperMonitor *mon, uint8_t n, int32_t x0, int32_t y0, int32_t x1, int32_t y1,
-                               float sx, float sy, PcHelperRun out[2]) {
-  if (n == 0 || sx <= 0 || sy <= 0 || !pc_helper_on_screen(mon, n, x0, y0) || !pc_helper_on_screen(mon, n, x1, y1))
-    return 0;
-  const int32_t cx = pc_helper_round((float) (x1 - x0) * sx), cy = pc_helper_round((float) (y1 - y0) * sy);
-  if (pc_helper_run_ok(mon, n, x0, y0, cx, cy, sx, sy)) {
-    out[0] = {cx, cy};
-    return 1;
+// One run: where it began, and the counts it sent. 0 along an axis it went both ways on,
+// where what it sent says nothing of how far it went; `all` has those too.
+struct PcHelperRun {
+  int32_t from[2];
+  int32_t sent[2];
+  int32_t all;
+};
+
+// What a run that left the cursor at (x, y) says of the pace. True when it went less than
+// half as far as it should have, with no edge in its way: the pointer is a good deal slower
+// than thought, or something holds the cursor.
+inline bool pc_helper_measure(const PcHelperMonitor *mon, uint8_t count, const PcHelperRun &run, int32_t x, int32_t y,
+                              PcHelperPace &pace) {
+  const int at = goto_screen_at(mon, count, x, y);
+  const int32_t now[2] = {x, y};
+  int32_t n[2], px[2];
+  bool cut[2];
+  for (int a = 0; a < 2; a++) {
+    const bool back = run.sent[a] < 0;
+    n[a] = back ? -run.sent[a] : run.sent[a];
+    px[a] = back ? run.from[a] - now[a] : now[a] - run.from[a];
+    cut[a] = false;
+    if (n[a] == 0 || at < 0) continue;
+    // Held by its monitor's edge. The nudge that ends a run can leave it a few pixels off.
+    const int32_t lo = a ? mon[at].y : mon[at].x, len = a ? mon[at].h : mon[at].w;
+    cut[a] = back ? now[a] < lo + 4 : now[a] >= lo + len - 4;
   }
-  if (pc_helper_run_ok(mon, n, x0, y0, cx, 0, sx, sy) && pc_helper_run_ok(mon, n, x1, y0, 0, cy, sx, sy)) {
-    out[0] = {cx, 0};
-    out[1] = {0, cy};
-    return 2;
+  // The longer axis first. The other is worth a look only over a long run: a few counts
+  // beside many are worth what the many are.
+  const int first = n[1] > n[0] ? 1 : 0;
+  const bool held = n[first] >= PcHelperPace::LONG_RUN && !cut[first] &&
+                    (float) px[first] * pace.far[first] < 0.4f * (float) n[first];
+  if (x == run.from[0] && y == run.from[1]) {
+    if (n[first] != 0 && !cut[0] && !cut[1]) pace.took_none(n[first]);
+    return held;
   }
-  if (pc_helper_run_ok(mon, n, x0, y0, 0, cy, sx, sy) && pc_helper_run_ok(mon, n, x0, y1, cx, 0, sx, sy)) {
-    out[0] = {0, cy};
-    out[1] = {cx, 0};
-    return 2;
+  // Back along an axis: not by what was sent.
+  if ((n[0] != 0 && px[0] < -4) || (n[1] != 0 && px[1] < -4)) return false;
+  for (int i = 0; i < 2; i++) {
+    const int a = i ? 1 - first : first;
+    if (px[a] > 0 && !cut[a] && (i == 0 ? n[a] != 0 : n[a] >= PcHelperPace::LONG_RUN)) pace.took(a, n[a], px[a], false);
   }
-  return 0;
+  for (int a = 0; a < 2; a++) {
+    if (px[a] > 0 && cut[a] && (a == first || n[a] >= PcHelperPace::LONG_RUN)) pace.took(a, n[a], px[a], true);
+  }
+  return held;
 }
 
 }  // namespace espidf_ble_keyboard

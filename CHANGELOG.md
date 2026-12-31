@@ -10,6 +10,19 @@ web control page shows the matching version badge.
 - **A host on the USB port.** On an ESP32-S3, one host slot can be the chip's USB port, plugged
   into a computer: a keyboard with media keys, a mouse, or both, over the cable. It works in a BIOS
   screen, wakes a sleeping computer and switches like any other host. Not yet tested on hardware.
+- **Turn a TV on over Bluetooth.** A `wake:<name>` step sends the packet a TV waits for in standby,
+  as its own remote does. `wake:listen` logs what that remote sends, to find the packet. Neither is in
+  the firmware unless it is in the YAML. Not yet tried on a TV.
+- **Learn a TV remote's buttons.** `remote:learn` pairs the keyboard with a TV's Bluetooth remote for a
+  moment and logs each button as the step that sends the same. A connected host stays connected. Only
+  in the firmware with `remote_learn:` in the YAML.
+- **A TV remote's own codes.** Some remotes, such as a Samsung of 2016, send codes only their TV knows, an
+  app's own button included. With `remote_codes:` on the TV's host, as `remote:learn` logs it, `remote:<bytes>`
+  presses them over the connection the keyboard already has. The absolute mouse doesn't work on that
+  host. Not yet seen to work on a TV.
+- **Show up as a TV's own remote.** For a TV that ignores those codes from anything else:
+  `remote_identity:` on its host, as `remote:learn` logs it, gives the keyboard that remote's name, maker
+  and advert there. The other hosts see no change. The TV has to be paired again. Not yet tried on a TV.
 - **Home Assistant buttons by name**: `ha_action:button.<name>` presses that button, as
   `ha_action:script.<name>` runs a script, instead of failing in Home Assistant.
 
@@ -82,6 +95,12 @@ web control page shows the matching version badge.
 - **The Host Actions card could miss a host change**, and stayed on a host visited by a group if Remote
   Style was opened during the visit.
 - **Forget host could leave the pairing behind**, so a forgotten phone came back by itself.
+- **`mouse_goto` on monitors that aren't in one straight row** could stop in the primary's corner or at
+  an edge, as with a small primary under a row of bigger ones. It now finds its way over the monitors
+  in the YAML, or the ones the PC Helper sees, and crosses only where they meet.
+- **`mouse_goto` with the PC Helper** never learned a pointer more than twice as fast or slow as it
+  expected, or one with Enhance pointer precision on, and stopped wide of the target. Now it gets
+  there at any pointer speed, and is quicker once the first moves have shown it that speed.
 - **A host with no `mouse_goto` calibration** used the one of the host before it after a switch.
 - **Restoring a backup from a keyboard with more host slots** stopped part-way. The slots this
   keyboard lacks are now left out and named, and everything else goes in.

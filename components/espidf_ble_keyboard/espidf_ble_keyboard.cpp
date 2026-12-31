@@ -23,6 +23,9 @@
 #include <cstdlib>
 #include <span>
 #include <vector>
+#ifdef USE_BLE_KB_GOTO_ROUTE
+#include "goto_route.h"
+#endif
 
 namespace esphome {
 namespace espidf_ble_keyboard {
@@ -423,8 +426,108 @@ static void apply_security_params(bool use_static_passkey) {
     esp_ble_gap_set_security_param(ESP_BLE_SM_SET_RSP_KEY, &rsp_key, sizeof(uint8_t));
 }
 
+#ifdef USE_BLE_KB_WAKE
+// Advertising is set up from several tasks, and what to set up changes as a wake packet
+// begins and ends. Two at once, or one begun before such a change, can leave the radio
+// with some of each: the packet's bytes from the wrong address, or still going out when
+// its time is up. One asked for just before a host connects can come on after it, and
+// then nothing ends it. All three are noticed, and loop() sets it up again (wake_poll_).
+static std::atomic<uint32_t> s_adv_again_ms{0};  // when one was last noticed; 0 = all is well
+static std::atomic<uint32_t> s_wake_changes{0};
+static std::atomic<uint8_t> s_adv_setups{0};
+static void adv_again() { s_adv_again_ms = millis() | 1; }
+struct AdvSetup {
+    const uint32_t changes{s_wake_changes.load()};
+    AdvSetup() {
+        if (s_adv_setups.fetch_add(1) != 0) adv_again();
+    }
+    ~AdvSetup() {
+        s_adv_setups.fetch_sub(1);
+        if (s_wake_changes.load() != changes) adv_again();
+    }
+};
+
+// The address to send from. Null only ends a presence scan, for the listener's own. The
+// stack takes no address during a scan either: see do_start_advertising().
+static void wake_address(uint8_t *from) {
+#ifdef USE_BLE_KB_PRESENCE
+    const bool locked = s_scan_lock != nullptr && xSemaphoreTake(s_scan_lock, pdMS_TO_TICKS(50)) == pdTRUE;
+    if (s_scan_on.exchange(false)) esp_ble_gap_stop_scanning();
+    if (from != nullptr) s_rand_addr_set = true;
+#endif
+    if (from != nullptr) esp_ble_gap_set_rand_addr(from);
+#ifdef USE_BLE_KB_PRESENCE
+    if (locked) xSemaphoreGive(s_scan_lock);
+#endif
+}
+
+// Whether a wake packet or the listener has the radio (wake_packets.cpp). A packet is
+// set up here in place of the usual advertising, and starts as that does, once the
+// stack has taken its data. While it listens the keyboard stays quiet.
+static bool wake_has_radio() {
+    if (s_instance == nullptr) return false;
+    WakeAdvert w;
+    const WakeRadio radio = s_instance->wake_advert_(w);
+    if (radio == WakeRadio::OFF) {
+        adv_params.adv_int_min = 0x20;  // as at the top of this file
+        adv_params.adv_int_max = 0x40;
+        return false;
+    }
+    // A call to one host that this cuts short is made again afterwards, unless the
+    // packet lets that host connect already.
+    if (w.connectable) s_directed_adv_pending = false;
+    else if (s_directed_adv_active && !s_instance->is_connected()) s_directed_adv_pending = true;
+    s_directed_adv_active = false;
+    // The packet itself may be on the air already, when it is a host leaving or a host
+    // switch that starts advertising, and the stack takes no address then.
+    esp_ble_gap_stop_advertising();
+    wake_address(radio == WakeRadio::SENDING && !w.from_public ? w.from : nullptr);
+    if (radio == WakeRadio::LISTENING) return true;
+    adv_params.own_addr_type = w.from_public ? BLE_ADDR_TYPE_PUBLIC : BLE_ADDR_TYPE_RANDOM;
+    adv_params.adv_type = w.connectable ? ADV_TYPE_IND : ADV_TYPE_NONCONN_IND;
+    memset(adv_params.peer_addr, 0, sizeof(esp_bd_addr_t));
+    adv_params.adv_int_min = w.interval;
+    adv_params.adv_int_max = std::min<uint16_t>(w.interval + 0x10, 0x4000);
+    s_adv_data_set = false;
+    s_scan_rsp_data_set = false;
+    if (esp_ble_gap_config_adv_data_raw(w.data, w.len) != ESP_OK ||
+        esp_ble_gap_config_scan_rsp_data_raw(nullptr, 0) != ESP_OK)
+        ESP_LOGE(TAG, "GAP: Failed to config the wake packet");
+    return true;
+}
+
+#endif
+#ifdef USE_BLE_KB_REMOTE_CODES
+static void describe_reports();
+#endif
+#ifdef USE_BLE_KB_REMOTE_IDENTITY
+// A slot with remote_identity: calls the way that remote does and answers a scan with its
+// name. False for the others, which call as they always do.
+static bool call_as_remote() {
+    const RemoteIdentity *who = s_instance == nullptr ? nullptr : s_instance->remote_identity_of(s_instance->active_host_slot());
+    if (who == nullptr) return false;
+    uint8_t name[ESP_BLE_SCAN_RSP_DATA_LEN_MAX];
+    const size_t len = strnlen(who->name, sizeof(name) - 2);
+    name[0] = (uint8_t) (len + 1);
+    name[1] = 0x09;  // Complete Local Name
+    memcpy(name + 2, who->name, len);
+    const bool own = who->len == 0;
+    if (esp_ble_gap_config_adv_data_raw(own ? raw_adv_data : const_cast<uint8_t *>(who->advert), own ? sizeof(raw_adv_data) : who->len) != ESP_OK ||
+        esp_ble_gap_config_scan_rsp_data_raw(name, len + 2) != ESP_OK)
+        ESP_LOGE(TAG, "GAP: Failed to config the remote's advert");
+    return true;
+}
+
+#endif
 static void do_start_advertising() {
     s_adv_attempt_ms = millis();
+#ifdef USE_BLE_KB_REMOTE_CODES
+    describe_reports();  // before the active host can connect
+#endif
+#ifdef USE_BLE_KB_WAKE
+    const AdvSetup setup;
+    if (wake_has_radio()) return;
+#endif
     // A slot can be marked as never advertising — a remote page whose keys drive
     // Home Assistant rather than a connected host. Gated here rather than at each
     // caller: advertising starts from four places (services up at boot, after a
@@ -512,6 +615,9 @@ static void do_start_advertising() {
 
     s_adv_data_set = false;
     s_scan_rsp_data_set = false;
+#ifdef USE_BLE_KB_REMOTE_IDENTITY
+    if (call_as_remote()) return;  // begins once the stack has taken both, as below
+#endif
     esp_err_t adv_ret = esp_ble_gap_config_adv_data_raw(raw_adv_data, sizeof(raw_adv_data));
     std::string dev_name = (s_instance != nullptr) ? s_instance->device_name() : "ESP32 BLE KB";
     std::vector<uint8_t> scan_rsp;
@@ -535,6 +641,12 @@ static void do_start_advertising() {
 
 // ── GAP Event Handler ────────────────────────────────────────────────────────
 static void gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) {
+#ifdef USE_BLE_KB_WAKE_LISTEN
+    if (s_instance != nullptr && s_instance->wake_heard_(event, param)) return;
+#endif
+#ifdef USE_BLE_KB_REMOTE_LEARN
+    if (s_instance != nullptr && s_instance->learn_gap_(event, param)) return;
+#endif
     switch (event) {
         case ESP_GAP_BLE_ADV_DATA_SET_COMPLETE_EVT:
         case ESP_GAP_BLE_ADV_DATA_RAW_SET_COMPLETE_EVT:
@@ -555,10 +667,20 @@ static void gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param
                 s_adv_running = false;
                 ESP_LOGE(TAG, "GAP: Advertising start failed (%d)", param->adv_start_cmpl.status);
             }
+#ifdef USE_BLE_KB_WAKE
+            if (s_adv_running.load() && s_instance != nullptr && s_instance->wake_stray_advert_()) adv_again();
+#endif
             break;
         case ESP_GAP_BLE_ADV_STOP_COMPLETE_EVT:
             s_adv_running = false;
             break;
+#ifdef USE_BLE_KB_WAKE
+        case ESP_GAP_BLE_SET_STATIC_RAND_ADDR_EVT:
+            // The stack takes no address while an advert is on, and one asked for
+            // earlier can begin just before it.
+            if (param->set_rand_addr_cmpl.status != ESP_BT_STATUS_SUCCESS) adv_again();
+            break;
+#endif
         case ESP_GAP_BLE_SEC_REQ_EVT:
             esp_ble_gap_security_rsp(param->ble_security.ble_req.bd_addr, true);
             break;
@@ -900,6 +1022,52 @@ static const esp_gatts_attr_db_t hid_attr_db[HID_IDX_NB] = {
     [IDX_CHAR_ABS_MOUSE_REF] = {{ESP_GATT_AUTO_RSP}, {ESP_UUID_LEN_16, (uint8_t *)&UUID_RPT_REF_DESCR, PERM_R_ENC, sizeof(abs_mouse_ref_val), sizeof(abs_mouse_ref_val), abs_mouse_ref_val}},
 };
 
+#ifdef USE_BLE_KB_REMOTE_IDENTITY
+// Who the active host reads that this is: its TV's own remote for one with remote_identity:,
+// or as ever this keyboard, whose stack gives its kind of device as 0.
+static esp_err_t describe_maker(uint8_t slot) {
+    const RemoteIdentity *who = s_instance->remote_identity_of(slot);
+    esp_err_t err = esp_ble_gap_set_device_name(who == nullptr ? s_instance->device_name().c_str() : who->name);
+    if (err == ESP_OK)
+        err = esp_ble_gap_config_local_icon(who == nullptr ? 0 : s_instance->get_host_slot_config(slot).appearance);
+    if (err == ESP_OK)
+        err = esp_ble_gatts_set_attr_value(dis_handle_table[DIS_IDX_PNP_VAL], sizeof(pnp_id_val),
+                                           who == nullptr || who->ids[0] == 0 ? pnp_id_val : who->ids);
+    return err;
+}
+
+#endif
+#ifdef USE_BLE_KB_REMOTE_CODES
+// Which reports the active host gets to read of. One with remote_codes: has the report of
+// its TV's own remote where the others have the absolute mouse, the last part of
+// hid_report_map: the same characteristic with another number, so that nothing is moved or
+// added for a host that keeps an older copy of the rest.
+static void describe_reports() {
+    if (s_instance == nullptr || hid_handle_table[IDX_SVC] == 0) return;  // not up yet, and asked again once it is
+    uint8_t slot;
+    do {
+        slot = s_instance->active_host_slot();
+        const RemoteCodes *codes = s_instance->remote_codes_of(slot);
+        uint8_t reference[2] = {codes == nullptr ? abs_mouse_ref_val[0] : codes->id, abs_mouse_ref_val[1]};
+        esp_err_t err;
+        if (codes == nullptr) {
+            err = esp_ble_gatts_set_attr_value(hid_handle_table[IDX_CHAR_REPORT_MAP_VAL], sizeof(hid_report_map), hid_report_map);
+        } else {
+            std::vector<uint8_t> map(hid_report_map, hid_report_map + sizeof(hid_report_map) - REMOTE_CODES_LEN);
+            map.insert(map.end(), codes->description, codes->description + codes->len);
+            err = esp_ble_gatts_set_attr_value(hid_handle_table[IDX_CHAR_REPORT_MAP_VAL], map.size(), map.data());
+        }
+        if (err == ESP_OK)
+            err = esp_ble_gatts_set_attr_value(hid_handle_table[IDX_CHAR_ABS_MOUSE_REF], sizeof(reference), reference);
+#ifdef USE_BLE_KB_REMOTE_IDENTITY
+        if (err == ESP_OK) err = describe_maker(slot);
+#endif
+        if (err != ESP_OK) ESP_LOGE(TAG, "GATTS: Slot %u's reports weren't set: %s", slot, esp_err_to_name(err));
+        // Another task may have switched host and set that one's before these.
+    } while (slot != s_instance->active_host_slot());
+}
+
+#endif
 // Service instance IDs for create_attr_tab
 #define SVC_INST_DIS  0
 #define SVC_INST_BAS  1
@@ -909,6 +1077,9 @@ static uint8_t s_services_started = 0;
 
 // ── GATTS Event Handler ──────────────────────────────────────────────────────
 static void gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_ble_gatts_cb_param_t *param) {
+#ifdef USE_BLE_KB_REMOTE_LEARN
+    if (s_instance != nullptr && s_instance->learn_server_(event, param)) return;
+#endif
     switch (event) {
         case ESP_GATTS_REG_EVT:
             s_gatts_if = gatts_if;
@@ -1130,6 +1301,9 @@ static void gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_
                 abs_mouse_ccc_val = static_cast<uint16_t>(param->write.value[0]) |
                                     (static_cast<uint16_t>(param->write.value[1]) << 8);
                 ESP_LOGI(TAG, "GATTS: Abs mouse CCC=0x%04X (absolute pointer)", abs_mouse_ccc_val);
+#ifdef USE_BLE_KB_REMOTE_CODES
+                if (s_instance) s_instance->remote_codes_wanted_((abs_mouse_ccc_val & 0x0001) != 0);
+#endif
             }
             if (param->write.handle == bas_handle_table[BAS_IDX_BAT_CCC] && param->write.len >= 2) {
                 battery_ccc_val = static_cast<uint16_t>(param->write.value[0]) |
@@ -1147,6 +1321,16 @@ static void gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_
                 if (s_instance) s_instance->queue_led_state(param->write.value[0]);
             }
             break;
+#ifdef USE_BLE_KB_REMOTE_CODES
+        case ESP_GATTS_READ_EVT:  // the stack has answered it
+            if (param->read.handle == hid_handle_table[IDX_CHAR_REPORT_MAP_VAL] && param->read.offset == 0 && s_instance)
+                s_instance->remote_codes_read_();
+#ifdef USE_BLE_KB_REMOTE_IDENTITY
+            if ((param->read.handle == dis_handle_table[DIS_IDX_PNP_VAL] || param->read.handle == dis_handle_table[DIS_IDX_MFR_VAL]) && s_instance)
+                s_instance->remote_identity_read_(param->read.handle == dis_handle_table[DIS_IDX_PNP_VAL]);
+#endif
+            break;
+#endif
         default:
             break;
     }
@@ -2578,6 +2762,10 @@ EspidfBleKeyboard::SlotSave EspidfBleKeyboard::set_slot_broadcast(uint8_t slot, 
         esp_ble_gatts_close(s_gatts_if, conn_id_);
     } else {
         esp_ble_gap_stop_advertising();
+#ifdef USE_BLE_KB_WAKE
+        // That was a wake packet's advert, whose time isn't up.
+        if (wake_now_.load() != 0) do_start_advertising();
+#endif
     }
     return SlotSave::OK;
 }
@@ -3810,6 +3998,14 @@ bool EspidfBleKeyboard::get_active_slot_passkey(bool &has_passkey, uint32_t &pas
         secure_connections = cfg.secure_connections;
         return true;
     }
+#ifdef USE_BLE_KB_REMOTE_IDENTITY
+    // A TV asks for no passkey as it pairs with its remote.
+    if (remote_identity_of(active_slot_) != nullptr) {
+        has_passkey = secure_connections = false;
+        passkey = 0;
+        return false;
+    }
+#endif
     // Fall back to global config
     has_passkey = has_passkey_;
     passkey = passkey_;
@@ -3913,6 +4109,9 @@ void EspidfBleKeyboard::setup() {
             ESP_LOGW(TAG, "Classic Bluetooth memory kept: %s", esp_err_to_name(rel));
     }
 #endif
+#endif
+#ifdef USE_BLE_KB_WAKE
+    wake_setup_();
 #endif
     esp_bt_controller_config_t bt_cfg = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
     esp_err_t bt_ret = esp_bt_controller_init(&bt_cfg);
@@ -4124,6 +4323,9 @@ void EspidfBleKeyboard::presence_loop_() {
         tail = (uint8_t) ((tail + 1) % SEEN_RING);
     }
     s_seen_tail.store(tail, std::memory_order_release);
+#ifdef USE_BLE_KB_WAKE
+    if (wake_now_.load() != 0) return;  // a wake packet or the listener has the radio
+#endif
 
     // Tries, never waits, on the lock throughout: this runs on every loop pass,
     // and whoever holds it is the advertising code, which stops any scan itself.
@@ -4341,6 +4543,78 @@ void EspidfBleKeyboard::add_presence_rssi_sensor(uint8_t slot, sensor::Sensor *s
 }
 #endif
 
+#ifdef USE_BLE_KB_WAKE
+// Wake packets and the listener (wake_packets.cpp), the parts that need the
+// advertising state at the top of this file.
+void EspidfBleKeyboard::wake_poll_() {
+    // Asked for before Bluetooth is up: sent once it is.
+    if (s_services_started < 3) return;
+    // Set up again once whatever got in the way is over (AdvSetup).
+    uint32_t again = s_adv_again_ms.load();
+    if (again != 0 && (int32_t) (millis() - again) > 50 && s_adv_again_ms.compare_exchange_strong(again, 0)) {
+        ESP_LOGD(TAG, "ADV: set-ups got in each other's way; doing it again");
+        // A call to one host that this cuts short is made again as well.
+        if (s_directed_adv_active && !is_connected_) s_directed_adv_pending = true;
+        wake_apply_();
+    }
+    // Quiet on purpose while it listens, so not for loop() to restart.
+    if (wake_loop_()) s_adv_attempt_ms = millis();
+    // As loop() does next, for a chain that holds the loop up while it waits for the
+    // host: a call to that host alone is soon over, and nobody is called after it.
+    if (!is_connected_ && s_directed_adv_active && millis() - s_directed_adv_start_ms > 2000) {
+        s_directed_adv_active = false;
+        ESP_LOGW(TAG, "ADV: Directed timed out; going undirected");
+        esp_ble_gap_stop_advertising();
+        do_start_advertising();
+    }
+}
+
+// Whether the active slot's host is connected. One that gets in at the very moment of a
+// switch to another slot keeps the link, and that slot's own is still to be called.
+bool EspidfBleKeyboard::wake_host_in_() const {
+    if (!is_connected_) return false;
+    const int8_t slot = find_slot_for_peer(peer_addr_);
+    return slot < 0 || slot == (int8_t) active_slot_;
+}
+
+// Has the radio follow a change of wake_now_.
+void EspidfBleKeyboard::wake_apply_() {
+    s_wake_changes.fetch_add(1);
+#ifdef USE_BLE_KB_PRESENCE
+    s_scan_stopped_ms = millis();
+#endif
+    esp_ble_gap_stop_advertising();
+    if (!wake_host_in_() || wake_now_.load() != 0) {
+        do_start_advertising();
+        return;
+    }
+    // Over with its host connected, so there is no advertising to go back to, which is
+    // what gives the stack its address again. A host that pairs is told that address,
+    // and its type, as this keyboard's. Setting the scan parameters sets the type and
+    // sends nothing.
+    wake_address(slot_addrs_[active_slot_]);
+    esp_ble_scan_params_t params = {};
+    params.scan_type = BLE_SCAN_TYPE_PASSIVE;
+    params.own_addr_type = BLE_ADDR_TYPE_RANDOM;
+    params.scan_filter_policy = BLE_SCAN_FILTER_ALLOW_ALL;
+    params.scan_interval = 0xA0;
+    params.scan_window = 0x50;
+    params.scan_duplicate = BLE_SCAN_DUPLICATE_ENABLE;
+    esp_ble_gap_set_scan_params(&params);
+}
+
+#endif
+#ifdef USE_BLE_KB_REMOTE_LEARN
+// Nobody can type a passkey into a remote. So it is paired with as a host with none is,
+// and the active slot's passkey comes back afterwards.
+void EspidfBleKeyboard::learn_security_(bool learning) {
+    bool has_passkey, secure_connections;
+    uint32_t passkey;
+    get_active_slot_passkey(has_passkey, passkey, secure_connections);
+    if (has_passkey) apply_security_params(!learning);
+}
+
+#endif
 void EspidfBleKeyboard::loop() {
     if (pending_paired_update_.exchange(false)) {
         set_paired(pending_paired_state_.load());
@@ -4445,6 +4719,9 @@ void EspidfBleKeyboard::loop() {
 #endif
 #ifdef USE_BLE_KB_USB
     usb_loop_();  // the PC on the USB port: plugged in, asleep, or gone
+#endif
+#ifdef USE_BLE_KB_WAKE
+    wake_poll_();
 #endif
 
     if (is_connected_) {
@@ -5909,8 +6186,25 @@ void EspidfBleKeyboard::send_mouse_scroll(int8_t wheel) {
     ESP_LOGV(TAG, "Mouse scroll: wheel=%d", wheel);
 }
 
+#ifdef USE_BLE_KB_REMOTE_CODES
+// The host's TV has its own remote's report in place of the absolute mouse's, and would
+// take a position for a button.
+bool EspidfBleKeyboard::no_abs_mouse_() const {
+    if (remote_codes_of(link_slot_.load()) == nullptr) return false;
+    ESP_LOGW(TAG, "No absolute mouse on this host: its remote_codes: take the place of that");
+    return true;
+}
+
+esp_err_t EspidfBleKeyboard::send_remote_report_(const uint8_t *data, uint8_t len) {
+    return esp_ble_gatts_send_indicate(s_gatts_if, conn_id_, s_abs_mouse_report_handle, len, const_cast<uint8_t *>(data), false);
+}
+
+#endif
 void EspidfBleKeyboard::send_mouse_move_abs(uint16_t x, uint16_t y, uint8_t buttons) {
     if (!is_connected_) return;
+#ifdef USE_BLE_KB_REMOTE_CODES
+    if (no_abs_mouse_()) return;
+#endif
     if (x > 0x7FFF) x = 0x7FFF;
     if (y > 0x7FFF) y = 0x7FFF;
     // Report ID 5 layout: [buttons, X_lo, X_hi, Y_lo, Y_hi]. No zero-release —
@@ -5948,8 +6242,64 @@ void EspidfBleKeyboard::send_mouse_move_abs(uint16_t x, uint16_t y, uint8_t butt
     ESP_LOGD(TAG, "Mouse abs move sent: x=%u y=%u buttons=0x%02X", x, y, buttons);
 }
 
+#ifdef USE_BLE_KB_GOTO_ROUTE
+// send_mouse_goto's runs from the primary's top-left (`mid` pixels down, across, then up
+// or down), for a desktop where they would leave the monitors the YAML lists: Windows
+// stops the cursor at an edge with no monitor beyond it, and what is sent after that
+// starts from there. This way keeps to the monitors, crossing from one to the next in the
+// middle of where they meet. False, with nothing sent, when those runs keep to them too,
+// or when nothing joins the target's monitor to the primary.
+__attribute__((noinline)) bool EspidfBleKeyboard::goto_by_monitors_(int32_t x, int32_t y, int32_t mid) {
+    const std::vector<MonitorRect> *mons = &monitors_;
+#ifdef USE_BLE_KB_HOST_MONITORS
+    const HostScreen *own = active_host_screen();
+    if (own != nullptr) mons = &own->mons;
+#endif
+    // Counted from the primary, as Windows does; the YAML counts from the desktop's corner.
+    const MonitorRect *home = nullptr;
+    for (const auto &m : *mons) {
+        if (m.primary && home == nullptr) home = &m;
+    }
+    if (home == nullptr || mons->size() > GOTO_MAX_SCREENS) return false;
+    GotoScreen s[GOTO_MAX_SCREENS];
+    uint8_t n = 0;
+    for (const auto &m : *mons) {
+        const int32_t left = m.x - home->x, top = m.y - home->y;
+        if (std::abs(left) > 32767 || std::abs(top) > 32767 || m.width > 32767 || m.height > 32767) return false;
+        s[n++] = {(int16_t) left, (int16_t) top, (int16_t) m.width, (int16_t) m.height, m.primary};
+    }
+    if (goto_clear(s, n, {0, 0}, {0, mid}) && goto_clear(s, n, {0, mid}, {x, mid}) && goto_clear(s, n, {x, mid}, {x, y}))
+        return false;
+    GotoPoint way[GOTO_MAX_POINTS];
+    const uint8_t k = goto_way(s, n, {0, 0}, {x, y}, false, way);
+    if (k == 0) return false;
+    ESP_LOGI(TAG, "Mouse goto: over the monitors, in %u runs", (unsigned) k);
+    int32_t at_x = 0, at_y = 0;
+    for (uint8_t i = 0; i < k; i++) {
+        // Counted from the corner, so the roundings don't add up.
+        const int32_t to_x = (int32_t) lroundf((float) way[i].x * goto_scale_x_);
+        const int32_t to_y = (int32_t) lroundf((float) way[i].y * goto_scale_y_);
+        while (at_x != to_x || at_y != to_y) {
+            const int32_t sx = goto_within(to_x - at_x, -127, 127), sy = goto_within(to_y - at_y, -127, 127);
+            send_mouse_report_(held_mouse_buttons_, static_cast<int8_t>(sx), static_cast<int8_t>(sy), 0);
+            at_x += sx;
+            at_y += sy;
+            wait_tx_room_(8);
+        }
+    }
+    // The settle nudge, as below.
+    send_mouse_report_(held_mouse_buttons_, 1, 0, 0);
+    vTaskDelay(pdMS_TO_TICKS(10));
+    send_mouse_report_(held_mouse_buttons_, -1, 0, 0);
+    return true;
+}
+
+#endif
 void EspidfBleKeyboard::send_mouse_goto(int32_t x, int32_t y) {
     if (!is_connected_) return;
+#ifdef USE_BLE_KB_REMOTE_CODES
+    if (no_abs_mouse_()) return;  // its moves are counted from where that one puts the cursor
+#endif
     // Clamp to a sane virtual-desktop range to avoid runaway stepping.
     if (x < -32000) x = -32000; else if (x > 32000) x = 32000;
     if (y < -32000) y = -32000; else if (y > 32000) y = 32000;
@@ -5996,6 +6346,16 @@ void EspidfBleKeyboard::send_mouse_goto(int32_t x, int32_t y) {
     // is left as it was.
     const HostScreen *own_screen = active_host_screen();
     const uint32_t screen_h_ = own_screen != nullptr ? own_screen->h : this->screen_h_;
+#endif
+#ifdef USE_BLE_KB_GOTO_ROUTE
+    // The three runs below need monitors all along the middle of the desktop. Without
+    // them, a way that keeps to the ones there are.
+    if (goto_by_monitors_(x, y, (int32_t) (screen_h_ / 2u))) {
+#ifdef USE_BLE_KB_PC_HELPER
+        pc_helper_finish_goto_(x, y);
+#endif
+        return;
+    }
 #endif
     // Decoupled move that still crosses monitors. The cursor homes to the top-left
     // corner, so a straight X run travels along the top edge and sticks at a
@@ -6320,6 +6680,11 @@ bool EspidfBleKeyboard::wait_host_ready_(uint32_t timeout_ms) {
     while (millis() - start < timeout_ms) {
         vTaskDelay(pdMS_TO_TICKS(50));
         if (on_loop) App.feed_wdt();
+#ifdef USE_BLE_KB_WAKE
+        // The host may only be let in once a wake packet's time is up, and with the
+        // loop waiting here nothing else sees to that.
+        if (xTaskGetCurrentTaskHandle() == loop_task_) wake_poll_();
+#endif
         if (stopping_()) return false;   // stop: reached the chain waiting here
         if (ready()) {
             // A host subscribes to its reports straight after encryption, and
@@ -6382,6 +6747,9 @@ void EspidfBleKeyboard::sleep_ms_(uint32_t ms) {
         const uint32_t slice = ms > 100 ? 100 : ms;
         vTaskDelay(pdMS_TO_TICKS(slice));
         App.feed_wdt();
+#ifdef USE_BLE_KB_WAKE
+        wake_poll_();  // as in wait_host_ready_()
+#endif
         ms -= slice;
     }
 }
@@ -7624,6 +7992,15 @@ void EspidfBleKeyboard::execute_action(const std::string &action) {
     // for the reason ir: gives.
     else if (action.rfind("pc_click:", 0) == 0) {
         run_pc_click_(action.substr(9));
+    }
+    // A TV's wake packet, or the listener for one: here in a build with neither too,
+    // for the reason ir: gives.
+    else if (action.rfind("wake:", 0) == 0) {
+        run_wake_(action.substr(5));
+    }
+    // A button of a TV's own remote, or learning those, likewise.
+    else if (action.rfind("remote:", 0) == 0) {
+        run_remote_(action.substr(7));
     }
     // A step run only when it is due. One step, after the '|' split, so the
     // steps after it in a macro always run.

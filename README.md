@@ -1,6 +1,6 @@
 # ESP32 BLE HID Keyboard & Remote for ESPHome
 
-This is a custom [ESPHome](https://esphome.io) component that turns an ESP32 into a Bluetooth Low Energy (BLE) HID keyboard and mouse that can switch between up to 10 paired hosts. It serves its own web remote and ships Home Assistant dashboard cards. Any key on any host can also fire a Home Assistant action, such as an IR command, so one remote can mix Bluetooth keys and IR on the same page — and a host slot can have Bluetooth turned off entirely to be a pure IR remote, making it a universal remote as well. This component targets **ESP-IDF Bluedroid GATTS** (rather than NimBLE), chosen for the HID behavior and host compatibility validated in this project.
+This is a custom [ESPHome](https://esphome.io) component that turns an ESP32 into a Bluetooth Low Energy (BLE) HID keyboard, mouse and remote that can switch between up to 10 paired hosts. It serves its own web remote and ships Home Assistant dashboard cards. Any key on any host can also fire a Home Assistant action, such as an IR command, so one remote can mix Bluetooth keys and IR on the same page — and a host slot can have Bluetooth turned off entirely to be a pure IR remote, making it a universal remote as well. This component targets **ESP-IDF Bluedroid GATTS** (rather than NimBLE), chosen for the HID behavior and host compatibility validated in this project.
 
 > **AI assistants:** before writing a remote style, a backup file or YAML for this project, read [llms.txt](https://raw.githubusercontent.com/markusg1234/ESPHome-espidf_ble_keyboard/main/llms.txt), which holds every format in one file. People: paste this repository's link, or that file's link, into your AI.
 
@@ -29,6 +29,8 @@ This is a custom [ESPHome](https://esphome.io) component that turns an ESP32 int
 * **Host MAC Sensor:** Expose the Bluetooth address of the connected host, so automations can act on *which* machine is connected. Reports the stable identity address, so it holds even on Android and iOS where the connection address rotates.
 * **Bonded Slot Protection:** A host slot belongs to its host until you forget it. A stranger that pairs while a bonded slot is active is refused and its bond removed, instead of quietly taking the slot over.
 * **IR Codes:** With an IR LED and receiver on the ESP32, learn codes from your remotes on the web page and send them with `ir:<name>` from any key, macro or Host Action. The same hardware can show up in Home Assistant as an infrared emitter and receiver. See [IR codes](#ir-codes).
+* **Turn a TV On over Bluetooth:** Send the wake packet a TV listens for in standby with `wake:<name>`, from any key, macro or Host Action. A listener logs what the TV's own remote sends, to find it. See [Turning a TV on over Bluetooth](#turning-a-tv-on-over-bluetooth).
+* **Learn a TV Remote's Buttons:** Pair a TV's Bluetooth remote with the keyboard for a moment, and the log shows each button as the step that sends the same, down to codes that only its TV knows, such as an app's own button. See [Learning a remote's buttons](#learning-a-remotes-buttons).
 * **PC Helper:** A small tray app for Windows, `docs/pc_helper.bat`, tells the keyboard what Bluetooth can't: where the cursor really is, the monitor layout, the volume and the app in front. `mouse_goto` then lands exactly, and panels, pots and `if:` can use the PC's volume and app. See [PC Helper](#pc-helper).
 * **Host Select and Events:** The hosts as a Home Assistant drop-down that switches on a pick and follows every switch, and YAML triggers for a host connecting, leaving, being switched to, or a stranger being refused. See [`select`](#select-platform-espidf_ble_keyboard) and [Host events](#host-events).
 * **Keyboard LED Feedback:** Expose host-side Num Lock, Caps Lock, and Scroll Lock LED state as ESPHome binary sensors. Updated whenever the host writes a HID output report.
@@ -339,7 +341,7 @@ binary_sensor:
 * **mouse_max_speed** (Optional, float): Web mouse maximum sensitivity cap. Defaults to `4.0`. Range: 0.5–20.0.
 * **scroll_sensitivity** (Optional, float): Web mouse scroll speed multiplier. Defaults to `2.0`. Range: 0.1–10.0.
 * **screen_width** / **screen_height** (Optional, int): The pixel space the host maps the absolute pointer's `0..32767` range onto, used by `mouse_abs_px` and `mouse_abs_mon`. For a single screen, set to its resolution; for a spanned multi-monitor setup, set to the whole **virtual desktop** size. Defaults to `1920` / `1080`. Range: 1–32767. A host can have its own. See [Absolute mouse positioning](#absolute-mouse-positioning).
-* **monitors** (Optional, list): Per-monitor regions (in virtual-desktop pixels) for `mouse_abs_mon:<idx>:<x%>:<y%>`. Each entry has optional `name`, required `x`, `y`, `width`, `height`, and optional `primary` (mark the Windows primary monitor — its top-left is the Windows `0,0` origin that `mouse_goto` homes to, and the web Position Finder needs it to emit correct `mouse_goto` values). A host can have its own. See [Absolute mouse positioning](#absolute-mouse-positioning).
+* **monitors** (Optional, list): Per-monitor regions (in virtual-desktop pixels) for `mouse_abs_mon:<idx>:<x%>:<y%>`. Each entry has optional `name`, required `x`, `y`, `width`, `height`, and optional `primary` (mark the Windows primary monitor — its top-left is the Windows `0,0` origin that `mouse_goto` homes to, and the web Position Finder needs it to emit correct `mouse_goto` values). List them all: `mouse_goto` finds its way from one to the next by them. A host can have its own. See [Absolute mouse positioning](#absolute-mouse-positioning).
 * **mouse_goto_scale** (Optional, float): Calibration multiplier for `mouse_goto`'s relative step, to compensate for the host's pointer-speed / DPI scaling — sets **both** axes. Defaults to `1.0`. If the cursor travels about **twice** as far as intended, set `0.5`; tune until a `mouse_goto` lands on target. (Requires "Enhance pointer precision" **off** — acceleration is non-linear and can't be calibrated out.) Range: 0.05–20.0.
 * **mouse_goto_scale_x** / **mouse_goto_scale_y** (Optional, float): Per-axis override of `mouse_goto_scale`. X and Y often need **different** values (a host can scale the axes differently), so calibrate each independently. Range: 0.05–20.0. Easiest to dial in live via the web Position Finder, which also saves the values per host. See [Absolute mouse positioning](#absolute-mouse-positioning).
 * **custom_text_id** (Optional, ID or list of IDs): Link one or more ESPHome `text` entities for custom text input. Automatically registers a "Send" button in the web UI for each. Use `send_custom_text` or `send_custom_text:N` action to trigger.
@@ -356,6 +358,16 @@ binary_sensor:
   * **key** (Required, string): 16–64 characters, the same as in `pc_helper.bat`: any printable ASCII but spaces and quotes, so a base64 key works. Make one of your own ([how](#pc-helper)), not the API's encryption key. It signs everything the PC Helper sends, so nothing else on the network can feed the keyboard readings.
   * **port** (Optional, int): The UDP port to listen on. Defaults to `6123`.
 * **ir_carrier_frequency** (Optional, frequency): What a learned code is sent at. A receiver hears a code with its carrier already taken off, so it can't tell. Defaults to `38kHz`, which most remotes use; 1–500 kHz.
+* **wake_packets** (Optional, list): Up to 16 [wake packets](#turning-a-tv-on-over-bluetooth) that turn a TV on, sent with `wake:<name>`. Without it, none of its code is in the firmware. Each entry has:
+  * **name** (Required, string): 1–15 of `a-z`, `0-9`, `_`; `listen` is taken.
+  * **packet** (Required, string): Up to 31 bytes in hex, as [the listener](#finding-a-tvs-wake-packet) logs them. In them, `own` stands for the address the packet is sent from, and `own_reversed` for the same with its last byte first.
+  * **slot** (Optional, int): The host slot whose address it is sent from. Defaults to the active host's.
+  * **remote_address** (Optional, MAC address): Send it from this address instead, that of the TV's own remote.
+  * **remote_address_type** (Optional, string): `public` (default) or `random`, as the listener shows it.
+  * **duration** (Optional, time): How long it is sent for, 100 ms to 60 s. Defaults to `8s`.
+  * **interval** (Optional, time): From one advert to the next, 20 ms to 10 s. Defaults to `30ms`. An original ESP32 sends one that nothing can connect to every 100 ms at most.
+* **wake_listen** (Optional, MAC address or bool): Add the `wake:listen` step, which logs what a TV's own remote sends, for [finding a packet](#finding-a-tvs-wake-packet). Give the TV's Bluetooth address, or `true` without it, which misses a remote that calls its TV directly. Take it out once you have the packet. Defaults to `false`.
+* **remote_learn** (Optional, bool or MAC address): Add the `remote:learn` step, which logs [what a TV remote's buttons send](#learning-a-remotes-buttons). `true` takes any remote in pairing mode, a Bluetooth address only that one. Take it out once you have the codes; without it, none of its code is in the firmware. Defaults to `false`.
 * **usb_vbus_pin** (Optional, pin): For the host with `usb:` on a board with its own power: a GPIO that reads VBUS from the USB socket through a divider to 3.3 V, so a pulled cable reads as unplugged rather than as the computer asleep. Not on the ESP32-S31.
 * **keyboard_layout** (Optional, string): Default keyboard layout. One of `us` (default), `uk`, `de`, `be`. Controls how `send_string` maps each character to USB HID keycodes — must match the *host's* keyboard layout. A host can have its own: `layout:` in its `hosts:` entry, or one picked for it on the web page. See [Keyboard layouts](#keyboard-layouts) below.
 * **hosts** (Optional, list): Per-slot settings. Each entry has:
@@ -367,6 +379,8 @@ binary_sensor:
   * **unicode_input** (Optional, string): `fold`, `windows` or `linux` for this host, instead of the top-level one.
   * **layout** (Optional, string): This host's keyboard layout, instead of `keyboard_layout`. One picked for it on the web page wins. See [Setting the layout](#setting-the-layout).
   * **appearance** (Optional): What the slot shows up as to a host scanning for it: `keyboard` (default), `audio`, or any Bluetooth appearance number. `audio` lets a watch whose Bluetooth menu lists only audio devices find the slot; paired, it is still a keyboard, mouse and media keys. Only the slot's advertising changes. See [Pairing with a Galaxy Watch](#pairing-with-a-galaxy-watch).
+  * **remote_codes** (Optional, string): For a TV whose own remote sends [codes only that TV knows](#codes-only-its-tv-knows): the line `remote:learn` logs, for `remote:<bytes>`. The absolute mouse doesn't work on this host.
+  * **remote_identity** (Optional, string): For a TV that ignores those codes from anything but its own remote: the second line `remote:learn` logs, which makes this slot [show up as that remote](#showing-up-as-the-tvs-own-remote). The TV has to be paired again, and pairs without a passkey, so it doesn't go with `passkey` on the same host. An `appearance` there wins over the remote's.
   * **advertise** (Optional, bool): `false` makes the slot [one that never advertises](#a-slot-that-never-advertises). Defaults to `true`. The Host Actions tick and the `advertise:` action override it until set back to this value, or until a reflash changes it.
   * **usb** (Optional): `keyboard`, `mouse` or `all` makes this slot the ESP32-S3's USB port, plugged into the host with a cable. One host at most. See [A slot on the USB port](#a-slot-on-the-usb-port-esp32-s3).
   * **monitors**, **screen_width** / **screen_height** (Optional): This host's own desktop, used instead of the top-level ones while it is the active host. `monitors` takes the same entries, counted from the top-left of the whole desktop, so none is negative. A size left out is where the monitors reach. A host with none of the three uses the top-level ones. See [A different layout on each host](#a-different-layout-on-each-host).
@@ -1798,6 +1812,9 @@ The panel is a deliberate 16 characters wide, so it sits inside the 280px body a
 | `"advertise:N:on"` / `":off"` / `":toggle"` | Turn host slot N's Bluetooth on or off, as the Host Actions tick does; without N, the active host's. Off on the active host disconnects it. See [A Slot That Never Advertises](#a-slot-that-never-advertises). |
 | `"press_button:<object_id>"` | Press another ESPHome button — e.g. `press_button:samsung_43_m70f_wol`. See [Pressing other ESPHome buttons](#pressing-other-esphome-buttons). |
 | `"ir:<name>"` | Send a learned or pasted [IR code](#ir-codes). `ir:<name>:3` sends it three times, 40 ms apart, and `ir:<name>:3:100` sets the gap, 0–1000 ms. |
+| `"wake:<name>"` | Turn a TV on with its [wake packet](#turning-a-tv-on-over-bluetooth). The steps after it run straight away. `wake:listen` logs what a TV's own remote sends. |
+| `"remote:<bytes>"` | Press a button of the TV's own remote by [a code only that TV knows](#codes-only-its-tv-knows), such as `remote:02`. Needs `remote_codes:` in the TV's `hosts:` entry. |
+| `"remote:learn"` | Pair with a TV's Bluetooth remote and log [what each of its buttons sends](#learning-a-remotes-buttons). Over after 60 seconds without a press; `remote:learn:120` makes it 2 minutes. |
 | `"pc_click:<x>:<y>"` | Click at a spot on a PC's screen through its [PC Helper](#clicking-without-moving-the-cursor), sent straight to the window there: the cursor stays put and no host needs to be active. Add `:look` to see which window it would click, a slot to pick the PC, or an app's name to click that app even when it is covered. |
 | `"alternate:<a> \|\| <b> \|\| …"` | Run **one branch** per press, advancing each time. Branches split on `\|\|`; a single `\|` still means "next step", so a branch can be a whole sequence. See [Toggling one button between two actions](#toggling-one-button-between-two-actions). |
 | `"macro:<name>"` | Run a stored [web macro](#web-macros) by name — a live reference, so editing the macro updates everything pointing at it. Macros may call each other (nesting is capped). |
@@ -1811,7 +1828,7 @@ The panel is a deliberate 16 characters wide, so it sits inside the 280px body a
 
 ## Pressing Other ESPHome Buttons
 
-Some things a keyboard simply can't do over BLE. The clearest case is power: a monitor or PC can be told to sleep with a HID consumer code, but once it has switched its Bluetooth off, nothing can wake it over Bluetooth — that needs Wake-on-LAN. Some displays keep Bluetooth on in standby instead and can be woken with a key — see [displays that stay connected](#displays-that-stay-connected-in-standby).
+Some things a keyboard simply can't do over BLE. The clearest case is power: a monitor or PC can be told to sleep with a HID consumer code, but once it has switched its Bluetooth off, nothing can wake it over Bluetooth — that needs Wake-on-LAN. Some displays keep Bluetooth on in standby instead and can be woken with a key — see [displays that stay connected](#displays-that-stay-connected-in-standby) — and some TVs listen for a [wake packet](#turning-a-tv-on-over-bluetooth).
 
 So every non-internal `button:` in your config is listed on the web control page automatically, next to the component's own buttons. **No configuration is needed** — define the button as usual and it appears:
 
@@ -2099,11 +2116,155 @@ Both share the hardware with the keyboard: what the receiver hears goes to Home 
 
 ---
 
+## Turning a TV On over Bluetooth
+
+Some TVs disconnect in standby but keep listening for one Bluetooth advert, the wake packet their own remote sends when you press Power. The keyboard can send it too, with a `wake:<name>` step in a remote key, a macro, a Host Action or a YAML button. Each make waits for its own packet, so yours goes in the YAML: [let the keyboard find it](#finding-a-tvs-wake-packet), or put in one you already know. A TV that stays connected in standby needs none: [any key may turn it on](#displays-that-stay-connected-in-standby).
+
+```yaml
+espidf_ble_keyboard:
+  id: my_keyboard
+  wake_packets:
+    - name: tv                            # wake:tv
+      packet: "02 01 06 05 FF 12 34 56 78"
+      remote_address: AA:BB:CC:DD:EE:FF   # the TV's own remote
+```
+
+**One Power key.** Make the TV's [paired sensor](#paired-sensor-default), with `slot:` set to the TV's, a [source](#branching-on-real-state) called `tv`. A Host Action for `remote_power` can then turn the TV off while it is connected and on while it isn't:
+
+```
+if:tv: consumer:0x30 || wake:tv
+```
+
+The steps after `wake:` run straight away, so a macro that goes on once the TV is up has to wait for it: `wake:tv | wait:connected:20000 | ok`.
+
+**While it is sent,** for about 8 seconds unless you set `duration:`, the packet takes the place of the keyboard's own advertising. A connected host stays connected. A TV that is the active host can connect as soon as it wakes; other hosts have to wait until the packet is over.
+
+**Sent as the TV's remote.** Some TVs listen only to their own remote. With `remote_address:` the packet goes out from that remote's address. Nothing can connect to it, so the TV doesn't pair with the keyboard in the remote's place, and connects once the packet is over. The ESP32 can copy only one public address, so packets that need two different ones can't share a keyboard. Your hosts aren't affected, as each host slot has an address of its own.
+
+### Finding a TV's Wake Packet
+
+The keyboard can listen to the TV's remote and log what it sends. Give it the TV's Bluetooth address, from the TV's settings or from the [host MAC sensor](#host-mac) while the TV is connected:
+
+```yaml
+espidf_ble_keyboard:
+  id: my_keyboard
+  wake_listen: A0:B1:C2:D3:E4:F5
+```
+
+`wake_listen: true` works without the address, but misses a remote that calls its TV directly, as a phone's scanner app does.
+
+Turn the TV off and run `wake:listen`, for instance as a macro on the web page. Then hold the TV's remote against the ESP32 and press its power button. The log shows each different packet once:
+
+```
+Heard AA:BB:CC:DD:EE:FF (public), -38 dBm, connectable: "02 01 06 05 FF 12 34 56 78"
+```
+
+Other devices close by show up too, whether you press or not: phones, watches and headphones broadcast all the time. The remote's line is the one that only comes when you press, and usually the strongest.
+
+Put the bytes in `packet:` and the address in `remote_address:`, adding `remote_address_type: random` if it is marked `random`. One marked `random, changes` can't be copied, so leave the address out. Take `wake_listen:` out when you're done.
+
+| The log shows | What it means |
+|---|---|
+| A packet as you press the button | The one to try |
+| A direct call | The remote only calls the TV by its address. There are no bytes to copy, and `wake:` can't turn that TV on |
+| Nothing as you press, or only weaker packets | The remote is still connected to the TV, as a Samsung Smart Monitor's is in standby, and sends no packet. Such a TV may [wake on any key](#displays-that-stay-connected-in-standby). To hear what its remote sends without it, leave the two paired, unplug the TV and listen again, with the TV's address in `wake_listen:`. Or the button uses infrared: a phone's camera shows it light up (see [IR codes](#ir-codes)) |
+
+It listens for 30 seconds, to packets of -60 dBm or stronger. `wake:listen:60:-75` sets both, and -45 leaves out nearly everything that isn't held against the ESP32. No new host can connect meanwhile. The remote's other keys can't be heard this way, as they reach the TV over an encrypted connection: [learn them](#learning-a-remotes-buttons) instead.
+
+---
+
+## Learning a Remote's Buttons
+
+To send what a button of a TV's Bluetooth remote sends, you need its code. The keyboard can find it by pairing with the remote for a moment:
+
+```yaml
+espidf_ble_keyboard:
+  id: my_keyboard
+  remote_learn: true
+```
+
+1. Unplug the TV, so that it doesn't take the remote back.
+2. Run `remote:learn`, for instance as a macro on the web page.
+3. Put the remote in pairing mode, close to the ESP32. On many Samsung remotes, hold Back and Play/Pause for 3 seconds.
+4. When the log says `Ready`, press its buttons one by one:
+
+```
+Found "TV Remote" (AA:BB:CC:DD:EE:FF), -40 dBm: connecting
+Connected: pairing
+Paired: reading what its buttons send
+Ready: press its buttons one by one. Each is logged as the step that sends it
+Button: consumer:0x30
+Button: combo:0x00:0x28
+```
+
+Each step works in a remote key, a macro, a Host Action or a YAML button. Learning ends after 60 seconds without a press; `remote:learn:120` makes that 2 minutes, and `remote:learn:1` while it runs ends it. **Then pair the remote with its TV again**, and take `remote_learn:` out.
+
+| The log shows | What it means |
+|---|---|
+| `remote:` and bytes | A [code only its TV knows](#codes-only-its-tv-knows), which needs one more line in the YAML |
+| The maker's own code, which can't be sent | The same, but the keyboard can't tell the TV about it. The log says why |
+| Nothing for a button | It most likely sends infrared only: learn it as an [IR code](#ir-codes) |
+| `No remote was found` | It isn't in pairing mode, or its TV was quicker |
+| `The remote wouldn't pair` | It may take nothing but its own TV |
+| `It called with "…"` | What it sends its TV in standby: try it as a [wake packet](#turning-a-tv-on-over-bluetooth) |
+
+A connected host stays connected, and no other can connect meanwhile. With more than one remote in pairing mode nearby, put the address of yours in place of `true`. It needs 22 KB of free memory while it runs, and says so if there is less.
+
+### Codes Only Its TV Knows
+
+Some remotes send the maker's own codes instead of a keyboard's. Here a Samsung remote of 2016, with Power and then an app's own button:
+
+```
+Button: remote:02
+To send that, put this in the TV's hosts: entry in the YAML: remote_codes: "06 F0 FF 09 01 A1 01 85 F7 09 2F 75 08 95 06 15 00 26 FF 00 81 06 C0 release 00 00 00 01 00 06"
+Button: remote:F3
+```
+
+A TV only takes codes that the keyboard has told it about, which is what that line is for:
+
+```yaml
+espidf_ble_keyboard:
+  id: my_keyboard
+  hosts:
+    - slot: 2
+      name: TV
+      remote_codes: "06 F0 FF 09 01 A1 01 85 F7 09 2F 75 08 95 06 15 00 26 FF 00 81 06 C0 release 00 00 00 01 00 06"
+```
+
+`remote:02` then presses that button, over the connection the keyboard already has. A TV that does nothing may take them [from its own remote only](#showing-up-as-the-tvs-own-remote).
+
+- **The TV has to read about them first.** The log says when it has. Many TVs keep what they read when they were paired, so if nothing happens, unplug the TV for a moment, or unpair the keyboard on the TV and pair it again.
+- **It has to be connected,** and the active host. A TV that disconnects in standby needs a [wake packet](#turning-a-tv-on-over-bluetooth) to turn on.
+- **The absolute mouse doesn't work on that host,** as the codes take its place: no `mouse_abs`, no `mouse_goto`. The normal mouse does.
+
+#### Showing Up as the TV's Own Remote
+
+For a TV that ignores the codes from anything but its own remote, `remote:learn` logs a second line, with the remote's name, who made it (its Bluetooth PnP ID) and the advert it calls its TV with. The last two can be left out.
+
+```yaml
+espidf_ble_keyboard:
+  id: my_keyboard
+  hosts:
+    - slot: 2
+      name: TV
+      remote_codes: "06 F0 FF 09 01 A1 01 85 F7 09 2F 75 08 95 06 15 00 26 FF 00 81 06 C0 release 00 00 00 01 00 06"
+      remote_identity: "Smart Control 2016 | 01 5D 00 01 00 03 00 | 02 01 05 05 12 10 00 20 00 03 19 80 01 07 03 12 18 0F 18 0A 18"
+```
+
+Then unpair the keyboard on the TV, make the TV the active host, and pair it with the remote's name in its Bluetooth list. The log shows what the TV reads and whether it asks for the codes.
+
+- **A TV may keep one such remote only.** Pairing its own again then takes the keyboard's place.
+- **This host pairs without a passkey,** as a remote does, also with a `passkey` for the others.
+- **The other hosts** still see the keyboard under its own name.
+- **It may not be enough:** what a TV goes by is up to its maker.
+
+---
+
 ## PC Helper
 
 Bluetooth only goes one way: the keyboard can't see where a PC's cursor really is, what its volume is set to, or which app is in front. `docs/pc_helper.bat` runs on a Windows PC as a tray icon and tells it, over Wi-Fi:
 
-- **The cursor and the monitors.** `mouse_goto` goes straight there from where the cursor really is, not by the desktop's corner, then asks the PC where it landed and corrects itself, so it is exact without hand calibration and quick, a fraction of a second; it learns the PC's scale as it goes. `mouse_abs_save` and `mouse_abs_restore` save and restore the real cursor, even after a physical mouse has moved it. The [Position Finder](#calibrating-with-the-position-finder) draws the PC's real monitors, numbered as your `monitors:` list numbers them, and follows the cursor with a dot and its coordinates. Its `mouse_goto` value takes each spot the cursor stops at outside the Finder, so point at a spot, hold it there a moment, then **Copy** it for a button or macro.
+- **The cursor and the monitors.** `mouse_goto` goes straight there from where the cursor really is, not by the desktop's corner, over up to six monitors, then asks the PC where it landed and corrects itself. So it is exact without hand calibration, at any pointer speed, and quick, a fraction of a second; it learns the PC's scale as it goes. `mouse_abs_save` and `mouse_abs_restore` save and restore the real cursor, even after a physical mouse has moved it. The [Position Finder](#calibrating-with-the-position-finder) draws the PC's real monitors, numbered as your `monitors:` list numbers them, and follows the cursor with a dot and its coordinates. Its `mouse_goto` value takes each spot the cursor stops at outside the Finder, so point at a spot, hold it there a moment, then **Copy** it for a button or macro.
 - **The volume and mute.** `pc_volume` (`34%`) and `pc_mute` (`on`/`off`) are values for [LCD panels](#lcd-panels) and `lit:`, and a pot follows the real level with `["pot",{"level":"pc_volume","inc":2}]` (Windows moves 2% a press).
 - **The app in front.** `pc_app` is its process name, such as `chrome` or `vlc`, for a panel, and `if:` branches on it: `if:pc_app=vlc,mpc-hc64: play_pause || combo:0x00:0x3E` plays or pauses in a player and refreshes elsewhere. Window titles are never sent.
 - **A click without moving the cursor,** if you turn it on: `pc_click` has the PC Helper click at a spot. See [Clicking without moving the cursor](#clicking-without-moving-the-cursor).
@@ -2460,14 +2621,17 @@ button:
 ```
 
 It works by homing the absolute pointer to the desktop origin, then stepping the
-cursor there with **relative** moves (relative movement crosses monitors), routed
-mid-screen so it doesn't jam at a monitor corner.
+cursor there with **relative** moves, which can cross monitors. Windows lets the
+cursor across only where two monitors touch, and holds it at their corners, so on a
+desktop that isn't one straight row the way there follows your `monitors:` list.
 
 **Requirements for accuracy:**
 1. **Re-pair** the host after first flashing the absolute-mouse feature (Windows
    caches the old HID descriptor, so the absolute report stays invisible until a
    fresh pairing — `mouse_abs`/`mouse_goto` do nothing otherwise).
-2. Mark the Windows primary monitor with **`primary: true`** in `monitors:`.
+2. List every monitor in `monitors:`, placed as Windows has them, and mark the Windows
+   primary with **`primary: true`**. One that is missing or in the wrong place can stop the
+   cursor at an edge on the way.
 3. In **Mouse Properties → Pointer Options**: turn **"Enhance pointer precision" off**
    (acceleration is non-linear and can't be calibrated out; vendor mouse software
    such as Logitech Options+ can re-enable it), and set the **pointer-speed slider to a

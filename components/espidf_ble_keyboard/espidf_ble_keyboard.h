@@ -13,6 +13,15 @@
 #ifdef USE_TEXT
 #include "esphome/components/text/text.h"
 #endif
+#ifdef USE_BLE_KB_WAKE
+#include <array>
+#endif
+#ifdef USE_BLE_KB_REMOTE_LEARN
+#include "esp_gattc_api.h"
+#endif
+#ifdef USE_BLE_KB_REMOTE_CODES
+#include "hid_report.h"
+#endif
 #include <atomic>
 #include <cstring>
 #include <deque>
@@ -101,6 +110,69 @@ struct BondLogBlob {
   BondLossRecord rec[BOND_LOG_SLOTS]{};
 };
 
+#ifdef USE_BLE_KB_WAKE
+// ── Wake packets ─────────────────────────────────────────────────────────────
+// The advert a TV in standby turns on for, sent with `wake:<name>` (wake_packets.cpp).
+// Written by _wake_to_code in __init__.py, from the bytes in the YAML.
+enum WakeSource : uint8_t {
+  WAKE_FROM_SLOT,    ///< a host slot's own address
+  WAKE_FROM_PUBLIC,  ///< the chip's public address, made that of the TV's remote
+  WAKE_FROM_RANDOM,  ///< the remote's address, being a random one
+};
+
+struct WakePacket {
+  const char *name;
+  uint8_t data[ESP_BLE_ADV_DATA_LEN_MAX];
+  uint8_t len;
+  uint8_t own_at;      ///< where the address it is sent from goes; 0 = nowhere
+  bool own_reversed;   ///< that address last byte first
+  int8_t slot;         ///< WAKE_FROM_SLOT: whose address; -1 = the host active at the press
+  WakeSource source;
+  esp_bd_addr_t remote;  ///< the other two: the remote's address
+  uint16_t interval;     ///< between two adverts, in 0.625 ms
+  uint32_t duration_ms;
+};
+
+/// One as it goes out: do_start_advertising() sends it in place of its own advert.
+struct WakeAdvert {
+  uint8_t data[ESP_BLE_ADV_DATA_LEN_MAX];
+  uint8_t len{0};
+  esp_bd_addr_t from{};
+  bool from_public{false};
+  bool connectable{false};
+  uint16_t interval{0};
+};
+
+enum class WakeRadio : uint8_t { OFF, SENDING, LISTENING };
+
+#endif
+#ifdef USE_BLE_KB_REMOTE_CODES
+// ── A TV remote's own codes ──────────────────────────────────────────────────
+// The report a TV's own remote sends its buttons in, from a host's remote_codes:, for
+// `remote:<bytes>` (remote_codes.cpp). Written by _remote_codes_to_code in __init__.py.
+struct RemoteCodes {
+  uint8_t slot;
+  uint8_t id;    ///< the report's number
+  uint8_t size;  ///< its bytes
+  uint8_t len;   ///< and those of its description
+  uint8_t description[REMOTE_CODES_LEN];
+  uint8_t release[REMOTE_REPORT_LEN];  ///< sent as the button is let go
+};
+
+#endif
+#ifdef USE_BLE_KB_REMOTE_IDENTITY
+/// Who a host is told this keyboard is, from its remote_identity:: its TV's own remote, for
+/// a TV that takes that remote's codes from nothing else. Written by
+/// _remote_identity_to_code in __init__.py.
+struct RemoteIdentity {
+  uint8_t slot;
+  const char *name;
+  uint8_t ids[7];  ///< who made it (its PnP ID); a 0 first = the keyboard's own
+  uint8_t len;     ///< of the advert it calls with; 0 = the keyboard's own
+  uint8_t advert[ESP_BLE_ADV_DATA_LEN_MAX];
+};
+
+#endif
 // ── Keyboard layout abstraction ──────────────────────────────────────────────
 struct HidKeyMapping {
   uint8_t modifier;  // 0x00 none, 0x02 LShift, 0x40 RAlt/AltGr, etc.
@@ -747,6 +819,81 @@ class EspidfBleKeyboard : public Component
   }
   /// Every helper heard since boot, as /pc gives them to the page.
   void append_pc_helper_json(std::string &json);
+#endif
+#ifdef USE_BLE_KB_WAKE
+
+  // Wake packets (wake_packets.cpp): the Bluetooth advert that turns a TV on.
+  void add_wake_packet(const WakePacket &packet) {
+    wake_packets_.reserve(wake_packets_.size() + 1);  // no room for more than there are
+    wake_packets_.push_back(packet);
+  }
+  /// The chip's one public address, set before Bluetooth starts: the TV remote's, to
+  /// send as it, or the TV's, to listen as it. No host slot uses it.
+  void set_wake_public_address(const std::array<uint8_t, 6> &address) {
+    wake_public_ = address;
+    wake_public_set_ = true;
+  }
+  /// What has the radio in place of the usual advertising, and the packet when it
+  /// is one. From do_start_advertising(), so on any task.
+  WakeRadio wake_advert_(WakeAdvert &out);
+  /// Whether an advert that comes on now is one too many: since it was asked for, its host
+  /// has connected, its slot was told not to advertise, or listening or learning began.
+  bool wake_stray_advert_() const {
+    const uint32_t now = wake_now_.load();
+    if (now != 0) return (now & (WAKE_LISTEN | WAKE_LEARN)) != 0;
+    return wake_host_in_() || !slot_broadcasts(active_slot_);
+  }
+#ifdef USE_BLE_KB_WAKE_LISTEN
+  void set_wake_listen_as_tv(bool as_tv) { wake_listen_as_tv_ = as_tv; }
+  /// A Bluetooth event, on the stack's task. True when it was the listener's.
+  bool wake_heard_(esp_gap_ble_cb_event_t event, const esp_ble_gap_cb_param_t *param);
+#endif
+#ifdef USE_BLE_KB_REMOTE_LEARN
+  /// Learning a remote's buttons (remote_learn.cpp): the address of the one to learn, when
+  /// it isn't to be whichever is in pairing mode.
+  void set_learn_only(const std::array<uint8_t, 6> &address) {
+    learn_only_ = address;
+    learn_only_set_ = true;
+  }
+  /// Bluetooth events, on the stack's task. True when it was the remote's and no host's.
+  bool learn_gap_(esp_gap_ble_cb_event_t event, const esp_ble_gap_cb_param_t *param);
+  bool learn_server_(esp_gatts_cb_event_t event, const esp_ble_gatts_cb_param_t *param);
+  void learn_client_(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if, const esp_ble_gattc_cb_param_t *param);
+#endif
+#endif
+#ifdef USE_BLE_KB_REMOTE_CODES
+
+  // A TV remote's own codes (remote_codes.cpp).
+  void add_remote_codes(const RemoteCodes &codes) {
+    remote_codes_.reserve(remote_codes_.size() + 1);  // no room for more than there are
+    remote_codes_.push_back(codes);
+  }
+  /// The ones of a host slot; null for one without.
+  const RemoteCodes *remote_codes_of(int slot) const {
+    for (const auto &codes : remote_codes_)
+      if (codes.slot == slot) return &codes;
+    return nullptr;
+  }
+  /// The connected host reads which reports this keyboard has. On the stack's task.
+  void remote_codes_read_();
+  /// ... and asks to be sent the one with the codes, or no longer. On the stack's task.
+  void remote_codes_wanted_(bool wanted);
+#endif
+#ifdef USE_BLE_KB_REMOTE_IDENTITY
+  /// A host slot that says it is its TV's remote.
+  void add_remote_identity(const RemoteIdentity &who) {
+    remote_identities_.reserve(remote_identities_.size() + 1);
+    remote_identities_.push_back(who);
+  }
+  /// Who that slot says it is; null for one that says it is this keyboard.
+  const RemoteIdentity *remote_identity_of(int slot) const {
+    for (const auto &who : remote_identities_)
+      if (who.slot == slot) return &who;
+    return nullptr;
+  }
+  /// The connected host reads who made this keyboard: the ids, or the name, which stays the
+  /// keyboard's own. On the stack's task.
+  void remote_identity_read_(bool ids);
 #endif
 
   /// Run an action string on the component's own action task instead of the
@@ -1871,6 +2018,70 @@ class EspidfBleKeyboard : public Component
   /// `pc_click:<x>:<y>[:look][:<slot>][:<app>]`: a PC Helper clicks at that spot
   /// with window messages (pc_helper.cpp). Without pc_helper: it only says so, as run_ir_ does.
   void run_pc_click_(const std::string &args);
+  /// The `wake:` action, "<name>" or "listen[:<seconds>[:<dBm>]]" (wake_packets.cpp).
+  /// Without wake_packets: it only says so, as run_ir_ does.
+  void run_wake_(const std::string &rest);
+  /// The `remote:` action (remote_codes.cpp): a button's bytes, or "learn[:<seconds>]"
+  /// (remote_learn.cpp). Without remote_codes: or remote_learn: it only says so, too.
+  void run_remote_(const std::string &rest);
+#ifdef USE_BLE_KB_REMOTE_CODES
+  std::vector<RemoteCodes> remote_codes_;             // set once, before setup()
+  std::atomic<uint16_t> remote_codes_known_{0};       // a bit for each slot: its host has read of them, or it was said
+  void send_remote_code_(const std::string &code);
+  esp_err_t send_remote_report_(const uint8_t *data, uint8_t len);  // in espidf_ble_keyboard.cpp, with the handles
+  bool no_abs_mouse_() const;                         // on this host; says so
+#endif
+#ifdef USE_BLE_KB_REMOTE_IDENTITY
+  std::vector<RemoteIdentity> remote_identities_;     // set once, before setup()
+#endif
+#ifdef USE_BLE_KB_WAKE
+  std::vector<WakePacket> wake_packets_;
+  std::array<uint8_t, 6> wake_public_{};
+  bool wake_public_set_{false};
+  // What was asked for, by any task, and what has the radio, which only loop()
+  // changes. One word each, so whoever reads it gets the packet and the slot of the
+  // same press: WAKE_ON | slot << 8 | packet, or WAKE_ON | WAKE_LISTEN | dBm below
+  // zero << 16 | seconds, or for remote:learn WAKE_ON | WAKE_LEARN | seconds. 0 = nothing.
+  static constexpr uint32_t WAKE_ON = 1u << 31, WAKE_LISTEN = 1u << 30, WAKE_LEARN = 1u << 29;
+  std::atomic<uint32_t> wake_ask_{0};
+  std::atomic<uint32_t> wake_now_{0};
+  std::atomic<bool> wake_connectable_{false};  // the packet going out invites the TV to connect
+  uint32_t wake_until_ms_{0};
+  void wake_setup_();  // before Bluetooth starts
+  void wake_poll_();   // this and wake_apply_ are in espidf_ble_keyboard.cpp, with the advertising
+  void wake_apply_();
+  bool wake_host_in_() const;
+  bool wake_loop_();   // true while it listens or learns
+  void wake_send_(uint8_t index, uint8_t slot);
+#ifdef USE_BLE_KB_WAKE_LISTEN
+  struct WakeEar;
+  std::atomic<WakeEar *> wake_ear_{nullptr};  // there only while it listens
+  std::atomic<bool> wake_ear_used_{false};    // by the stack's task, so not to be freed
+  bool wake_listen_as_tv_{false};
+  void wake_listen_(uint32_t seconds, int8_t weakest);
+  void wake_listen_end_();
+#endif
+#ifdef USE_BLE_KB_REMOTE_LEARN
+  struct Learner;
+  std::atomic<Learner *> learner_{nullptr};  // there only while it runs
+  std::atomic<bool> learner_used_{false};    // by the stack's task, so not to be freed
+  std::array<uint8_t, 6> learn_only_{};
+  bool learn_only_set_{false};
+  esp_bd_addr_t learn_addr_{};  // the remote's
+  esp_bd_addr_t learn_link_{};  // and as it is connected: for the stack's task alone
+  std::atomic<bool> learn_linked_{false};
+  void run_learn_(const std::string &rest);  // "learn[:<seconds>]"
+  void learn_begin_(uint32_t seconds);
+  bool learn_loop_();  // true while it runs
+  void learn_security_(bool learning);  // in espidf_ble_keyboard.cpp, with the pairing's settings
+  bool learn_is_remote_(const esp_bd_addr_t addr) const;
+#endif
+#endif
+#ifdef USE_BLE_KB_GOTO_ROUTE
+  /// mouse_goto from the primary's top-left over the monitors the YAML lists, where its
+  /// usual runs (`mid` pixels down first) would leave them; false when they don't.
+  bool goto_by_monitors_(int32_t x, int32_t y, int32_t mid);
+#endif
 #ifdef USE_BLE_KB_PC_HELPER
   // One helper per host slot, up to four PCs. Written by pc_helper_poll_ under
   // the mutex, read under it from the loop, the action task and the web task.
@@ -1907,6 +2118,8 @@ class EspidfBleKeyboard : public Component
   // the four entries, so a slot whose entry was reused doesn't start again at 0.
   uint64_t pc_helper_last_n_[10]{};
   uint32_t pc_helper_scale_saved_ms_{0};
+  PcHelperPace::Short pc_helper_near_[2]{};  // what a goto's shorter runs came to, and on which host
+  int8_t pc_helper_near_slot_{-1};
   uint32_t pc_helper_mark_{0};  // the last mark asked for
   int32_t saved_pc_x_{0}, saved_pc_y_{0};  // mouse_abs_save's real cursor
   int8_t saved_pc_slot_{-1};
@@ -1923,13 +2136,14 @@ class EspidfBleKeyboard : public Component
   bool pc_helper_fresh_(uint8_t slot, PcHelper &out) const;
   void pc_helper_lcd_values_(std::vector<std::pair<std::string, std::string>> &out) const;
   bool pc_helper_bool_(const std::string &key, bool &out) const;
-  void pc_helper_step_(int32_t dx, int32_t dy);
   void pc_helper_leg_(int32_t cx, int32_t cy);
-  bool pc_helper_run_(const PcHelper &c, int32_t x, int32_t y);
+  bool pc_helper_run_(const PcHelper &c, int32_t x, int32_t y, const PcHelperPace &pace, bool first, bool direct,
+                      int32_t most, PcHelperRun &run);
   void pc_helper_ask_(const PcHelper &c, uint32_t mark);
-  bool pc_helper_settled_(PcHelper &c);
-  /// Corrects onto (x, y); `learn` sets the goto scale from a move begun at (x0, y0).
-  void pc_helper_correct_(int32_t x, int32_t y, bool learn, int32_t x0, int32_t y0);
+  bool pc_helper_settled_(uint8_t slot, PcHelper &c, int32_t x, int32_t y, bool &rest);
+  /// The cursor to (x, y), run by run; `moved` when it has just been sent somewhere.
+  bool pc_helper_move_(int32_t x, int32_t y, bool moved);
+  void pc_helper_learn_(const PcHelperPace &pace);
   bool pc_helper_goto_(int32_t x, int32_t y);
   void pc_helper_finish_goto_(int32_t x, int32_t y);
   bool pc_helper_save_cursor_();

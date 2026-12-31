@@ -34,6 +34,12 @@ static const uint32_t PC_HELPER_STALE_MS = 10000;
 // left on, every goto measures a slightly different one.
 static const uint32_t PC_HELPER_SCALE_SAVE_MS = 60000;
 
+// Heard within the last 10 s. A time a moment ahead of `now` counts: `| 1`, which keeps
+// one from being 0, puts it a millisecond on every other time.
+static inline bool heard_lately(uint32_t heard_ms, uint32_t now) {
+    return now - heard_ms + 1000 < PC_HELPER_STALE_MS + 1000;
+}
+
 void EspidfBleKeyboard::pc_helper_setup_() {
     pc_helper_mutex_ = xSemaphoreCreateMutex();
     const int fd = lwip_socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
@@ -136,12 +142,12 @@ void EspidfBleKeyboard::pc_helper_take_(const char *buf, size_t len, const socka
                 c = &e;
                 break;
             }
-            if (c == nullptr || now - e.heard_ms > now - c->heard_ms) c = &e;
+            if (c == nullptr || (int32_t) (e.heard_ms - c->heard_ms) < 0) c = &e;
         }
         *c = PcHelper();
         c->slot = (int8_t) m.slot;
     }
-    const bool stale = now - c->heard_ms >= PC_HELPER_STALE_MS;
+    const bool stale = !heard_lately(c->heard_ms, now);
     c->heard_ms = now | 1;
     c->ip = from.sin_addr.s_addr;
     c->port = from.sin_port;
@@ -215,7 +221,7 @@ void EspidfBleKeyboard::pc_helper_poll_() {
     // The active host's readings leave the panels when its helper goes quiet.
     bool fresh = false;
     for (const auto &e : pc_helpers_) {
-        if (e.slot == (int8_t) active_slot_ && millis() - e.heard_ms < PC_HELPER_STALE_MS) fresh = true;
+        if (e.slot == (int8_t) active_slot_ && heard_lately(e.heard_ms, millis())) fresh = true;
     }
     if (fresh != pc_helper_was_fresh_) {
         pc_helper_was_fresh_ = fresh;
@@ -228,7 +234,7 @@ bool EspidfBleKeyboard::pc_helper_fresh_(uint8_t slot, PcHelper &out) const {
     if (pc_helper_mutex_ == nullptr || xSemaphoreTake(pc_helper_mutex_, pdMS_TO_TICKS(50)) != pdTRUE) return false;
     bool found = false;
     for (const auto &e : pc_helpers_) {
-        if (e.slot == (int8_t) slot && millis() - e.heard_ms < PC_HELPER_STALE_MS) {
+        if (e.slot == (int8_t) slot && heard_lately(e.heard_ms, millis())) {
             out = e;
             found = true;
         }
@@ -263,21 +269,9 @@ bool EspidfBleKeyboard::pc_helper_bool_(const std::string &key, bool &out) const
     return true;
 }
 
-// Steps the cursor by (dx, dy) mouse counts, 127 at a time. With the helper to
-// correct the landing, reports go out as fast as the link takes them rather
+// One straight run of (cx, cy) mouse counts, kept to its line (pc_helper_run_at). With
+// the helper to say where it ended, reports go out as fast as the link takes them rather
 // than the corner route's 8 ms apart.
-void EspidfBleKeyboard::pc_helper_step_(int32_t dx, int32_t dy) {
-    while (dx != 0 || dy != 0) {
-        const int32_t sx = dx > 127 ? 127 : (dx < -127 ? -127 : dx);
-        const int32_t sy = dy > 127 ? 127 : (dy < -127 ? -127 : dy);
-        send_mouse_report_(held_mouse_buttons_, (int8_t) sx, (int8_t) sy, 0);
-        dx -= sx;
-        dy -= sy;
-        wait_tx_room_(2);
-    }
-}
-
-// One straight run of (cx, cy) mouse counts, kept to its line (pc_helper_run_at).
 void EspidfBleKeyboard::pc_helper_leg_(int32_t cx, int32_t cy) {
     const int32_t steps = pc_helper_run_steps(cx, cy);
     int32_t done_x = 0, done_y = 0;
@@ -290,16 +284,63 @@ void EspidfBleKeyboard::pc_helper_leg_(int32_t cx, int32_t cy) {
     }
 }
 
-// From where the helper last saw the cursor straight to (x, y), on a route that
-// stays on the PC's monitors (pc_helper_route). False, with nothing sent, when
-// there is none.
-bool EspidfBleKeyboard::pc_helper_run_(const PcHelper &c, int32_t x, int32_t y) {
-    PcHelperRun runs[2];
-    const uint8_t k = pc_helper_route(c.mon, c.monitors, c.cx, c.cy, x, y, goto_scale_x_, goto_scale_y_, runs);
+// From where `c` saw the cursor toward (x, y), on a way that keeps to the PC's monitors
+// (goto_way). The first run of a goto is the whole way, or nothing (false) when there is
+// none. A later one is the way up to its first turn, or straight there without one, in
+// `most` counts if that isn't 0.
+// Out of line, so the way is off the stack while the caller waits for the helper.
+__attribute__((noinline)) bool EspidfBleKeyboard::pc_helper_run_(const PcHelper &c, int32_t x, int32_t y,
+                                                                 const PcHelperPace &pace, bool first, bool direct,
+                                                                 int32_t most, PcHelperRun &run) {
+    GotoPoint way[GOTO_MAX_POINTS];
+    uint8_t k = goto_way(c.mon, c.monitors, {c.cx, c.cy}, {x, y}, direct, way);
+    run = {{c.cx, c.cy}, {0, 0}, 0};
+    if (!first) {
+        if (k == 0) way[k++] = {x, y};
+        const int on = goto_screen_at(c.mon, c.monitors, c.cx, c.cy);
+        // A point no count brings it nearer to is one it has reached.
+        for (uint8_t i = 0; i < k && run.sent[0] == 0 && run.sent[1] == 0; i++) {
+            const int32_t e[2] = {way[i].x - c.cx, way[i].y - c.cy};
+            const GotoPoint r = goto_room(c.mon, c.monitors, way[i], e[0], e[1]);
+            const int32_t room[2] = {r.x, r.y};
+            pace.counts(e, room, goto_screen_at(c.mon, c.monitors, way[i].x, way[i].y) != on, run.sent);
+        }
+        run.all = goto_max(goto_abs(run.sent[0]), goto_abs(run.sent[1]));
+        if (most != 0 && run.all > most) {
+            for (int32_t &n : run.sent) n = (int32_t) ((int64_t) n * most / run.all);
+            run.all = most;
+        }
+        ESP_LOGD(TAG, "Goto at (%d,%d), off by %d,%d; sending %d,%d", (int) c.cx, (int) c.cy, (int) (x - c.cx),
+                 (int) (y - c.cy), (int) run.sent[0], (int) run.sent[1]);
+        pc_helper_leg_(run.sent[0], run.sent[1]);
+        return true;
+    }
     if (k == 0) return false;
-    ESP_LOGI(TAG, "Straight to (%d,%d) from the cursor at (%d,%d), %s", (int) x, (int) y, (int) c.cx, (int) c.cy,
-             k == 1 ? "in one run" : (runs[0].cx != 0 ? "across, then up or down" : "up or down, then across"));
-    for (uint8_t i = 0; i < k; i++) pc_helper_leg_(runs[i].cx, runs[i].cy);
+    ESP_LOGI(TAG, "Straight to (%d,%d) from the cursor at (%d,%d), in %u run%s", (int) x, (int) y, (int) c.cx,
+             (int) c.cy, (unsigned) k, k == 1 ? "" : "s");
+    // Counted from where it began, so the legs' roundings don't add up.
+    int32_t at[2] = {0, 0}, length[2] = {0, 0};
+    const bool steady = pace.steady();
+    for (uint8_t i = 0; i < k; i++) {
+        const int32_t e[2] = {way[i].x - c.cx, way[i].y - c.cy};
+        int32_t leg[2];
+        for (int a = 0; a < 2; a++) leg[a] = (int32_t) lroundf((float) e[a] * pace.far[a]) - at[a];
+        if (!steady) {
+            const GotoPoint r = goto_room(c.mon, c.monitors, way[i], leg[0], leg[1]);
+            for (int a = 0; a < 2; a++) {
+                const int32_t px = (int32_t) ((float) std::abs(leg[a]) / pace.far[a]);
+                const int32_t safe = pace.whole(px, a ? r.y : r.x, pace.far[a], true);
+                leg[a] = goto_within(leg[a], -safe, safe);
+            }
+        }
+        pc_helper_leg_(leg[0], leg[1]);
+        for (int a = 0; a < 2; a++) {
+            length[a] += std::abs(leg[a]);
+            at[a] += leg[a];
+        }
+        run.all += goto_max(goto_abs(leg[0]), goto_abs(leg[1]));
+    }
+    for (int a = 0; a < 2; a++) run.sent[a] = length[a] == std::abs(at[a]) ? at[a] : 0;
     // The corner route's nudge, so Windows draws the cursor where it stopped.
     send_mouse_report_(held_mouse_buttons_, 1, 0, 0);
     vTaskDelay(pdMS_TO_TICKS(10));
@@ -321,15 +362,17 @@ void EspidfBleKeyboard::pc_helper_ask_(const PcHelper &c, uint32_t mark) {
     xSemaphoreGive(pc_helper_mutex_);
 }
 
-// Waits until the cursor has landed, then reads where it is. False when the
-// helper went quiet meanwhile.
-bool EspidfBleKeyboard::pc_helper_settled_(PcHelper &c) {
-    if (!pc_helper_fresh_(active_slot_, c) || !c.has_cursor) return false;
+// Waits until the cursor has landed, then reads where it is. `rest` is false when it was
+// still moving after 600 ms, with a hand on the mouse. False when the helper went quiet
+// meanwhile. On (x, y), where it was sent, it has landed: no need to see it stay there.
+bool EspidfBleKeyboard::pc_helper_settled_(uint8_t slot, PcHelper &c, int32_t x, int32_t y, bool &rest) {
+    rest = true;
+    if (!pc_helper_fresh_(slot, c) || !c.has_cursor) return false;
+    // Every report has reached the host once the stack holds none for this link.
+    for (uint32_t waited = 0; waited < 150 && is_connected_ && tx_room_max_ != 0 && tx_room_() < tx_room_max_;
+         waited += 2)
+        sleep_ms_(2);
     if (c.answers) {
-        // Every report has reached the host once the stack holds none for this link.
-        for (uint32_t waited = 0; waited < 150 && is_connected_ && tx_room_max_ != 0 && tx_room_() < tx_room_max_;
-             waited += 2)
-            sleep_ms_(2);
         // Then ask the PC: its answer is a reading taken after the moves landed,
         // and says how long the cursor had been still. One still moving is asked
         // again, and one lost on the way is asked again after 100 ms.
@@ -344,9 +387,9 @@ bool EspidfBleKeyboard::pc_helper_settled_(PcHelper &c) {
             }
             sleep_ms_(3);
             pc_helper_poll_();
-            if (!pc_helper_fresh_(active_slot_, c) || !c.has_cursor) return false;
+            if (!pc_helper_fresh_(slot, c) || !c.has_cursor) return false;
             if (c.mark == mark) {
-                if (c.mark_quiet >= 10) {
+                if (c.mark_quiet >= 10 || (std::abs(x - c.mark_cx) <= 1 && std::abs(y - c.mark_cy) <= 1)) {
                     c.cx = c.mark_cx;
                     c.cy = c.mark_cy;
                     return true;
@@ -355,6 +398,7 @@ bool EspidfBleKeyboard::pc_helper_settled_(PcHelper &c) {
                 sleep_ms_(15);
             }
         }
+        rest = false;
         return true;  // no still answer in time: the latest reading will do
     }
     // An older pc_helper.bat, which only sends changes: the moves had 150 ms to
@@ -363,77 +407,104 @@ bool EspidfBleKeyboard::pc_helper_settled_(PcHelper &c) {
     while (true) {
         sleep_ms_(30);
         pc_helper_poll_();
-        if (!pc_helper_fresh_(active_slot_, c) || !c.has_cursor) return false;
+        if (!pc_helper_fresh_(slot, c) || !c.has_cursor) return false;
         const uint32_t now = millis();
-        if ((now - start >= 150 && now - c.cursor_ms >= 120) || now - start > 600) return true;
+        if (now - start >= 150 && (int32_t) (now - c.cursor_ms) >= 120) return true;
+        if (now - start > 600) {
+            rest = false;
+            return true;
+        }
     }
 }
 
-// Corrects the cursor onto (x, y), up to three times, from where the helper
-// says it is. `learn` lets the first reading teach the host's goto scale.
-void EspidfBleKeyboard::pc_helper_correct_(int32_t x, int32_t y, bool learn, int32_t x0, int32_t y0) {
+// The cursor to (x, y): each run sets out from where the helper saw the last one end, at
+// the pace that one showed (PcHelperPace), so it gets there whatever the PC's pointer
+// speed. `moved` looks before the first, for a cursor something has just moved. False,
+// with nothing sent, when the helper isn't heard or knows no way there.
+bool EspidfBleKeyboard::pc_helper_move_(int32_t x, int32_t y, bool moved) {
+    const uint8_t slot = active_slot_;
     PcHelper c;
-    for (int round = 0; round < 3; round++) {
-        if (!pc_helper_settled_(c)) return;
-        const int32_t ex = x - c.cx, ey = y - c.cy;
-        if (ex >= -1 && ex <= 1 && ey >= -1 && ey <= 1) {
-            if (round) {
-                ESP_LOGD(TAG, "Goto landed on %d,%d after %d correction(s)", (int) c.cx, (int) c.cy, round);
-            }
-            return;
+    if (!pc_helper_fresh_(slot, c) || !c.has_cursor) return false;
+    PcHelperPace pace(goto_scale_x_, goto_scale_y_);
+    if (pc_helper_near_slot_ == (int8_t) slot) memcpy(pace.near, pc_helper_near_, sizeof(pace.near));
+    PcHelperRun run{};
+    const uint32_t start = millis();
+    uint32_t since = start;
+    // stood: runs in a row that moved nothing; held: ones that went well short of where they should
+    uint8_t runs = 0, stood = 0, held = 0, moving = 0;
+    int32_t most = 0;
+    while (true) {
+        if (runs > 0 || moved) {
+            bool rest;
+            if (!pc_helper_settled_(slot, c, x, y, rest)) return true;
+            if (runs > 0 && rest && pc_helper_measure(c.mon, c.monitors, run, c.cx, c.cy, pace)) held++;
+            // A pixel off is there, but not on the monitor beside the target's.
+            if (std::abs(x - c.cx) <= 1 && std::abs(y - c.cy) <= 1 &&
+                goto_screen_at(c.mon, c.monitors, c.cx, c.cy) == goto_screen_at(c.mon, c.monitors, x, y))
+                break;
+            stood = runs > 0 && c.cx == run.from[0] && c.cy == run.from[1] ? stood + 1 : 0;
+            if (!rest) moving++;
+            if (stood == 3 || held == 2 || moving == 2 || runs == 12 || millis() - since > 5000) break;
+            if (!is_connected_ || active_slot_ != slot || stopping_()) return true;
         }
-        if (learn && round == 0) {
-            // How far the move was sent against how far it took the cursor from
-            // (x0, y0), where it began (the desktop origin, for the corner route):
-            // the Position Finder's own formula, per axis, over a distance long
-            // enough to mean something.
-            float sx = goto_scale_x_, sy = goto_scale_y_;
-            bool changed = false;
-            if (std::abs(x - x0) >= 200 && c.cx != x0) {
-                const float r = (float) (x - x0) / (float) (c.cx - x0);
-                if (r > 0.5f && r < 2.0f) sx = std::fmin(20.0f, std::fmax(0.05f, sx * r));
-            }
-            if (std::abs(y - y0) >= 200 && c.cy != y0) {
-                const float r = (float) (y - y0) / (float) (c.cy - y0);
-                if (r > 0.5f && r < 2.0f) sy = std::fmin(20.0f, std::fmax(0.05f, sy * r));
-            }
-            changed = std::fabs(sx - goto_scale_x_) > goto_scale_x_ * 0.002f ||
-                      std::fabs(sy - goto_scale_y_) > goto_scale_y_ * 0.002f;
-            if (changed) {
-                goto_scale_x_ = sx;
-                goto_scale_y_ = sy;
-                const uint32_t now = millis();
-                if (pc_helper_scale_saved_ms_ == 0 || now - pc_helper_scale_saved_ms_ >= PC_HELPER_SCALE_SAVE_MS) {
-                    pc_helper_scale_saved_ms_ = now | 1;
-                    save_goto_scale_for_host();
-                }
-            }
-        }
-        float fx = (float) ex * goto_scale_x_, fy = (float) ey * goto_scale_y_;
-        int32_t dx = (int32_t) lroundf(fx), dy = (int32_t) lroundf(fy);
-        if (dx == 0 && ex != 0) dx = ex > 0 ? 1 : -1;  // at least a count toward it
-        if (dy == 0 && ey != 0) dy = ey > 0 ? 1 : -1;
-        ESP_LOGD(TAG, "Goto off by %d,%d; correcting", (int) ex, (int) ey);
-        pc_helper_step_(dx, dy);
+        // One that stood still, for more than a few counts, is stopped by something at that
+        // spot: the middle of where the monitors meet may let it by.
+        const bool stopped = stood != 0 && run.all > 4;
+        // Up to twice as long as the longest so far. A pointer slower than thought still gets
+        // there, and a game that keeps the cursor in its window isn't sent spinning.
+        if (runs != 0) most = goto_max(most, goto_max(2 * run.all, 500));
+        if (!pc_helper_run_(c, x, y, pace, runs == 0 && !moved, !stopped, most, run)) return false;
+        if ((runs > 0 || moved) && run.sent[0] == 0 && run.sent[1] == 0) break;  // as near as counts get it
+        // The time is for putting it right: on a slow link the first run may take that long.
+        if (runs++ == 0) since = millis();
+    }
+    if (active_slot_ != slot) return true;
+    // Worth keeping even when it ran out of time, but not what a hand or a game did.
+    if (moving == 0 && held < 2) pc_helper_learn_(pace);
+    if (std::abs(x - c.cx) > 3 || std::abs(y - c.cy) > 3) {
+        ESP_LOGW(TAG, "Goto stopped at (%d,%d) on the way to (%d,%d), after %u runs in %u ms at %.3f,%.3f counts a pixel%s",
+                 (int) c.cx, (int) c.cy, (int) x, (int) y, (unsigned) runs, (unsigned) (millis() - start), pace.far[0],
+                 pace.far[1], moving ? "; something else was moving it" : held == 2 ? "; something holds it there" : "");
+    } else if (runs > 1) {
+        ESP_LOGD(TAG, "Goto landed on (%d,%d) after %u runs", (int) c.cx, (int) c.cy, (unsigned) runs);
+    }
+    return true;
+}
+
+// The pace a goto measured on its way is the host's goto scale from then on, so the next
+// one gets there in one run. What its shorter runs came to is kept until a restart.
+void EspidfBleKeyboard::pc_helper_learn_(const PcHelperPace &pace) {
+    if (pc_helper_near_slot_ != (int8_t) active_slot_) memset(pc_helper_near_, 0, sizeof(pc_helper_near_));
+    pc_helper_near_slot_ = (int8_t) active_slot_;
+    for (int i = 0; i < 2; i++) {
+        if (pace.near[i].px > 2) pc_helper_near_[i] = pace.near[i];
+    }
+    if (pace.over[0] < 200 && pace.over[1] < 200) return;  // too short a way to tell
+    float *const scale[2] = {&goto_scale_x_, &goto_scale_y_};
+    bool changed = false;
+    for (int a = 0; a < 2; a++) {
+        const float k = std::fmin(20.0f, pace.far[a]);
+        // An axis it hardly went along only when it is well out.
+        if (std::fabs(k / *scale[a] - 1.0f) <= (pace.over[a] >= 200 ? 0.002f : 0.05f)) continue;
+        *scale[a] = k;
+        changed = true;
+    }
+    if (!changed) return;
+    ESP_LOGD(TAG, "Goto scale now %.4f,%.4f", goto_scale_x_, goto_scale_y_);
+    const uint32_t now = millis();
+    if (pc_helper_scale_saved_ms_ == 0 || now - pc_helper_scale_saved_ms_ >= PC_HELPER_SCALE_SAVE_MS) {
+        pc_helper_scale_saved_ms_ = now | 1;
+        save_goto_scale_for_host();
     }
 }
 
 // mouse_goto with the cursor's real place known: straight there from it rather
-// than by the desktop's corner, then corrected. False leaves the goto to the
-// corner route: no helper heard, or no route that stays on the monitors.
-bool EspidfBleKeyboard::pc_helper_goto_(int32_t x, int32_t y) {
-    PcHelper c;
-    if (!pc_helper_fresh_(active_slot_, c) || !c.has_cursor || !pc_helper_run_(c, x, y)) return false;
-    pc_helper_correct_(x, y, true, c.cx, c.cy);
-    return true;
-}
+// than by the desktop's corner. False leaves the goto to the corner route: no
+// helper heard, or no way that stays on the monitors.
+bool EspidfBleKeyboard::pc_helper_goto_(int32_t x, int32_t y) { return pc_helper_move_(x, y, false); }
 
 // The tail of the corner route, once its own steps are sent.
-void EspidfBleKeyboard::pc_helper_finish_goto_(int32_t x, int32_t y) {
-    PcHelper c;
-    if (!pc_helper_fresh_(active_slot_, c) || !c.has_cursor) return;
-    pc_helper_correct_(x, y, true, 0, 0);
-}
+void EspidfBleKeyboard::pc_helper_finish_goto_(int32_t x, int32_t y) { pc_helper_move_(x, y, true); }
 
 // mouse_abs_save: the real cursor, when the active host's helper knows it.
 bool EspidfBleKeyboard::pc_helper_save_cursor_() {
@@ -450,17 +521,10 @@ bool EspidfBleKeyboard::pc_helper_save_cursor_() {
 }
 
 // mouse_abs_restore: straight from where the cursor is to where it was saved,
-// with no trip to the corner.
+// with no trip to the corner, even without a way there.
 bool EspidfBleKeyboard::pc_helper_restore_cursor_() {
     if (saved_pc_slot_ != (int8_t) active_slot_) return false;
-    PcHelper c;
-    if (!pc_helper_fresh_(active_slot_, c) || !c.has_cursor) return false;
-    if (!pc_helper_run_(c, saved_pc_x_, saved_pc_y_)) {
-        const int32_t ex = saved_pc_x_ - c.cx, ey = saved_pc_y_ - c.cy;
-        pc_helper_step_((int32_t) lroundf((float) ex * goto_scale_x_), (int32_t) lroundf((float) ey * goto_scale_y_));
-    }
-    pc_helper_correct_(saved_pc_x_, saved_pc_y_, false, 0, 0);
-    return true;
+    return pc_helper_move_(saved_pc_x_, saved_pc_y_, false) || pc_helper_move_(saved_pc_x_, saved_pc_y_, true);
 }
 
 // pc_click:<x>:<y>[:look][:<slot>][:<app>] — the PC's helper posts a click to the
@@ -491,7 +555,7 @@ void EspidfBleKeyboard::run_pc_click_(const std::string &args) {
     int pick = -1, heard = 0, only = -1;
     for (int i = 0; i < MAX_PC_HELPERS; i++) {
         const PcHelper &e = pc_helpers_[i];
-        if (e.slot < 0 || now - e.heard_ms >= PC_HELPER_STALE_MS) continue;
+        if (e.slot < 0 || !heard_lately(e.heard_ms, now)) continue;
         heard++;
         only = i;
         if (e.slot == (want >= 0 ? want : (int) active_slot_)) pick = i;
@@ -589,8 +653,9 @@ void EspidfBleKeyboard::append_pc_helper_json(std::string &json) {
         in_addr a;
         a.s_addr = c.ip;
         inet_ntoa_r(a, ip, sizeof(ip));
-        json += "{\"slot\":" + std::to_string(c.slot) + ",\"age\":" + std::to_string(now - c.heard_ms) +
-                ",\"fresh\":" + (now - c.heard_ms < PC_HELPER_STALE_MS ? "true" : "false") + ",\"ip\":\"" + ip + "\"";
+        json += "{\"slot\":" + std::to_string(c.slot) +
+                ",\"age\":" + std::to_string(goto_max((int32_t) (now - c.heard_ms), 0)) +
+                ",\"fresh\":" + (heard_lately(c.heard_ms, now) ? "true" : "false") + ",\"ip\":\"" + ip + "\"";
         if (c.has_cursor) json += ",\"cursor\":[" + std::to_string(c.cx) + "," + std::to_string(c.cy) + "]";
         json += ",\"monitors\":[";
         for (uint8_t i = 0; i < c.monitors; i++) {

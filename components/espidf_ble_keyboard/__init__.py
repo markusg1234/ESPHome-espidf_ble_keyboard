@@ -8,7 +8,7 @@ import esphome.config_validation as cv
 import esphome.final_validate as fv
 from esphome.components import binary_sensor, button, remote_base, sensor, text, text_sensor
 from esphome.const import CONF_ID, KEY_CORE, KEY_FRAMEWORK_VERSION
-from esphome.core import CORE, EsphomeError, HexInt
+from esphome.core import CORE, EsphomeError, HexInt, MACAddress
 from esphome.coroutine import coroutine_with_priority
 from esphome import automation, pins
 
@@ -78,6 +78,23 @@ CONF_IR_RECEIVER = "ir_receiver"
 CONF_IR_CARRIER_FREQUENCY = "ir_carrier_frequency"
 CONF_PC_HELPER = "pc_helper"
 CONF_PORT = "port"
+# Turning a TV on (wake_packets.cpp): the Bluetooth advert it waits for in standby,
+# and the listener that finds out which one that is.
+CONF_WAKE_PACKETS = "wake_packets"
+CONF_WAKE_LISTEN = "wake_listen"
+# Pairing with a TV's remote to log what its buttons send (remote_learn.cpp).
+CONF_REMOTE_LEARN = "remote_learn"
+CONF_PACKET = "packet"
+CONF_REMOTE_ADDRESS = "remote_address"
+CONF_REMOTE_ADDRESS_TYPE = "remote_address_type"
+CONF_DURATION = "duration"
+CONF_INTERVAL = "interval"
+MAX_WAKE_PACKETS = 16
+# On a host: the report its own remote sends its buttons in, for remote:<bytes>
+# (remote_codes.cpp).
+CONF_REMOTE_CODES = "remote_codes"
+# And who the keyboard tells that host it is, for a TV that takes them from its own remote alone.
+CONF_REMOTE_IDENTITY = "remote_identity"
 # A host slot that is the chip's USB port instead of a Bluetooth host
 # (usb_hid.cpp), and what the port shows the PC it is plugged into.
 CONF_USB = "usb"
@@ -334,6 +351,142 @@ def _appearance(value):
         ) from err
 
 
+# ── A TV remote's own codes ──────────────────────────────────────────────────
+# Some TV remotes send their buttons as numbers of the maker's own, in a report no keyboard
+# has. A host with remote_codes: is told of that report in place of the absolute mouse's,
+# and remote:<bytes> sends it.
+# Both also in hid_report.h: as long as the absolute mouse's part of the keyboard's
+# description, and what one Bluetooth notification is sure to hold.
+REMOTE_CODES_LEN = 54
+REMOTE_REPORT_LEN = 20
+
+
+def _remote_report(description):
+    """The number and the size in bytes of the report a description is of (USB's "Device
+    Class Definition for HID 1.11", 6.2.2)."""
+    at = depth = size = count = bits = 0
+    ids = set()
+    given = set()  # what it sets, or else would take over from the keyboard's own reports
+    needs = {0x04: "usage page (05 or 06)"}
+    field = {
+        0x84: "report number (85)",
+        0x14: "logical minimum (15)",
+        0x24: "logical maximum (25 or 26)",
+        0x74: "report size (75)",
+        0x94: "report count (95)",
+    }
+    while at < len(description):
+        item = description[at]
+        end = at + 1 + (0, 1, 2, 4)[item & 3]
+        value = int.from_bytes(description[at + 1 : end], "little")
+        kind = item & 0xFC
+        given.add(kind)
+        if kind in (0xA4, 0xB4):
+            raise cv.Invalid(f"The description can't have {item:02X}, which is about what comes before or after it")
+        if kind in (0xA0, 0x80):
+            missing = [what for tag, what in (needs if kind == 0xA0 else field).items() if tag not in given]
+            if missing:
+                raise cv.Invalid(f"The description has to set its {' and '.join(missing)} before {item:02X}")
+        if kind == 0xA0:
+            depth += 1
+        elif kind == 0xC0:
+            depth -= 1
+        elif kind == 0x74:
+            size = value
+        elif kind == 0x94:
+            count = value
+        elif kind == 0x84:
+            ids.add(value)
+        elif kind == 0x80:
+            bits += size * count
+        at = end
+        if kind == 0xC0 and depth <= 0:
+            break
+    if at != len(description) or depth != 0 or not description or description[-1] != 0xC0:
+        raise cv.Invalid(
+            "The description is cut short or mistyped: it has to be one collection, A1 to C0, with "
+            "its usage page in front"
+        )
+    if len(ids) != 1:
+        raise cv.Invalid(f"The description has to be of one report with a number, 85 and the number, and has {len(ids)}")
+    number = ids.pop()
+    if not 5 <= number <= 255:
+        raise cv.Invalid(f"The description is of report {number}, a number this keyboard uses itself")
+    if bits % 8 or not 1 <= bits // 8 <= REMOTE_REPORT_LEN:
+        raise cv.Invalid(f"The report has {bits} bits, and has to have 1 to {REMOTE_REPORT_LEN} whole bytes")
+    return number, bits // 8
+
+
+def _remote_codes_parts(text):
+    """What remote_codes: comes to: the description, the number of its report, the size of
+    that, and what is sent as a button is let go, where it isn't zeros."""
+    description, release = [], None
+    for word, found in _hex_words(text):
+        if word == "release" and release is None:
+            release = []
+        elif found is None:
+            raise cv.Invalid(
+                f"'{word}' isn't a byte. {CONF_REMOTE_CODES}: takes what remote:learn logs: the bytes that "
+                "describe the remote's report, in hex, then release and the ones it sends as a button is let go"
+            )
+        else:
+            (description if release is None else release).extend(found)
+    number, size = _remote_report(description)
+    if len(description) > REMOTE_CODES_LEN:
+        raise cv.Invalid(f"The description can have up to {REMOTE_CODES_LEN} bytes, and has {len(description)}")
+    if len(release or ()) > size:
+        raise cv.Invalid(f"The report has {size} bytes, and there are {len(release)} after release")
+    return description, number, size, release or []
+
+
+def _remote_codes(value):
+    value = cv.string_strict(value)
+    _remote_codes_parts(value)
+    return value
+
+
+# ── A host slot that says it is a TV's remote ────────────────────────────────
+# A TV can know its remote by what every Bluetooth device says about itself: its name, who
+# made it and the advert it calls with. A host with remote_identity: is told the remote's in
+# place of the keyboard's own.
+REMOTE_NAME_LEN = 29  # what fits the answer to a scan
+
+
+def _remote_identity_parts(text):
+    """What remote_identity: comes to: the name, who made it (its PnP ID) and the advert.
+    Empty where the last two were left out, and the keyboard's own are used."""
+    name, *rest = (part.strip() for part in text.split("|"))
+    if len(rest) > 2:
+        raise cv.Invalid(
+            f"{CONF_REMOTE_IDENTITY}: takes what remote:learn logs: the remote's name, who made it and "
+            "the advert it calls with, with a | between them"
+        )
+    size = len(name.encode("utf-8"))
+    if not 1 <= size <= REMOTE_NAME_LEN:
+        raise cv.Invalid(f"The remote's name can have 1 to {REMOTE_NAME_LEN} bytes, and has {size}")
+    ids, advert = [], []
+    for part, into in zip(rest, (ids, advert)):
+        for word, found in _hex_words(part) if part else ():
+            if found is None:
+                raise cv.Invalid(f"'{word}' isn't a byte. After the name, {CONF_REMOTE_IDENTITY}: takes bytes in hex")
+            into.extend(found)
+    if ids and (len(ids) != 7 or ids[0] not in (1, 2)):
+        raise cv.Invalid(
+            "Who made the remote is 7 bytes, the first of them 01 or 02, such as 01 34 12 01 00 01 00"
+        )
+    if len(advert) > WAKE_PACKET_LEN:
+        raise cv.Invalid(f"An advert holds up to {WAKE_PACKET_LEN} bytes, and this one has {len(advert)}")
+    if advert:
+        _advert_fields(advert, "advert")
+    return name, ids, advert
+
+
+def _remote_identity(value):
+    value = cv.string_strict(value)
+    _remote_identity_parts(value)
+    return value
+
+
 HOST_SCHEMA = cv.Schema({
     cv.Required(CONF_SLOT): cv.int_range(min=0, max=9),
     # What the host bar, the cards' switcher and an LCD panel call this host,
@@ -356,6 +509,12 @@ HOST_SCHEMA = cv.Schema({
     # watch whose Bluetooth menu lists nothing but audio devices finds an
     # "audio" slot, and once paired uses it as a keyboard, mouse and remote.
     cv.Optional(CONF_APPEARANCE): _appearance,
+    # The report this TV's own remote sends its buttons in, as remote:learn logs it, for
+    # remote:<bytes>. It takes the absolute mouse's place on this host.
+    cv.Optional(CONF_REMOTE_CODES): _remote_codes,
+    # Who this host takes the keyboard for, as remote:learn logs it: its TV's own remote. For
+    # a TV that ignores remote:<bytes> from anything else. It pairs without a passkey.
+    cv.Optional(CONF_REMOTE_IDENTITY): _remote_identity,
     # False: the slot never advertises, a remote page with no radio behind it.
     # Host Actions' tick and the advertise: verb override it; a reflash that
     # changes it drops that override.
@@ -382,6 +541,17 @@ HOST_SCHEMA = cv.Schema({
         ),
     ),
 })
+
+
+def _host_identity(host):
+    """A TV pairs with its remote without a passkey: a remote can neither show nor take one."""
+    if CONF_REMOTE_IDENTITY in host and CONF_PASSKEY in host:
+        raise cv.Invalid(
+            f"A host with {CONF_REMOTE_IDENTITY}: pairs the way a remote does, without a passkey, so "
+            f"take its {CONF_PASSKEY}: out",
+            path=[CONF_PASSKEY],
+        )
+    return host
 
 
 def _host_screen(host):
@@ -581,6 +751,183 @@ def _unique_peer_names(value):
     return value
 
 
+# ── Wake packets ─────────────────────────────────────────────────────────────
+# A TV in standby turns on for one Bluetooth advert, and each make waits for its own. It
+# is given as bytes in hex, as wake:listen logs it, with own where the address it is sent
+# from goes, or own_reversed for its last byte first: only the firmware knows a slot's.
+WAKE_PACKET_LEN = 31  # all a Bluetooth 4 advert holds
+
+
+def _hex_words(text):
+    """The words of bytes written in hex, each with the bytes it stands for, or None."""
+    for word in re.split(r"[\s,:-]+", text.strip().lower()):
+        digits = word.removeprefix("0x")
+        is_hex = re.fullmatch(r"[0-9a-f]|([0-9a-f]{2})+", digits)
+        yield word, bytes.fromhex(digits.zfill(2)) if is_hex else None
+
+
+def _advert_fields(data, what):
+    """What an advert's fields are and where each begins. Each is a length and then that many
+    bytes, the first of which says what it is. A 0 where a length goes ends the advert, with
+    nothing but zeros after it."""
+    fields = []
+    at = 0
+    while at < len(data) and data[at]:
+        if at + 1 + data[at] > len(data):
+            raise cv.Invalid(
+                f"The {what} is cut short or mistyped: byte {at + 1} says {data[at]} more follow "
+                f"it, and {len(data) - at - 1} do"
+            )
+        fields.append((data[at + 1], at + 2, data[at] - 1))
+        at += 1 + data[at]
+    if at == 0 or any(byte != 0 for byte in data[at:]):
+        raise cv.Invalid(f"The {what} is mistyped: byte {at + 1} has to be the length of the next field")
+    return fields
+
+
+def _wake_bytes(conf):
+    """A wake_packets entry as the firmware takes it: the bytes, where the address it is
+    sent from goes, and whether that is reversed. 0 stands for nowhere, since a packet's
+    first byte is always a length."""
+    remote = conf.get(CONF_REMOTE_ADDRESS)
+    data = []
+    own_at = 0
+    own_reversed = False
+    for word, found in _hex_words(conf[CONF_PACKET]):
+        if word in ("own", "own_reversed"):
+            if own_at:
+                raise cv.Invalid("A packet can hold the address it is sent from once")
+            own_at, own_reversed = len(data), word == "own_reversed"
+            if remote is None:
+                data += [0] * 6  # the firmware's to fill in
+            else:
+                data += remote.parts[::-1] if own_reversed else remote.parts
+        elif found is None:
+            raise cv.Invalid(
+                f"'{word}' isn't a byte. packet: takes the bytes in hex, such as \"02 01 06\", "
+                "with own where the sending address goes"
+            )
+        else:
+            data += found
+    if len(data) > WAKE_PACKET_LEN:
+        raise cv.Invalid(f"A packet holds up to {WAKE_PACKET_LEN} bytes, and this one has {len(data)}")
+    _advert_fields(data, "packet")
+    return data, 0 if remote else own_at, own_reversed
+
+
+def _wake_name(value):
+    """The name `wake:<name>` uses. Same rule as an IR code's, EspidfBleKeyboard::valid_style_id."""
+    value = cv.string_strict(value)
+    if re.fullmatch(r"[a-z0-9_]{1,15}", value) is None:
+        raise cv.Invalid(f"'{value}' cannot be a wake packet's name — use 1-15 characters of a-z, 0-9 or _")
+    if value == "listen":
+        raise cv.Invalid("wake:listen is the listener, so a packet needs another name")
+    return value
+
+
+def _wake_public(address, hint):
+    """A device's own public address: the first byte of one is never odd."""
+    if address.parts[0] & 1:
+        raise cv.Invalid(f"{address} isn't a public Bluetooth address. {hint}")
+    return address
+
+
+WAKE_PACKET_SCHEMA = cv.Schema({
+    cv.Required(CONF_NAME): _wake_name,
+    cv.Required(CONF_PACKET): cv.string_strict,
+    # Whose address it is sent from: the active host's unless a slot is named. Or
+    # the TV's own remote's, for a TV that only listens to that.
+    cv.Optional(CONF_SLOT): cv.int_range(min=0, max=9),
+    cv.Optional(CONF_REMOTE_ADDRESS): cv.mac_address,
+    cv.Optional(CONF_REMOTE_ADDRESS_TYPE): cv.one_of("public", "random", lower=True),
+    cv.Optional(CONF_DURATION, default="8s"): cv.All(
+        cv.positive_time_period_milliseconds,
+        cv.Range(min=cv.TimePeriod(milliseconds=100), max=cv.TimePeriod(seconds=60)),
+    ),
+    # Bluetooth's own limits, but for the last quarter second.
+    cv.Optional(CONF_INTERVAL, default="30ms"): cv.All(
+        cv.positive_time_period_milliseconds,
+        cv.Range(min=cv.TimePeriod(milliseconds=20), max=cv.TimePeriod(seconds=10)),
+    ),
+})
+
+
+def _wake_packet(value):
+    value = WAKE_PACKET_SCHEMA(value)
+    remote = value.get(CONF_REMOTE_ADDRESS)
+    if remote is None:
+        if CONF_REMOTE_ADDRESS_TYPE in value:
+            raise cv.Invalid(f"{CONF_REMOTE_ADDRESS_TYPE}: goes with {CONF_REMOTE_ADDRESS}:",
+                             path=[CONF_REMOTE_ADDRESS_TYPE])
+    elif CONF_SLOT in value:
+        raise cv.Invalid(
+            f"A packet is sent from a host slot's address or from {CONF_REMOTE_ADDRESS}:, not both",
+            path=[CONF_SLOT],
+        )
+    elif value.get(CONF_REMOTE_ADDRESS_TYPE) != "random":
+        _wake_public(remote, f"If the listener shows it as random, add {CONF_REMOTE_ADDRESS_TYPE}: random")
+    elif remote.parts[0] >> 6 in (1, 2):
+        # The stack takes the other two kinds alone.
+        raise cv.Invalid(
+            f"{remote} is an address its owner changes every few minutes, so nothing else can send as it",
+            path=[CONF_REMOTE_ADDRESS],
+        )
+    _wake_bytes(value)
+    return value
+
+
+def _wake_listen(value):
+    """true, or the address of the TV to listen as: only then does the radio pass on
+    an advert meant for that TV alone."""
+    if isinstance(value, str) and ":" in value:
+        return _wake_public(cv.mac_address(value), f"Use {CONF_WAKE_LISTEN}: true")
+    try:
+        return cv.boolean(value)
+    except cv.Invalid as err:
+        raise cv.Invalid("Expected true, false or the TV's Bluetooth address, such as AA:BB:CC:DD:EE:FF") from err
+
+
+def _remote_learn(value):
+    """true, or the address of the one remote to learn, whatever it says it is."""
+    if isinstance(value, str) and ":" in value:
+        return cv.mac_address(value)
+    try:
+        return cv.boolean(value)
+    except cv.Invalid as err:
+        raise cv.Invalid("Expected true, false or the remote's Bluetooth address, such as AA:BB:CC:DD:EE:FF") from err
+
+
+def _wake(config):
+    """What the packets and the listener have to agree on between them."""
+    public = {}  # address: what wants it
+    names = set()
+    for packet in config.get(CONF_WAKE_PACKETS, []):
+        name = packet[CONF_NAME]
+        if name in names:
+            raise cv.Invalid(f"Two wake packets are called '{name}' — each needs its own name",
+                             path=[CONF_WAKE_PACKETS])
+        names.add(name)
+        if packet.get(CONF_SLOT, 0) >= config[CONF_HOST_SLOTS]:
+            raise cv.Invalid(
+                f"Wake packet '{name}' is on slot {packet[CONF_SLOT]}, but with host_slots: "
+                f"{config[CONF_HOST_SLOTS]} the slots run from 0 to {config[CONF_HOST_SLOTS] - 1}",
+                path=[CONF_WAKE_PACKETS],
+            )
+        if CONF_REMOTE_ADDRESS in packet and packet.get(CONF_REMOTE_ADDRESS_TYPE) != "random":
+            public.setdefault(str(packet[CONF_REMOTE_ADDRESS]), f"wake packet '{name}'")
+    listen = config[CONF_WAKE_LISTEN]
+    if isinstance(listen, MACAddress):
+        public.setdefault(str(listen), f"{CONF_WAKE_LISTEN}:")
+    if len(public) > 1:
+        raise cv.Invalid(
+            "The ESP32 has one public Bluetooth address, and it can't be "
+            + " and ".join(f"{address} for {whose}" for address, whose in public.items())
+            + (f". Take {CONF_WAKE_LISTEN}: out once you have the packet" if isinstance(listen, MACAddress) else ""),
+            path=[CONF_WAKE_LISTEN if isinstance(listen, MACAddress) else CONF_WAKE_PACKETS],
+        )
+    return config
+
+
 def _validate_max_key_hold(value):
     """0 disables the auto-release; anything else must be long enough to be a
     deliberate hold rather than a value that fights the press itself."""
@@ -698,7 +1045,7 @@ def _usb_host(config):
             f"the slots run from 0 to {config[CONF_HOST_SLOTS] - 1}",
             path=[CONF_HOSTS],
         )
-    for key in (CONF_PASSKEY, CONF_APPEARANCE, CONF_ADVERTISE):
+    for key in (CONF_PASSKEY, CONF_APPEARANCE, CONF_ADVERTISE, CONF_REMOTE_CODES, CONF_REMOTE_IDENTITY):
         if key in host:
             raise cv.Invalid(
                 f"Host slot {slot} is the USB port, which has no Bluetooth, so {key}: "
@@ -868,6 +1215,15 @@ CONFIG_SCHEMA = cv.All(
         # The PC Helper: the real cursor, monitor layout, volume and app in
         # front, from docs/pc_helper.bat on the PC that is the active host.
         cv.Optional(CONF_PC_HELPER): PC_HELPER_SCHEMA,
+        # Turn a TV on over Bluetooth with wake:<name>, and listen for the packet its
+        # own remote sends with wake:listen (wake_packets.cpp).
+        cv.Optional(CONF_WAKE_PACKETS): cv.All(
+            cv.ensure_list(_wake_packet),
+            cv.Length(max=MAX_WAKE_PACKETS, msg=f"At most {MAX_WAKE_PACKETS} wake packets"),
+        ),
+        cv.Optional(CONF_WAKE_LISTEN, default=False): _wake_listen,
+        # Log what a TV remote's buttons send with remote:learn (remote_learn.cpp).
+        cv.Optional(CONF_REMOTE_LEARN, default=False): _remote_learn,
         cv.Optional(CONF_CUSTOM_TEXT_ID): cv.ensure_list(cv.use_id(cg.EntityBase)),
         cv.Optional(CONF_SOURCES): cv.All(
             cv.ensure_list(_validate_source),
@@ -882,7 +1238,7 @@ CONFIG_SCHEMA = cv.All(
         cv.Optional(CONF_EXPOSE_BUTTONS, default=True): cv.boolean,
         cv.Optional(CONF_HIDE_BUTTONS): cv.ensure_list(cv.use_id(button.Button)),
         cv.Optional(CONF_HOST_SLOTS, default=4): cv.int_range(min=1, max=10),
-        cv.Optional(CONF_HOSTS): cv.All(cv.ensure_list(cv.All(HOST_SCHEMA, _host_screen))),
+        cv.Optional(CONF_HOSTS): cv.All(cv.ensure_list(cv.All(HOST_SCHEMA, _host_identity, _host_screen))),
         # A board on its own power: VBUS from the USB cable, through a divider
         # to 3.3 V, so pulling the cable out reads as unplugged rather than as
         # the PC asleep.
@@ -916,6 +1272,7 @@ CONFIG_SCHEMA = cv.All(
     }).extend(cv.COMPONENT_SCHEMA),
     _web_control_schema,
     _pc_helper_key_chars,
+    _wake,
     _usb_host,
 )
 
@@ -980,8 +1337,8 @@ def _sdkconfig_default(name, value):
 
 def _bluetooth_logs(config):
     """Build in as much of Bluedroid's own logging as bluetooth_logs asks for."""
-    # The GATT client (CONFIG_BT_GATTC_ENABLE) stays in the build, though nothing
-    # here calls it and it is 41 KB: it is what answers an indication a host
+    # The GATT client (CONFIG_BT_GATTC_ENABLE) stays in the build, though only
+    # remote_learn: calls it and it is 41 KB: it is what answers an indication a host
     # sends the keyboard. Android sends its Service Changed indication to every
     # bonded device, subscribed or not, and waits 30 seconds for the answer; a
     # keyboard built without the client never gives one. Leaving it out was
@@ -998,6 +1355,18 @@ def _bluetooth_logs(config):
             # hand is left with theirs rather than given two.
             if not any(str(key).startswith(stem) for key in user):
                 _sdkconfig_default(f"{stem}_ERROR", True)
+
+
+def _goto_needs_a_way(desk):
+    """Whether mouse_goto has to look for its way over a desktop (goto_route.h). It goes
+    down half the desktop's height from the primary's top, across, then up or down, and on
+    monitors side by side that all have that row, those runs never leave them."""
+    monitors = desk.get(CONF_MONITORS, [])
+    primary = next((mon for mon in monitors if mon[CONF_PRIMARY]), None)
+    if primary is None:
+        return False
+    row = primary[CONF_Y] + desk[CONF_SCREEN_HEIGHT] // 2
+    return any(not mon[CONF_Y] + 16 <= row < mon[CONF_Y] + mon[CONF_HEIGHT] - 16 for mon in monitors)
 
 
 def _usb_to_code(var, host, config):
@@ -1021,6 +1390,103 @@ def _usb_to_code(var, host, config):
     # The descriptors come from usb_hid.cpp, not esp_tinyusb's Kconfig defaults.
     add_idf_sdkconfig_option("CONFIG_TINYUSB_DESC_USE_ESPRESSIF_VID", False)
     add_idf_sdkconfig_option("CONFIG_TINYUSB_DESC_USE_DEFAULT_PID", False)
+
+
+def _wake_to_code(var, config):
+    """The wake packets and the listener (wake_packets.cpp), and learning a remote's
+    buttons (remote_learn.cpp). Nothing of any is built for a config with none."""
+    packets = config.get(CONF_WAKE_PACKETS, [])
+    listen = config[CONF_WAKE_LISTEN]
+    learn = config[CONF_REMOTE_LEARN]
+    if not packets and not listen and not learn:
+        return
+    from esphome.components.esp32 import add_idf_sdkconfig_option, get_esp32_variant
+
+    cg.add_define("USE_BLE_KB_WAKE")
+    # On by default; the scan parameters also put the stack's own address back.
+    add_idf_sdkconfig_option("CONFIG_BT_BLE_42_SCAN_EN", True)
+    public = listen if isinstance(listen, MACAddress) else None
+    for packet in packets:
+        data, own_at, own_reversed = _wake_bytes(packet)
+        remote = packet.get(CONF_REMOTE_ADDRESS)
+        source = "WAKE_FROM_SLOT"
+        if remote is not None:
+            source = "WAKE_FROM_RANDOM" if packet.get(CONF_REMOTE_ADDRESS_TYPE) == "random" else "WAKE_FROM_PUBLIC"
+            if source == "WAKE_FROM_PUBLIC":
+                public = remote
+        cg.add(var.add_wake_packet(cg.StructInitializer(
+            espidf_ble_keyboard_ns.struct("WakePacket"),
+            ("name", packet[CONF_NAME]),
+            ("data", cg.ArrayInitializer(*(HexInt(byte) for byte in data))),
+            ("len", len(data)),
+            ("own_at", own_at),
+            ("own_reversed", own_reversed),
+            ("slot", packet.get(CONF_SLOT, -1)),
+            ("source", getattr(espidf_ble_keyboard_ns, source)),
+            ("remote", cg.ArrayInitializer(*(HexInt(part) for part in (remote.parts if remote else [0] * 6)))),
+            # Bluetooth counts it in 0.625 ms
+            ("interval", int(packet[CONF_INTERVAL].total_milliseconds * 1.6)),
+            ("duration_ms", int(packet[CONF_DURATION].total_milliseconds)),
+        )))
+    if public is not None:
+        cg.add(var.set_wake_public_address(cg.ArrayInitializer(*(HexInt(part) for part in public.parts))))
+    if listen:
+        cg.add_define("USE_BLE_KB_WAKE_LISTEN")
+        cg.add(var.set_wake_listen_as_tv(isinstance(listen, MACAddress)))
+        # Report each different packet of a device once, not each device once: a
+        # remote can send more than one kind. The ESP32-C2 has no such choice.
+        variant = get_esp32_variant()
+        if variant != "ESP32C2":
+            chip = {"ESP32": "BTDM", "ESP32C3": "BT_CTRL", "ESP32S3": "BT_CTRL"}.get(variant, "BT_LE")
+            _sdkconfig_default(f"CONFIG_{chip}_SCAN_DUPL_TYPE_DATA_DEVICE", True)
+    if learn:
+        # It keeps the radio quiet the way the listener does, so USE_BLE_KB_WAKE too.
+        cg.add_define("USE_BLE_KB_REMOTE_LEARN")
+        # The reports of one remote that can be listened to at once: 5 without this.
+        _sdkconfig_default("CONFIG_BT_GATTC_NOTIF_REG_MAX", 16)
+        if isinstance(learn, MACAddress):
+            cg.add(var.set_learn_only(cg.ArrayInitializer(*(HexInt(part) for part in learn.parts))))
+
+
+def _remote_codes_to_code(var, host):
+    """A host's remote_codes: (remote_codes.cpp). Not built for a config with none."""
+    description, number, size, release = _remote_codes_parts(host[CONF_REMOTE_CODES])
+    cg.add_define("USE_BLE_KB_REMOTE_CODES")
+    cg.add(var.add_remote_codes(cg.StructInitializer(
+        espidf_ble_keyboard_ns.struct("RemoteCodes"),
+        ("slot", host[CONF_SLOT]),
+        ("id", number),
+        ("size", size),
+        ("len", len(description)),
+        ("description", cg.ArrayInitializer(*(HexInt(byte) for byte in description))),
+        ("release", cg.ArrayInitializer(*(HexInt(byte) for byte in release or [0]))),
+    )))
+
+
+def _remote_identity_to_code(var, host):
+    """A host's remote_identity: (RemoteIdentity). Not built for a config with none."""
+    name, ids, advert = _remote_identity_parts(host[CONF_REMOTE_IDENTITY])
+    # One host told something else than the others is what remote_codes: has the code for.
+    cg.add_define("USE_BLE_KB_REMOTE_CODES")
+    cg.add_define("USE_BLE_KB_REMOTE_IDENTITY")
+    # The kind of device it is stands in the advert, and a host can ask for it once more when
+    # it has connected. appearance: on the same host goes before the remote's.
+    for kind, at, size in _advert_fields(advert, "advert") if advert else ():
+        if kind != 0x19 or size < 2:
+            continue
+        if CONF_APPEARANCE in host:
+            advert[at : at + 2] = int(host[CONF_APPEARANCE]).to_bytes(2, "little")
+        else:
+            cg.add(var.set_host_slot_appearance(host[CONF_SLOT], HexInt(int.from_bytes(advert[at : at + 2], "little"))))
+        break
+    cg.add(var.add_remote_identity(cg.StructInitializer(
+        espidf_ble_keyboard_ns.struct("RemoteIdentity"),
+        ("slot", host[CONF_SLOT]),
+        ("name", name),
+        ("ids", cg.ArrayInitializer(*(HexInt(byte) for byte in ids or [0]))),
+        ("len", len(advert)),
+        ("advert", cg.ArrayInitializer(*(HexInt(byte) for byte in advert or [0]))),
+    )))
 
 
 async def to_code(config):
@@ -1051,6 +1517,8 @@ async def to_code(config):
         cg.add(var.set_mouse_goto_scale_y(config[CONF_MOUSE_GOTO_SCALE_Y]))
     for mon in config.get(CONF_MONITORS, []):
         cg.add(var.add_monitor(mon[CONF_X], mon[CONF_Y], mon[CONF_WIDTH], mon[CONF_HEIGHT], mon[CONF_PRIMARY]))
+    if any(_goto_needs_a_way(desk) for desk in (config, *config.get(CONF_HOSTS, []))):
+        cg.add_define("USE_BLE_KB_GOTO_ROUTE")
     cg.add(var.set_keyboard_layout(config[CONF_KEYBOARD_LAYOUT]))
     cg.add(var.set_unicode_input(UNICODE_INPUTS[config[CONF_UNICODE_INPUT]]))
 
@@ -1091,6 +1559,8 @@ async def to_code(config):
         except ImportError:
             pass
 
+    _wake_to_code(var, config)
+
     if CONF_HOSTS in config:
         for host in config[CONF_HOSTS]:
             if CONF_NAME in host:
@@ -1104,6 +1574,10 @@ async def to_code(config):
                 cg.add(var.set_host_slot_appearance(host[CONF_SLOT], host[CONF_APPEARANCE]))
             if CONF_ADVERTISE in host:
                 cg.add(var.set_host_slot_advertise(host[CONF_SLOT], host[CONF_ADVERTISE]))
+            if CONF_REMOTE_CODES in host:
+                _remote_codes_to_code(var, host)
+            if CONF_REMOTE_IDENTITY in host:
+                _remote_identity_to_code(var, host)
             # _host_screen gives both sizes to every host with a desktop of its own.
             if CONF_SCREEN_WIDTH in host:
                 cg.add_define("USE_BLE_KB_HOST_MONITORS")

@@ -314,7 +314,7 @@ These are used in macros, Host Actions, on-connect actions, YAML `button` `actio
 - Clicks: `left_click`, `right_click`, `middle_click`, `mouse_click:<mask>` (1 left, 2 right, 4 middle).
 - Relative: `mouse_move:<x>:<y>` (−127…127), `mouse_scroll:<n>`.
 - Absolute: `mouse_abs:<x%>:<y%>`, `mouse_abs_px:<x>:<y>`, `mouse_abs_mon:<idx>:<x%>:<y%>`, `mouse_abs_save`, `mouse_abs_restore`.
-- `mouse_goto:<x>:<y>`: Windows virtual-desktop pixels.
+- `mouse_goto:<x>:<y>`: Windows virtual-desktop pixels. Its way there follows `monitors`: list every one, placed as Windows has them, with the primary marked.
 - `pc_click:<x>:<y>[:look|:<app>]`: needs the PC Helper.
 
 **Flow**
@@ -344,6 +344,10 @@ These are used in macros, Host Actions, on-connect actions, YAML `button` `actio
 - `press_button:<object_id>`: presses another ESPHome button.
 - `ha_action:<domain>.<action>;<key>=<value>;…`: needs `ha_action: true`. `ha_action:script.<name>` runs a script; `ha_action:button.<name>` (or `input_button.<name>`) presses that button.
 - `ir:<name>[:<times>[:<gap ms>]]`.
+- `wake:<name>`: turns a TV on over Bluetooth with a packet from `wake_packets`. The next step runs at once, so wait for the TV: `wake:tv | wait:connected:20000 | ok`.
+- `wake:listen[:<seconds>[:<dBm>]]`: logs what a TV's own remote sends. Needs `wake_listen`. Nothing logged on a press: the remote is still connected to its TV (Samsung Smart Monitor), or the button uses infrared. Any key but Power may turn on a TV that stays connected in standby: use `home`.
+- `remote:learn[:<seconds>]`: pairs the keyboard with a TV's Bluetooth remote and logs each button as the step that sends the same, such as `consumer:0x30`, or `remote:02` for a code only its TV knows. Needs `remote_learn`. Unplug the TV, run it, put the remote in pairing mode, wait for `Ready`, press the buttons. Ends after 60 s without a press. The remote then has to be paired with its TV again. Nothing logged: most likely infrared.
+- `remote:<bytes>`: presses a button of the TV's own remote by a code only that TV knows, up to 20 bytes in hex, such as `remote:02`. Needs `remote_codes` in that host's `hosts:` entry, and that host active and connected. The bytes come from `remote:learn`: never make them up.
 - `lcd:<text>`: up to 64 chars, shown on `@msg` lines.
 - `<key>=<number>`: runs that key's Host Action with `{value}` replaced.
 - `screen_search`, `screen_search:<name>`, `screen_keys:<name>`, `screen_keys:off`.
@@ -563,6 +567,11 @@ Hardware and extras:
 - `peers`: up to 4 linked keyboards, each `{name, url, username, password}`.
 - `pc_helper: {key: 16-64 chars, port: 6123}`.
 - IR: `ir_transmitter`, `ir_receiver` (remote_transmitter/remote_receiver ids), `ir_carrier_frequency` (38kHz).
+- `wake_packets`: up to 16 packets that turn a TV on, each `{name, packet}`, with the name in 1-15 chars of a-z 0-9 _.
+  - `packet` is up to 31 bytes in hex, with `own` or `own_reversed` where the sending address goes. They come from `wake:listen` or from somebody who knows that TV's: never make them up.
+  - Optional: `slot` 0-9 or `remote_address` (the TV's own remote), for whose address it is sent from; `remote_address_type` public/random; `duration` 100ms-60s; `interval` 20ms-10s.
+- `wake_listen`: the TV's Bluetooth address, or true without it, adds `wake:listen` for finding a packet. Take it out afterwards.
+- `remote_learn`: true, or one remote's Bluetooth address, adds `remote:learn` for finding what a TV remote's buttons send. Take it out afterwards.
 - `bluetooth_logs` warnings/errors/none, `release_classic_bt_memory` (true).
 - `usb_vbus_pin`: a GPIO reading VBUS, for the USB host on a board with its own power (not on the S31).
 
@@ -571,8 +580,10 @@ Hardware and extras:
 - `name` 1-120 chars.
 - `passkey`, `passkey_mode`, `layout`, `key_delay_ms`, `unicode_input`.
 - `appearance`: keyboard/audio/number.
+- `remote_codes`: the line `remote:learn` logs for a TV whose remote sends codes only that TV knows, for `remote:<bytes>`. No absolute mouse (`mouse_abs`, `mouse_goto`) on that host. If the TV ignores the codes at first, unplug it for a moment, or unpair the keyboard on the TV and pair it again.
+- `remote_identity`: the second line `remote:learn` logs, `"<name> | <PnP ID, 7 bytes> | <advert>"`, the last two optional. Makes the slot show up as the TV's own remote, for a TV that ignores `remote:<bytes>` from anything else. Afterwards unpair the keyboard on the TV and pair it again, under the remote's name. That host pairs without a passkey, so no `passkey` beside it. Never make it up.
 - `advertise`: false makes a remote-only page with no host.
-- `usb`: keyboard/mouse/all makes the slot the chip's USB port, a host plugged in with a cable. ESP32-S3 or S31 only, one host at most, and not with `passkey`, `appearance` or `advertise`. `keyboard` includes media keys and power/sleep, so the media remote works over it.
+- `usb`: keyboard/mouse/all makes the slot the chip's USB port, a host plugged in with a cable. ESP32-S3 or S31 only, one host at most, and not with `passkey`, `appearance`, `remote_codes`, `remote_identity` or `advertise`. `keyboard` includes media keys and power/sleep, so the media remote works over it.
 - `monitors`, `screen_width`, `screen_height`.
 - `actions`: a `{name: action}` map of Host Actions, ≤255 chars each, up to 48.
 
