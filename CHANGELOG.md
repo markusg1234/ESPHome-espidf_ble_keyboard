@@ -29,6 +29,13 @@ web control page shows the matching version badge.
   that name each other can't loop.
 
 ### Fixed
+- **A custom remote style could seem to have deleted itself, and then be lost.** When the keyboard was
+  short of memory for a long style, the web page showed no custom styles, and saving another one went
+  over it. The page now says it could not read them and keeps asking. Saving and deleting go by what the
+  keyboard has at that moment, so they can't hit a style another browser saved either.
+- **A restore cut off part-way lost the styles and icons it had not written back yet.** The old ones now
+  stay until the new ones are saved. The page counts as it goes, asks before it is closed part-way, and
+  skips icons the keyboard already has.
 - **A key's size in a grid beside other sections, or in a group's panel**, set only its height. It
   now sets the width too, and the key is round unless given another shape; **fill** keeps the old
   look. A grid on its own line still stretches its keys across the remote.
