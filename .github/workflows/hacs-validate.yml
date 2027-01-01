@@ -26,8 +26,7 @@ jobs:
     name: HACS plugin
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
+      # No checkout step: the action reads the repository through GitHub's API.
       - name: HACS validation
         uses: hacs/action@main
         with:
