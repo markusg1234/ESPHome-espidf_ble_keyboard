@@ -12,6 +12,7 @@
 #include "esp_gatt_defs.h"
 #include "esp_gatt_common_api.h"
 #include "esp_bt_defs.h"
+#include "esp_idf_version.h"
 #include "nvs.h"
 #include "esp_random.h"
 #include "esp_timer.h"
@@ -190,6 +191,11 @@ static esp_ble_addr_type_t s_directed_addr_type = BLE_ADDR_TYPE_PUBLIC;
 // silent until the next host switch — which from the outside is indisting-
 // uishable from a host that simply has not come back.
 static std::atomic<bool> s_adv_running{false};
+// For ESP_GAP_BLE_AUTH_CMPL_EVT: whose keys came last, since a host that is back after
+// pairing earlier hands over none, and whether link_slot_ is known for certain
+// (slot_certain_). Bluedroid's callbacks only.
+static esp_bd_addr_t s_keys_from = {};
+static bool s_link_slot_certain = true;
 static std::atomic<uint32_t> s_adv_attempt_ms{0};
 // Long enough that a slow stack is not talked over, short enough that a host
 // looking for this keyboard finds it before anyone gives up and reaches for the
@@ -685,7 +691,11 @@ static void gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param
             break;
 #endif
         case ESP_GAP_BLE_SEC_REQ_EVT:
-            esp_ble_gap_security_rsp(param->ble_security.ble_req.bd_addr, true);
+            esp_ble_gap_security_rsp(param->ble_security.ble_req.bd_addr,
+                                     s_instance == nullptr || s_instance->may_pair_(param->ble_security.ble_req.bd_addr));
+            break;
+        case ESP_GAP_BLE_KEY_EVT:
+            memcpy(s_keys_from, param->ble_security.ble_key.bd_addr, sizeof(esp_bd_addr_t));
             break;
         case ESP_GAP_BLE_PASSKEY_REQ_EVT:
             if (s_instance && s_use_static_passkey) {
@@ -713,28 +723,34 @@ static void gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param
                     // Matched by identity, so a phone that reconnected on a fresh
                     // resolvable address is still recognised as the slot's owner.
                     int8_t known = s_instance->find_slot_for_peer(param->ble_security.auth_cmpl.bd_addr);
-                    if (known >= 0) {
+                    // The slot it connected to, whatever has been switched to since.
+                    const uint8_t slot = s_instance->slot_linked_(param->ble_security.auth_cmpl.bd_addr);
+                    // A bonded slot belongs to its host until it is forgotten.
+                    // An unoccupied slot, or one holding an address whose bond
+                    // is gone (restored backup, cleared stale bond), is free to
+                    // take — refusing those would strand the owner. So is one we
+                    // can no longer identify, where the owner returning on a
+                    // rotated address looks exactly like a stranger.
+                    const bool taken = s_instance->get_host_slot(slot).occupied &&
+                                       s_instance->host_slot_bonded(slot) &&
+                                       s_instance->host_slot_identifiable(slot);
+                    const bool just_paired = memcmp(s_keys_from, param->ble_security.auth_cmpl.bd_addr,
+                                                    sizeof(esp_bd_addr_t)) == 0;
+                    if (known == (int8_t) slot ||
+                        (known >= 0 && !just_paired && (taken || !s_link_slot_certain))) {
                         ESP_LOGI(TAG, "Reconnected host already in slot %d", known);
+                    } else if (taken) {
+                        s_instance->queue_host_reject(param->ble_security.auth_cmpl.bd_addr, slot, false);
+                        refused = true;
                     } else {
-                        uint8_t slot = s_instance->active_host_slot();
-                        // A bonded slot belongs to its host until it is forgotten.
-                        // An unoccupied slot, or one holding an address whose bond
-                        // is gone (restored backup, cleared stale bond), is free to
-                        // take — refusing those would strand the owner. So is one we
-                        // can no longer identify, where the owner returning on a
-                        // rotated address looks exactly like a stranger.
-                        if (s_instance->get_host_slot(slot).occupied && s_instance->host_slot_bonded(slot) &&
-                            s_instance->host_slot_identifiable(slot)) {
-                            s_instance->queue_host_reject(param->ble_security.auth_cmpl.bd_addr, slot);
-                            refused = true;
-                        } else {
-                            // New host — assign to the active slot
-                            s_instance->assign_host_slot_(
-                                slot,
-                                param->ble_security.auth_cmpl.bd_addr,
-                                (esp_ble_addr_type_t) param->ble_security.auth_cmpl.addr_type);
-                            s_instance->save_host_slots_();
-                        }
+                        // New host, or one that paired on this slot after another: the
+                        // pairing it has fits only here, so that one is free again.
+                        if (known >= 0) s_instance->clear_moved_host_((uint8_t) known, slot);
+                        s_instance->assign_host_slot_(
+                            slot,
+                            param->ble_security.auth_cmpl.bd_addr,
+                            (esp_ble_addr_type_t) param->ble_security.auth_cmpl.addr_type);
+                        s_instance->save_host_slots_();
                     }
                     if (!refused) {
                         s_instance->queue_paired_state(true);
@@ -795,6 +811,7 @@ static void gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param
                 }
                 // Advertising restart is handled in DISCONNECT_EVT to avoid duplicate restarts.
             }
+            memset(s_keys_from, 0, sizeof(esp_bd_addr_t));
             break;
         case ESP_GAP_BLE_REMOVE_BOND_DEV_COMPLETE_EVT:
             // Only update paired state if we're actually connected.
@@ -1147,7 +1164,9 @@ static void gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_
             ESP_LOGI(TAG, "GATTS: Connected");
             s_adv_running = false;   // the controller stops advertising on connect
             if (s_instance) {
-                s_instance->set_connected(true, param->connect.conn_id);
+                s_link_slot_certain = s_instance->slot_certain_();
+                s_instance->set_connected(true, param->connect.conn_id,
+                                          (int8_t) s_instance->slot_called_(param->connect.remote_bda));
                 memcpy(s_instance->peer_addr_, param->connect.remote_bda, sizeof(esp_bd_addr_t));
                 s_instance->queue_host_mac_update();
             }
@@ -1407,6 +1426,17 @@ void EspidfBleKeyboard::load_host_slots_() {
     }
 
     nvs_close(handle);
+
+    // Up to 1.24.0 a slot could be given the identity of another slot's host. It gets
+    // its own again when its host connects.
+    for (uint8_t i = 0; i < MAX_HOST_SLOTS; i++) {
+        for (uint8_t j = 0; j < MAX_HOST_SLOTS && hosts_[i].occupied && hosts_[i].has_identity; j++) {
+            if (j == i || !hosts_[j].occupied) continue;
+            if (memcmp(hosts_[i].identity, hosts_[j].addr, sizeof(esp_bd_addr_t)) != 0) continue;
+            ESP_LOGW(TAG, "Host slot %u held the identity of slot %u's host; dropped", i, j);
+            hosts_[i].has_identity = false;
+        }
+    }
 }
 
 bool EspidfBleKeyboard::peer_is_bonded(const esp_bd_addr_t addr) const {
@@ -1631,32 +1661,47 @@ bool EspidfBleKeyboard::peer_irk(const esp_bd_addr_t addr, uint8_t out[16]) cons
     return true;
 }
 
-int8_t EspidfBleKeyboard::find_slot_for_peer(const esp_bd_addr_t addr) const {
-    esp_bd_addr_t peer_id;
-    bool have_peer_id = peer_identity_addr(addr, peer_id);
+int8_t EspidfBleKeyboard::find_slot_for_peer(const esp_bd_addr_t peer) const {
+    // Copied first: peer_addr_ is often what is asked about, and a disconnect clears it.
+    esp_bd_addr_t addr;
+    memcpy(addr, peer, sizeof(esp_bd_addr_t));
+    auto slot_where = [this](auto &&is_it) -> int8_t {
+        for (uint8_t i = 0; i < MAX_HOST_SLOTS; i++)
+            if (hosts_[i].occupied && is_it(hosts_[i])) return (int8_t) i;
+        return -1;
+    };
+    // Raw match first — it is free, and covers every host that uses a public
+    // address as well as a slot whose stored address has not rotated yet.
+    int8_t slot = slot_where([&](const HostSlot &h) { return memcmp(h.addr, addr, sizeof(esp_bd_addr_t)) == 0; });
+    if (slot >= 0) return slot;
 
-    for (uint8_t i = 0; i < MAX_HOST_SLOTS; i++) {
-        if (!hosts_[i].occupied) continue;
-        // Raw match first — it is free, and covers every host that uses a public
-        // address as well as a slot whose stored address has not rotated yet.
-        if (memcmp(hosts_[i].addr, addr, sizeof(esp_bd_addr_t)) == 0) return (int8_t) i;
-        if (!have_peer_id) continue;
-        // The identity we remembered for this slot is the reliable comparison:
-        // it is the one value that does not go stale when the host rotates.
-        if (hosts_[i].has_identity &&
-            memcmp(hosts_[i].identity, peer_id, sizeof(esp_bd_addr_t)) == 0)
-            return (int8_t) i;
-        // The slot may also hold the identity itself, if that is what the stack
-        // reported when it was assigned.
-        if (memcmp(hosts_[i].addr, peer_id, sizeof(esp_bd_addr_t)) == 0) return (int8_t) i;
-        // Otherwise compare identities, so a phone that came back on a fresh
-        // resolvable address is still recognised as the host that owns the slot.
-        esp_bd_addr_t slot_id;
-        if (peer_identity_addr(hosts_[i].addr, slot_id) &&
-            memcmp(slot_id, peer_id, sizeof(esp_bd_addr_t)) == 0)
-            return (int8_t) i;
-    }
-    return -1;
+    // Otherwise by identity, so a phone that came back on a fresh resolvable address
+    // is still recognised as the host that owns the slot.
+    with_bond_list([&](const esp_ble_bond_dev_t *list, int count) {
+        // The identity of the host bonded under an address, or nullptr. Matched either
+        // way round, as peer_id_keys_() does.
+        static const esp_bd_addr_t none = {};
+        auto identity_of = [&](const esp_bd_addr_t a) -> const uint8_t * {
+            for (int i = 0; i < count; i++) {
+                const auto &dev = list[i];
+                if ((dev.bond_key.key_mask & ESP_BLE_ID_KEY_MASK) == 0) continue;
+                const uint8_t *id = dev.bond_key.pid_key.static_addr;
+                if (memcmp(dev.bd_addr, a, sizeof(esp_bd_addr_t)) != 0 && memcmp(id, a, sizeof(esp_bd_addr_t)) != 0) continue;
+                return memcmp(id, none, sizeof(esp_bd_addr_t)) != 0 ? id : nullptr;
+            }
+            return nullptr;
+        };
+        const uint8_t *id = identity_of(addr);
+        if (id == nullptr) return;
+        auto same = [&](const uint8_t *other) { return other != nullptr && memcmp(other, id, sizeof(esp_bd_addr_t)) == 0; };
+        // The bond a slot's own address has says whose the slot is.
+        slot = slot_where([&](const HostSlot &h) { return same(h.addr) || same(identity_of(h.addr)); });
+        // Without one it is the identity remembered for the slot, which does not go stale
+        // when the host rotates, but was another host's now and then up to 1.24.0.
+        if (slot < 0)
+            slot = slot_where([&](const HostSlot &h) { return h.has_identity && identity_of(h.addr) == nullptr && same(h.identity); });
+    });
+    return slot;
 }
 
 bool EspidfBleKeyboard::host_slot_identifiable(uint8_t slot) const {
@@ -2219,14 +2264,16 @@ void EspidfBleKeyboard::remember_host_identity_() {
     // address in use, so once a phone rotates away from the one the slot stored,
     // nothing can map that slot back to an identity. Catching it here is what
     // makes the address survive the rotation.
-    esp_bd_addr_t identity;
-    if (!peer_identity_addr(peer_addr_, identity)) return;
+    // One copy for both questions: a host that hangs up in between clears peer_addr_,
+    // and its identity must not end up on whichever slot is active by then.
+    esp_bd_addr_t peer, identity;
+    memcpy(peer, peer_addr_, sizeof(esp_bd_addr_t));
+    if (!peer_identity_addr(peer, identity)) return;
 
-    int8_t slot = find_slot_for_peer(peer_addr_);
-    // A connected peer belongs to the slot that was advertising for it, which is
-    // the fallback when its stored address has already gone stale.
-    if (slot < 0) slot = (int8_t) active_slot_;
-    if (slot < 0 || slot >= (int8_t) MAX_HOST_SLOTS || !hosts_[slot].occupied) return;
+    // One on no slot is about to be refused, or is given its slot as its pairing
+    // completes, and then comes by here again.
+    const int8_t slot = find_slot_for_peer(peer);
+    if (slot < 0 || !hosts_[slot].occupied) return;
 
     if (hosts_[slot].has_identity &&
         memcmp(hosts_[slot].identity, identity, sizeof(esp_bd_addr_t)) == 0)
@@ -2244,10 +2291,13 @@ void EspidfBleKeyboard::remember_host_identity_() {
 void EspidfBleKeyboard::reject_host_() {
     char addr_str[18];
     format_bd_addr(reject_addr_, addr_str);
-    ESP_LOGW(TAG, "Refused %s: slot %u is bonded; forget it first", addr_str, reject_slot_);
+    if (reject_elsewhere_)
+        ESP_LOGW(TAG, "Refused %s: it is paired on slot %u; forget it there first", addr_str, reject_slot_);
+    else
+        ESP_LOGW(TAG, "Refused %s: slot %u is bonded; forget it first", addr_str, reject_slot_);
 #ifdef USE_BLE_KB_HOST_EVENTS
-    // on_pair_refused names the device by its identity, which only the bond
-    // about to be removed still holds.
+    // on_pair_refused names the device by its identity, which only its bond
+    // holds, and that may be about to be removed.
     std::string refused = addr_str;
     esp_bd_addr_t identity;
     if (peer_identity_addr(reject_addr_, identity)) {
@@ -2256,9 +2306,12 @@ void EspidfBleKeyboard::reject_host_() {
         refused = id_str;
     }
 #endif
-    // Removes this peer's bond only — the slot owner's bond is a separate entry.
-    esp_ble_remove_bond_device(reject_addr_);
-    bond_log_record(BOND_LOSS_REJECT, 0, reject_slot_, reject_addr_);
+    // Removes this peer's bond only — the slot owner's bond is a separate entry. One
+    // turned away because of the bond it has on another slot keeps that.
+    if (!reject_elsewhere_) {
+        esp_ble_remove_bond_device(reject_addr_);
+        bond_log_record(BOND_LOSS_REJECT, 0, reject_slot_, reject_addr_);
+    }
     if (is_connected_) esp_ble_gatts_close(s_gatts_if, conn_id_);
     // The close is asynchronous, so is_connected_ is still true this pass. Drop any
     // publish still queued for this peer rather than announce a host we just
@@ -3681,6 +3734,16 @@ bool EspidfBleKeyboard::delete_macro(uint8_t index) {
     return true;
 }
 
+// The slot a host had before it paired on another one. Its name stays with the slot, as
+// in a move (assign_host_slot_).
+void EspidfBleKeyboard::clear_moved_host_(uint8_t slot, uint8_t to) {
+    ESP_LOGW(TAG, "Host slot %u is empty now: its host paired on slot %u", slot, to);
+    hosts_[slot].occupied = false;
+    hosts_[slot].has_identity = false;
+    memset(hosts_[slot].addr, 0, sizeof(esp_bd_addr_t));
+    memset(hosts_[slot].identity, 0, sizeof(esp_bd_addr_t));
+}
+
 void EspidfBleKeyboard::assign_host_slot_(uint8_t slot, const esp_bd_addr_t addr, esp_ble_addr_type_t addr_type) {
     if (slot >= MAX_HOST_SLOTS) return;
     // Check if this address is already in another slot
@@ -3760,6 +3823,56 @@ bool EspidfBleKeyboard::switch_settled_() const {
 
 bool EspidfBleKeyboard::switch_room_() const {
     return switch_settled_() && heap_caps_get_free_size(MALLOC_CAP_8BIT) >= SWITCH_FLOOR;
+}
+
+// Bluedroid's own note of which of this keyboard's addresses a link was made to. It writes
+// nothing when it has no such link. Weak, as it isn't part of ESP-IDF's public API.
+extern "C" __attribute__((weak)) void BTM_ReadConnectionAddr(uint8_t *remote_bda, uint8_t *local_addr, uint8_t *addr_type);
+
+// Whether a host that connects now can only mean the active slot. Just after a switch it may
+// have answered the slot before: a connection is announced a little after it is made.
+bool EspidfBleKeyboard::slot_certain_() const {
+    return previous_slot_ < 0 || millis() - switch_started_ms_.load() >= SWITCH_SETTLE_MS;
+}
+
+// The slot whose address this host connected to. Each slot has an address of its own, so
+// that is the one it belongs on.
+uint8_t EspidfBleKeyboard::slot_called_(const esp_bd_addr_t peer) const {
+    if (slot_certain_() || BTM_ReadConnectionAddr == nullptr) return active_slot_;
+    esp_bd_addr_t remote, local = {};
+    uint8_t type = 0;
+    memcpy(remote, peer, sizeof(esp_bd_addr_t));
+    BTM_ReadConnectionAddr(remote, local, &type);
+    for (uint8_t i = 0; i < host_slots_; i++)
+        if (memcmp(slot_addrs_[i], local, sizeof(esp_bd_addr_t)) == 0) return i;
+    return active_slot_;
+}
+
+// The slot of the host that is connected, or about to be announced.
+uint8_t EspidfBleKeyboard::slot_linked_(const esp_bd_addr_t peer) const {
+    const int8_t slot = link_slot_.load();
+    return slot >= 0 ? (uint8_t) slot : slot_called_(peer);
+}
+
+// Whether a device that asks to pair may. It has one pairing with this keyboard, whichever
+// slot that was made on: another one replaces it, and from then on the device is cut off
+// each time it connects to its first slot. So one that is paired on another slot is turned
+// away and keeps that pairing, unless it can't be reached on that slot any more. And unless
+// the ESP-IDF underneath has dropped the pairing by the time it asks: refused, the device
+// would be left with none, so there it pairs, and moves to this slot.
+bool EspidfBleKeyboard::may_pair_(const esp_bd_addr_t peer) {
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 1, 1) || \
+    (ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 6) && ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(6, 0, 0)) || \
+    (ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 4, 5) && ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(5, 5, 0))
+    const int8_t slot = find_slot_for_peer(peer);
+    if (slot < 0 || slot >= (int8_t) host_slots_ || slot == (int8_t) slot_linked_(peer) ||
+        !slot_broadcasts((uint8_t) slot) || !peer_is_bonded(peer))
+        return true;
+    queue_host_reject(peer, (uint8_t) slot, true);
+    return false;
+#else
+    return true;
+#endif
 }
 
 // Whether switch_host() goes ahead now. If so, a switch left waiting from before
