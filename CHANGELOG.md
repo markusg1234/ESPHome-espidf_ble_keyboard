@@ -27,6 +27,9 @@ web control page shows the matching version badge.
   its host, as `remote:learn` logs it, gives the keyboard that remote's name, maker and advert there. A Samsung
   Smart Monitor then takes its remote's codes, but has to be asked by infrared to pair, and connects to one
   remote at a time.
+- **A PC's CPU load and free memory**, from the PC Helper: `pc_cpu` and `pc_mem_free`, in %, on panels and
+  pots, and as Home Assistant sensors for each PC. Off until `$Stats` is set in the new `pc_helper.bat`, to
+  the seconds between readings.
 - **Home Assistant buttons by name**: `ha_action:button.<name>` presses that button, as
   `ha_action:script.<name>` runs a script, instead of failing in Home Assistant.
 

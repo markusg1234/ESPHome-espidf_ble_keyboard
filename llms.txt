@@ -140,6 +140,7 @@ A settings object, where a kind takes one, always comes right after the kind nam
   - So do `@battery`, `@layout` and `@last` (last key pressed, by its label).
   - So do `@station` (last spare pressed, per host), `@keys` (text being spelled on a screen keyboard), `@msg` (set by the `lcd:<text>` action) and `@timer` (time left on the soonest `after:` timer: `29 min`, then seconds in the last minute).
   - These four start blank and show `--` until set.
+  - With the PC Helper (`pc_helper:` in the YAML), for the active host's PC: `pc_volume` (`34%`), `pc_mute` (on/off), `pc_app` (the app in front), and with `$Stats` set in `pc_helper.bat`, `pc_cpu` (load, `34%`) and `pc_mem_free` (`65%`).
   - Anything else is a `sources:` key from the YAML (1-16 chars, a-z 0-9 _). The device formats it with unit and decimals. An unknown key shows `--`.
 - **Line tokens:**
   - `sm`/`lg`/`xl` (11/18/24 px) and `left`/`centre`/`center`/`right`.
@@ -603,6 +604,7 @@ YAML actions: `espidf_ble_keyboard.run_action` (`id`, `action`), `.hold_action` 
 - `sensor` `type`:
   - `rssi` (default, `update_interval` 10s), `active_host`.
   - `presence_count`, `presence_rssi` (`slot:` required; need `presence_scan`).
+  - `pc_cpu`, `pc_mem_free`: a PC's CPU load and free memory in % (`slot:` required; need `pc_helper:`, and `$Stats` set in that PC's `pc_helper.bat`).
 - `text_sensor` `type`, for the HA cards:
   - `hidden_buttons` (default), `hold_buttons`, `repeat_buttons`, `remote_style`, `key_names`.
   - `lcd` (LCD values for the card), `host_mac`.

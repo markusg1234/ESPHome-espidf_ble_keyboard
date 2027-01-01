@@ -1,11 +1,13 @@
 // The PC Helper (docs/pc_helper.bat): what HID can't tell the keyboard — where
-// the cursor really is, the monitor layout, the volume and the app in front —
-// sent from the PC in signed UDP datagrams (pc_helper_msg.h has their rules).
+// the cursor really is, the monitor layout, the volume, the app in front, the CPU
+// load and the free memory — sent from the PC in signed UDP datagrams
+// (pc_helper_msg.h has their rules).
 // Built only when the YAML has a `pc_helper:` block (USE_BLE_KB_PC_HELPER).
 //
 // Every reading belongs to one host slot, the one the helper says it runs on,
 // and is used only while that slot is the active host and the helper has been
-// heard within the last 10 s. Nothing here waits on the PC: with no helper,
+// heard within the last 10 s; a pc_cpu or pc_mem_free sensor follows its own
+// slot, active or not. Nothing here waits on the PC: with no helper,
 // or a stale one, every feature behaves exactly as it does without this file.
 #include "espidf_ble_keyboard.h"
 
@@ -172,6 +174,13 @@ void EspidfBleKeyboard::pc_helper_take_(const char *buf, size_t len, const socka
     }
     // Said in every full datagram, so a helper whose clicks go off says so too.
     if (m.has_monitors) c->presses = m.presses == 1;
+    // So are the CPU load and free memory. After a quiet spell the old ones say
+    // nothing, so they wait for the next full datagram.
+    if (m.has_monitors || stale) {
+        if (c->cpu != m.cpu || c->mem != m.mem) readings = true;
+        c->cpu = m.cpu;
+        c->mem = m.mem;
+    }
     // The answer to the last pc_click, logged once.
     if (m.press != 0 && m.press == pc_press_seq_ && (int8_t) m.slot == pc_press_slot_ && pc_press_done_ != m.press) {
         pc_press_done_ = m.press;
@@ -249,7 +258,40 @@ void EspidfBleKeyboard::pc_helper_lcd_values_(std::vector<std::pair<std::string,
     if (c.volume >= 0) out.emplace_back("pc_volume", std::to_string((int) c.volume) + "%");
     if (c.mute >= 0) out.emplace_back("pc_mute", c.mute ? "on" : "off");
     if (c.app[0]) out.emplace_back("pc_app", c.app);
+    if (c.cpu >= 0) out.emplace_back("pc_cpu", std::to_string((int) c.cpu) + "%");
+    if (c.mem >= 0) out.emplace_back("pc_mem_free", std::to_string((int) c.mem) + "%");
 }
+
+#ifdef USE_BLE_KB_PC_SENSORS
+void EspidfBleKeyboard::add_pc_sensor(uint8_t slot, bool mem, sensor::Sensor *s) {
+    if (s != nullptr && slot < MAX_HOST_SLOTS) pc_sensors_.push_back({slot, mem, -1, s});
+}
+
+// The pc_cpu and pc_mem_free sensors: each PC's readings whichever host is active, and
+// unknown once its helper has gone quiet. Apart from pc_helper_poll_, which a goto's wait
+// also runs on another task: states are published from the loop alone.
+void EspidfBleKeyboard::pc_helper_sensors_() {
+    const uint32_t now = millis();
+    if (now - pc_sensors_ms_ < 1000 || pc_helper_mutex_ == nullptr) return;
+    if (xSemaphoreTake(pc_helper_mutex_, 0) != pdTRUE) return;  // in use: the next pass will do
+    pc_sensors_ms_ = now;
+    int8_t cpu[MAX_HOST_SLOTS], mem[MAX_HOST_SLOTS];
+    memset(cpu, -1, sizeof(cpu));
+    memset(mem, -1, sizeof(mem));
+    for (const auto &e : pc_helpers_) {
+        if (e.slot < 0 || !heard_lately(e.heard_ms, now)) continue;
+        cpu[e.slot] = e.cpu;
+        mem[e.slot] = e.mem;
+    }
+    xSemaphoreGive(pc_helper_mutex_);
+    for (auto &p : pc_sensors_) {
+        const int8_t v = p.mem ? mem[p.slot] : cpu[p.slot];
+        if (p.shown == v) continue;
+        p.shown = v;
+        p.sensor->publish_state(v < 0 ? NAN : (float) v);
+    }
+}
+#endif
 
 // pc_mute, and pc_app=<name>[,<name>…], for if: and once:. False, so the caller
 // carries on with its own sources, for any other key or before there is a reading.
@@ -667,6 +709,8 @@ void EspidfBleKeyboard::append_pc_helper_json(std::string &json) {
         json += "]";
         if (c.volume >= 0) json += ",\"volume\":" + std::to_string(c.volume);
         if (c.mute >= 0) json += c.mute ? ",\"mute\":true" : ",\"mute\":false";
+        if (c.cpu >= 0) json += ",\"cpu\":" + std::to_string(c.cpu);
+        if (c.mem >= 0) json += ",\"mem\":" + std::to_string(c.mem);
         json += ",\"app\":\"";
         json += c.app;  // a-z, 0-9, . _ - by the time it is stored
         json += "\"";

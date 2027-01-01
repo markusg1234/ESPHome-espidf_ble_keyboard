@@ -2533,6 +2533,9 @@ std::string EspidfBleKeyboard::host_label(uint8_t slot) const {
 
 std::vector<std::pair<std::string, std::string>> EspidfBleKeyboard::lcd_values() const {
     std::vector<std::pair<std::string, std::string>> out;
+#ifdef USE_BLE_KB_PC_HELPER
+    out.reserve(sources_.size() + 17);  // pc_cpu and pc_mem_free, on top of those below
+#endif
     // The most there can be: 12 built-ins, the PC Helper's 3 and the sources.
     // Fewer, and the list grows part-way, briefly holding two copies of itself.
     out.reserve(sources_.size() + 15);
@@ -2579,7 +2582,7 @@ std::vector<std::pair<std::string, std::string>> EspidfBleKeyboard::lcd_values()
         }
     }
 #ifdef USE_BLE_KB_PC_HELPER
-    pc_helper_lcd_values_(out);  // pc_volume, pc_mute, pc_app
+    pc_helper_lcd_values_(out);  // pc_volume, pc_mute, pc_app, pc_cpu, pc_mem_free
 #endif
 
     for (const auto &src : sources_) {
@@ -4885,6 +4888,9 @@ void EspidfBleKeyboard::loop() {
 #endif
 #ifdef USE_BLE_KB_PC_HELPER
     pc_helper_poll_();
+#ifdef USE_BLE_KB_PC_SENSORS
+    pc_helper_sensors_();
+#endif
 #endif
 #ifdef USE_BLE_KB_USB
     usb_loop_();  // the PC on the USB port: plugged in, asleep, or gone

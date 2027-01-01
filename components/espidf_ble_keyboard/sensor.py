@@ -6,9 +6,10 @@ from esphome.const import (
     STATE_CLASS_MEASUREMENT,
     STATE_CLASS_TOTAL_INCREASING,
     UNIT_DECIBEL_MILLIWATT,
+    UNIT_PERCENT,
 )
 import esphome.final_validate as fv
-from . import EspidfBleKeyboard, espidf_ble_keyboard_ns
+from . import CONF_PC_HELPER, EspidfBleKeyboard, espidf_ble_keyboard_ns
 
 DEPENDENCIES = ["espidf_ble_keyboard"]
 
@@ -21,8 +22,11 @@ TYPE_RSSI = "rssi"
 TYPE_ACTIVE_HOST = "active_host"
 TYPE_PRESENCE_COUNT = "presence_count"
 TYPE_PRESENCE_RSSI = "presence_rssi"
-TYPES = (TYPE_RSSI, TYPE_ACTIVE_HOST, TYPE_PRESENCE_COUNT, TYPE_PRESENCE_RSSI)
+TYPE_PC_CPU = "pc_cpu"
+TYPE_PC_MEM_FREE = "pc_mem_free"
+TYPES = (TYPE_RSSI, TYPE_ACTIVE_HOST, TYPE_PRESENCE_COUNT, TYPE_PRESENCE_RSSI, TYPE_PC_CPU, TYPE_PC_MEM_FREE)
 PRESENCE_TYPES = (TYPE_PRESENCE_COUNT, TYPE_PRESENCE_RSSI)
+PC_TYPES = (TYPE_PC_CPU, TYPE_PC_MEM_FREE)
 
 
 def _sensor_schema(config):
@@ -69,6 +73,21 @@ def _sensor_schema(config):
                 cv.Required(CONF_SLOT): cv.int_range(min=0, max=9),
             }
         )(config)
+    if sensor_type in PC_TYPES:
+        # How busy the PC on this slot is, or how much of its memory is free, from
+        # its PC Helper, whichever host is active; unknown once that PC has gone quiet.
+        return sensor.sensor_schema(
+            unit_of_measurement=UNIT_PERCENT,
+            accuracy_decimals=0,
+            state_class=STATE_CLASS_MEASUREMENT,
+            icon="mdi:cpu-64-bit" if sensor_type == TYPE_PC_CPU else "mdi:memory",
+        ).extend(
+            {
+                cv.Required(CONF_KEYBOARD_ID): cv.use_id(EspidfBleKeyboard),
+                cv.Required(CONF_TYPE): cv.one_of(*TYPES, lower=True),
+                cv.Required(CONF_SLOT): cv.int_range(min=0, max=9),
+            }
+        )(config)
     return sensor.sensor_schema(
         accuracy_decimals=0,
         state_class=STATE_CLASS_MEASUREMENT,
@@ -95,7 +114,19 @@ def _needs_presence_scan(config):
     return config
 
 
-FINAL_VALIDATE_SCHEMA = _needs_presence_scan
+def _needs_pc_helper(config):
+    if config.get(CONF_TYPE) not in PC_TYPES:
+        return config
+    fconf = fv.full_config.get()
+    keyboard = fconf.get_config_for_path(fconf.get_path_for_id(config[CONF_KEYBOARD_ID])[:-1])
+    if CONF_PC_HELPER not in keyboard:
+        raise cv.Invalid(
+            f"type: {config[CONF_TYPE]} needs pc_helper: under espidf_ble_keyboard:", path=[CONF_TYPE]
+        )
+    return config
+
+
+FINAL_VALIDATE_SCHEMA = cv.All(_needs_presence_scan, _needs_pc_helper)
 
 
 async def to_code(config):
@@ -113,3 +144,6 @@ async def to_code(config):
         cg.add(parent.add_presence_count_sensor(config[CONF_SLOT], var))
     elif sensor_type == TYPE_PRESENCE_RSSI:
         cg.add(parent.add_presence_rssi_sensor(config[CONF_SLOT], var))
+    elif sensor_type in PC_TYPES:
+        cg.add_define("USE_BLE_KB_PC_SENSORS")
+        cg.add(parent.add_pc_sensor(config[CONF_SLOT], sensor_type == TYPE_PC_MEM_FREE, var))

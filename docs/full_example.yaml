@@ -594,6 +594,16 @@ sensor:
       - sliding_window_moving_average:
           window_size: 3
           send_every: 1
+  # - platform: espidf_ble_keyboard   # a PC's CPU load; needs pc_helper: and $Stats in its pc_helper.bat
+  #   keyboard_id: my_keyboard
+  #   type: pc_cpu
+  #   slot: 0
+  #   name: "PC CPU"
+  # - platform: espidf_ble_keyboard   # and its free memory
+  #   keyboard_id: my_keyboard
+  #   type: pc_mem_free
+  #   slot: 0
+  #   name: "PC Free Memory"
 
   - platform: wifi_signal
     id: wifi_db

@@ -3,7 +3,7 @@
 // sockets, HMAC or ESPHome, so the rules can be tested on a PC
 // (local/pc-helper-host). One datagram is
 //
-//   v=1;s=<slot>;n=<counter>[;c=x,y][;q=ms][;k=mark][;m=x,y,w,h,p|…][;vol=0-100][;mute=0|1][;app=name];h=<32 hex>
+//   v=1;s=<slot>;n=<counter>[;c=x,y][;q=ms][;k=mark][;m=x,y,w,h,p|…][;vol=0-100][;mute=0|1][;app=name][;cpu=0-100][;mem=0-100];h=<32 hex>
 //
 // h is the first 16 bytes of HMAC-SHA256(key, everything before ";h="). n rises
 // with every datagram a helper sends (milliseconds since 1970), which is
@@ -11,6 +11,10 @@
 // the helper sends all of them every 2 s anyway. q is how long the cursor had been
 // still when it was read, and k answers the keyboard's "m <mark>": a reading taken
 // after the keyboard asked, which is how a goto knows the cursor has landed.
+//
+// cpu is how busy the CPU is and mem how much memory is free, both in %, while the
+// helper's $Stats is on. They and pr go in every datagram that has m, so one with m and
+// without them says that they are off.
 //
 // pr=1 says its $Clicks is on. A datagram answering the keyboard's pc_click adds
 // r=<the click>;did=<what it did>;what=<the window>. The click itself goes the
@@ -46,6 +50,8 @@ struct PcHelperMsg {
   PcHelperMonitor mon[PC_HELPER_MAX_MONITORS]{};
   int16_t volume{-1};  // -1 when the datagram carries none
   int8_t mute{-1};
+  int8_t cpu{-1};
+  int8_t mem{-1};
   bool has_app{false};
   char app[PC_HELPER_APP_LEN + 1]{};
   bool has_quiet{false};
@@ -195,6 +201,12 @@ inline bool pc_helper_parse(const char *msg, size_t len, PcHelperMsg &out) {
     } else if (klen == 4 && memcmp(p, "mute", 4) == 0) {
       if (!pc_helper_int(v, stop, n[0]) || (n[0] != 0 && n[0] != 1)) return false;
       out.mute = (int8_t) n[0];
+    } else if (klen == 3 && memcmp(p, "cpu", 3) == 0) {
+      if (!pc_helper_int(v, stop, n[0]) || n[0] < 0 || n[0] > 100) return false;
+      out.cpu = (int8_t) n[0];
+    } else if (klen == 3 && memcmp(p, "mem", 3) == 0) {
+      if (!pc_helper_int(v, stop, n[0]) || n[0] < 0 || n[0] > 100) return false;
+      out.mem = (int8_t) n[0];
     } else if (klen == 3 && memcmp(p, "app", 3) == 0) {
       // A process name, lowercase: what if:pc_app=… compares and a panel shows.
       const size_t alen = stop - v;

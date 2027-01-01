@@ -1,6 +1,6 @@
 @echo off
 rem pc_helper.bat - tells an espidf_ble_keyboard what Bluetooth can't: where the cursor
-rem really is, the monitor layout, the volume and the app in front. Set the values
+rem really is, the monitors, the volume, the app in front, CPU and memory. Set the values
 rem under Settings, then double-click it: it runs as a tray icon. To start it with
 rem Windows, put a shortcut to it in the Startup folder (Win+R, shell:startup).
 rem Troubleshooting: "set BLEKB_CONSOLE=1" first, then run it in a console to see what
@@ -17,6 +17,7 @@ $Port     = 6123                                               # pc_helper: port
 $Key      = 'paste-the-key-from-the-yaml'                      # pc_helper: key: in its YAML
 $Slot     = 0                                                  # this PC's host slot, counting from 0 as hosts: does
 $Clicks   = $false                                             # $true lets pc_click: click on this PC; so could anyone with the key
+$Stats    = 0                                                  # seconds between readings of CPU load and free memory (pc_cpu, pc_mem_free), 2 or more, such as 5; 0 sends neither
 # ------------------------------------------------------------------------------
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -31,6 +32,7 @@ public static class BlekbPc {
   [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
   public struct POINT { public int X; public int Y; }
   public static int[] Cursor() { POINT p; GetCursorPos(out p); return new int[] { p.X, p.Y }; }
   // The process behind the window in front: "chrome", "vlc". Never its title.
@@ -40,6 +42,25 @@ public static class BlekbPc {
     uint pid;
     GetWindowThreadProcessId(h, out pid);
     try { return Process.GetProcessById((int) pid).ProcessName; } catch { return ""; }
+  }
+  // How busy all cores were since the last call, 0-100, or -1 on the first one.
+  static long idle0, all0;
+  public static int Cpu() {
+    long idle, kernel, user;
+    if (!GetSystemTimes(out idle, out kernel, out user)) return -1;
+    long all = kernel + user, di = idle - idle0, da = all - all0;   // kernel has the idle time in it
+    bool first = all0 == 0;
+    idle0 = idle; all0 = all;
+    if (first || da <= 0) return -1;
+    return (int) Math.Round(Math.Max(0.0, Math.Min(100.0, 100.0 * (da - di) / da)));
+  }
+  [StructLayout(LayoutKind.Sequential)] struct MEMORY { public uint Size; public uint Used; public ulong A, B, C, D, E, F, G; }
+  [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx(ref MEMORY m);
+  // How much of the memory is free, 0-100: what Task Manager's % in use leaves.
+  public static int MemFree() {
+    MEMORY m = new MEMORY();
+    m.Size = (uint) Marshal.SizeOf(typeof(MEMORY));
+    return GlobalMemoryStatusEx(ref m) && m.Used <= 100 ? 100 - (int) m.Used : -1;
   }
 }
 
@@ -225,14 +246,17 @@ function Get-AppName {
   return $a
 }
 # The datagram's text before its signature. $full adds everything but the cursor;
-# q is how long the cursor has been still, and k the keyboard's mark it answers.
-function Get-Body([int[]]$cur, [bool]$full, [string]$mon, [int[]]$audio, [string]$app, [long]$q = 0, [string]$k = '') {
+# q is how long the cursor has been still, k the keyboard's mark it answers, and
+# $cpu and $mem how busy the CPU is and how much memory is free, -1 for no reading.
+function Get-Body([int[]]$cur, [bool]$full, [string]$mon, [int[]]$audio, [string]$app, [long]$q = 0, [string]$k = '', [int]$cpu = -1, [int]$mem = -1) {
   $b = "v=1;s=$Slot;n=$(Next-Counter);c=$($cur[0]),$($cur[1]);q=$([Math]::Min($q, 86400000))"
   if ($k) { $b += ";k=$k" }
   if ($full) {
     $b += ";m=$mon"
     if ($audio[0] -ge 0) { $b += ";vol=$($audio[0]);mute=$($audio[1])" }
     if ($app) { $b += ";app=$app" }
+    if ($cpu -ge 0) { $b += ";cpu=$cpu" }
+    if ($mem -ge 0) { $b += ";mem=$mem" }
     if ($Clicks) { $b += ';pr=1' }
   }
   return $b
@@ -277,6 +301,8 @@ $script:ready = $false; $script:resolveAt = -10000; $script:ackAt = -100000; $sc
 $script:cur = @(0, 0); $script:curSentAt = 0; $script:fullAt = -100000
 $script:mon = ''; $script:monAt = -100000; $script:app = ''; $script:appAt = -100000
 $script:audio = @(-1, -1); $script:audioAt = -100000
+$script:cpu = -1; $script:mem = -1; $script:statsAt = 0
+if ($Stats -gt 0) { [void][BlekbPc]::Cpu() }   # the first load is counted from here
 $script:seen = @(0, 0); $script:movedAt = 0
 # The cursor now, and when it last moved: what q= says.
 function Read-Cursor([long]$t) {
@@ -329,13 +355,18 @@ function Step {
     $script:audioAt = $t; $v = [BlekbAudio]::Read()
     if ($v[0] -ne $script:audio[0] -or $v[1] -ne $script:audio[1]) { $script:audio = $v; $full = $true }
   }
+  # These change nearly every time, so they never cause a datagram: they go with the
+  # full one sent every 2 s.
+  if ($Stats -gt 0 -and $t - $script:statsAt -ge 1000 * [Math]::Max(2, $Stats)) {
+    $script:statsAt = $t; $script:cpu = [BlekbPc]::Cpu(); $script:mem = [BlekbPc]::MemFree()
+  }
   if ($t - $script:fullAt -ge 2000) { $full = $true }
   $c = Read-Cursor $t
   $moved = $c[0] -ne $script:cur[0] -or $c[1] -ne $script:cur[1]
   if ($full -or ($moved -and $t - $script:curSentAt -ge 50)) {
     $script:cur = $c; $script:curSentAt = $t
     if ($full) { $script:fullAt = $t }
-    Send-Body (Get-Body $c $full $script:mon $script:audio $script:app ($t - $script:movedAt))
+    Send-Body (Get-Body $c $full $script:mon $script:audio $script:app ($t - $script:movedAt) '' $script:cpu $script:mem)
   }
 }
 

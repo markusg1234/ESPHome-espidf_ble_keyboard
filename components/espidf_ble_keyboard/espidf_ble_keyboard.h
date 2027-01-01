@@ -819,6 +819,11 @@ class EspidfBleKeyboard : public Component
   }
   /// Every helper heard since boot, as /pc gives them to the page.
   void append_pc_helper_json(std::string &json);
+#ifdef USE_BLE_KB_PC_SENSORS
+  /// The PC on one host slot, whichever host is active: its free memory with `mem`, else
+  /// its CPU load, both in %.
+  void add_pc_sensor(uint8_t slot, bool mem, sensor::Sensor *s);
+#endif
 #endif
 #ifdef USE_BLE_KB_WAKE
 
@@ -2108,6 +2113,8 @@ class EspidfBleKeyboard : public Component
     PcHelperMonitor mon[PC_HELPER_MAX_MONITORS]{};
     int16_t volume{-1};
     int8_t mute{-1};
+    int8_t cpu{-1};        // CPU load and free memory in %, -1 while its $Stats is off
+    int8_t mem{-1};
     char app[PC_HELPER_APP_LEN + 1]{};
     bool presses{false};   // its pc_helper.bat has $Clicks on (pr=1)
     uint32_t acked_ms{0};  // when it was last told ok
@@ -2158,6 +2165,17 @@ class EspidfBleKeyboard : public Component
   void pc_helper_finish_goto_(int32_t x, int32_t y);
   bool pc_helper_save_cursor_();
   bool pc_helper_restore_cursor_();
+#ifdef USE_BLE_KB_PC_SENSORS
+  struct PcSensor {
+    uint8_t slot;
+    bool mem;      // free memory, else the CPU load
+    int8_t shown;  // the last reading published, -1 for unknown
+    sensor::Sensor *sensor;
+  };
+  std::vector<PcSensor> pc_sensors_;
+  uint32_t pc_sensors_ms_{0};
+  void pc_helper_sensors_();
+#endif
 #endif
 #ifdef USE_BLE_KB_USB
   // The USB port (usb_hid.cpp). Which of its interfaces a report goes to.

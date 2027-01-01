@@ -1413,7 +1413,7 @@ A button is its action name, or <code>["spare1","Netflix"]</code> to label it &m
 <div class="hid-panel" id="pc-panel">
 <button class="hid-toggle" id="pc-toggle">PC Helper &#9662;</button>
 <div class="hid-body" id="pc-body">
-<div style="font-size:12px;color:var(--muted);margin:6px 0">What Bluetooth can't tell the keyboard &mdash; where a Windows PC's cursor really is, its monitors, its volume and the app in front &mdash; from <code>docs/pc_helper.bat</code>, which runs on the PC as a tray icon. With it, <code>mouse_goto</code> lands exactly and learns the PC's scale, and LCD panels, pots and <code>if:</code> can use <code>pc_volume</code>, <code>pc_mute</code> and <code>pc_app</code>; <code>pc_click</code> clicks on its screen without moving the cursor. The keyboard needs <code>pc_helper:</code> with a <code>key:</code> in its YAML &mdash; see the README.</div>
+<div style="font-size:12px;color:var(--muted);margin:6px 0">What Bluetooth can't tell the keyboard &mdash; where a Windows PC's cursor really is, its monitors, its volume, the app in front, how busy its CPU is and how much memory is free &mdash; from <code>docs/pc_helper.bat</code>, which runs on the PC as a tray icon. With it, <code>mouse_goto</code> lands exactly and learns the PC's scale, and LCD panels, pots and <code>if:</code> can use <code>pc_volume</code>, <code>pc_mute</code>, <code>pc_app</code> and, with <code>$Stats</code> set in the .bat, <code>pc_cpu</code> and <code>pc_mem_free</code>; <code>pc_click</code> clicks on its screen without moving the cursor. The keyboard needs <code>pc_helper:</code> with a <code>key:</code> in its YAML &mdash; see the README.</div>
 <!--feature:pc_helper-->
 <div id="pc-list"></div>
 <!--/feature:pc_helper-->
@@ -9297,6 +9297,8 @@ function presetText(sel,layout){
       const parts=[it.ip,it.fresh?'heard '+pcAgo(it.age)+' ago':'not heard for '+pcAgo(it.age)];
       if(it.app)parts.push(it.app);
       if(it.volume!=null)parts.push('volume '+it.volume+'%'+(it.mute?', muted':''));
+      if(it.cpu!=null)parts.push('CPU '+it.cpu+'%');
+      if(it.mem!=null)parts.push('memory '+it.mem+'% free');
       if(it.cursor)parts.push('cursor '+it.cursor[0]+','+it.cursor[1]);
       if(it.monitors&&it.monitors.length)parts.push(it.monitors.length+' monitor'+(it.monitors.length>1?'s':''));
       if(it.presses)parts.push('clicks on');

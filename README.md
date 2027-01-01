@@ -31,7 +31,7 @@ This is a custom [ESPHome](https://esphome.io) component that turns an ESP32 int
 * **IR Codes:** With an IR LED and receiver on the ESP32, learn codes from your remotes on the web page and send them with `ir:<name>` from any key, macro or Host Action. The same hardware can show up in Home Assistant as an infrared emitter and receiver. See [IR codes](#ir-codes).
 * **Turn a TV On over Bluetooth:** Send the wake packet a TV listens for in standby with `wake:<name>`, from any key, macro or Host Action. A listener logs what the TV's own remote sends, to find it. See [Turning a TV on over Bluetooth](#turning-a-tv-on-over-bluetooth).
 * **Learn a TV Remote's Buttons:** Pair a TV's Bluetooth remote with the keyboard for a moment, and the log shows each button as the step that sends the same, down to codes that only its TV knows, such as an app's own button. See [Learning a remote's buttons](#learning-a-remotes-buttons).
-* **PC Helper:** A small tray app for Windows, `docs/pc_helper.bat`, tells the keyboard what Bluetooth can't: where the cursor really is, the monitor layout, the volume and the app in front. `mouse_goto` then lands exactly, and panels, pots and `if:` can use the PC's volume and app. See [PC Helper](#pc-helper).
+* **PC Helper:** A small tray app for Windows, `docs/pc_helper.bat`, tells the keyboard what Bluetooth can't: where the cursor really is, the monitor layout, the volume, the app in front, how busy the CPU is and how much memory is free. `mouse_goto` then lands exactly, and panels, pots and `if:` can use the PC's volume and app. See [PC Helper](#pc-helper).
 * **Host Select and Events:** The hosts as a Home Assistant drop-down that switches on a pick and follows every switch, and YAML triggers for a host connecting, leaving, being switched to, or a stranger being refused. See [`select`](#select-platform-espidf_ble_keyboard) and [Host events](#host-events).
 * **Keyboard LED Feedback:** Expose host-side Num Lock, Caps Lock, and Scroll Lock LED state as ESPHome binary sensors. Updated whenever the host writes a HID output report.
 * **Battery Level:** Report a real charge percentage over the BLE Battery Service, so the host's Bluetooth settings show it like any other wireless keyboard. Point `battery_level:` at any sensor reading 0–100. See [Battery level](#battery-level).
@@ -564,6 +564,29 @@ sensor:
       - sliding_window_moving_average:
           window_size: 3
           send_every: 1
+```
+
+#### PC CPU and Memory Sensors
+
+How busy a Windows PC's CPU is and how much of its memory is free, both in %, as the [PC Helper](#pc-helper) on that PC reports them. They need `pc_helper:` in the YAML, and `$Stats` set in that PC's `pc_helper.bat`, which sends neither otherwise: `$Stats = 5` for a reading every 5 seconds. They keep reading while another host is active, and go unknown 10 seconds after the PC was last heard.
+
+* **keyboard_id** (Required, ID): The ID of the `espidf_ble_keyboard` component.
+* **type** (Required, string): `pc_cpu`, the CPU load, or `pc_mem_free`, the free memory.
+* **slot** (Required, 0–9): The PC's host slot, the `$Slot` in its `pc_helper.bat`.
+* **name** (Optional, string): Friendly entity name shown in Home Assistant.
+
+```yaml
+sensor:
+  - platform: espidf_ble_keyboard
+    keyboard_id: my_keyboard
+    type: pc_cpu
+    slot: 0
+    name: "PC CPU"
+  - platform: espidf_ble_keyboard
+    keyboard_id: my_keyboard
+    type: pc_mem_free
+    slot: 0
+    name: "PC Free Memory"
 ```
 
 #### Proximity Automations
@@ -2351,9 +2374,10 @@ Bluetooth only goes one way: the keyboard can't see where a PC's cursor really i
 - **The cursor and the monitors.** `mouse_goto` goes straight there from where the cursor really is, not by the desktop's corner, over up to six monitors, then asks the PC where it landed and corrects itself. So it is exact without hand calibration, at any pointer speed, and quick, a fraction of a second; it learns the PC's scale as it goes. `mouse_abs_save` and `mouse_abs_restore` save and restore the real cursor, even after a physical mouse has moved it. The [Position Finder](#calibrating-with-the-position-finder) draws the PC's real monitors, numbered as your `monitors:` list numbers them, and follows the cursor with a dot and its coordinates. Its `mouse_goto` value takes each spot the cursor stops at outside the Finder, so point at a spot, hold it there a moment, then **Copy** it for a button or macro.
 - **The volume and mute.** `pc_volume` (`34%`) and `pc_mute` (`on`/`off`) are values for [LCD panels](#lcd-panels) and `lit:`, and a pot follows the real level with `["pot",{"level":"pc_volume","inc":2}]` (Windows moves 2% a press).
 - **The app in front.** `pc_app` is its process name, such as `chrome` or `vlc`, for a panel, and `if:` branches on it: `if:pc_app=vlc,mpc-hc64: play_pause || combo:0x00:0x3E` plays or pauses in a player and refreshes elsewhere. Window titles are never sent.
+- **The CPU load and the free memory,** if you turn them on with `$Stats` in the .bat: `pc_cpu` (`34%`) and `pc_mem_free` (`65%`) for panels and pots, and [Home Assistant sensors](#pc-cpu-and-memory-sensors) for each PC if you add them. A panel line can change colour with the reading: `["CPU","pc_cpu","colour:50=#30d158,80=#ffb000,#ff3b30"]` is green up to 50%, amber up to 80% and red above.
 - **A click without moving the cursor,** if you turn it on: `pc_click` has the PC Helper click at a spot. See [Clicking without moving the cursor](#clicking-without-moving-the-cursor).
 
-A reading counts only while its PC is the active host and has been heard in the last 10 seconds; otherwise everything works as it does without the PC Helper.
+A reading counts only while its PC is the active host and has been heard in the last 10 seconds; otherwise everything works as it does without the PC Helper. Only the Home Assistant sensors follow their PC whichever host is active.
 
 ```yaml
 espidf_ble_keyboard:
@@ -2369,6 +2393,8 @@ $b = [byte[]]::new(32); [Security.Cryptography.RandomNumberGenerator]::Create().
 ```
 
 **On the PC.** Copy [`docs/pc_helper.bat`](docs/pc_helper.bat) somewhere and open it in Notepad. At the top, set `$Keyboard` to the keyboard's address (its IP, or `name.local`), `$Key` to the same key, and `$Slot` to this PC's host slot, counting from 0 as `hosts:` does. Double-click it: a dot appears in the tray, green once the keyboard answers, orange while it doesn't, grey when paused. Its menu pauses it, opens the keyboard's page, or exits. To start it with Windows, put a shortcut to it in the Startup folder (Win+R, `shell:startup`). Each PC runs its own copy with its own slot, up to four.
+
+**The CPU load and the free memory** are off until you set `$Stats` at the top of the .bat to the seconds between readings, such as `5`; 2 is the least. The CPU load is the average since the last reading, over all cores, and the free memory is what Task Manager's % in use leaves. Both go with what the PC Helper sends every 2 seconds anyway. They are off to begin with because values that change every few seconds also update the [LCD Values](#lcd-panels) sensor in Home Assistant each time, if you have one. Windows doesn't give a CPU temperature without administrator rights, so there is none.
 
 **When the dot stays orange,** the address, key or port is wrong, or the keyboard was built without `pc_helper:`. **Host Actions → PC Helper** on the keyboard's page lists every PC Helper it has heard, and a wrong key is named in the keyboard's log. So is a PC whose clock was put back: its readings are ignored until the clock passes where it was, or the keyboard restarts. To see what the PC Helper sends, run it from a command prompt after `set BLEKB_CONSOLE=1`.
 
@@ -3158,7 +3184,7 @@ The web control page uses these local HTTP endpoints (useful for custom integrat
 | `/api/ble_keyboard/screen` | GET | — | Desktop geometry (size, origin, monitors, goto scales) for the Position Finder |
 | `/api/ble_keyboard/goto_scale` | POST | `v` / `vx` / `vy` (scale), `save=1`, `reset=1` | Set `mouse_goto` calibration live (persist per host with `save`) |
 | `/api/ble_keyboard/goto_last` | GET | — | Last `mouse_goto` target (Windows coords) |
-| `/api/ble_keyboard/pc` | GET | — | Each [PC Helper](#pc-helper) heard since boot: slot, age, IP, cursor, monitors, volume, mute and app, whether it takes clicks, and the last `pc_click` answer. Only on a keyboard with `pc_helper:` |
+| `/api/ble_keyboard/pc` | GET | — | Each [PC Helper](#pc-helper) heard since boot: slot, age, IP, cursor, monitors, volume, mute, app, CPU load and free memory, whether it takes clicks, and the last `pc_click` answer. Only on a keyboard with `pc_helper:` |
 | `/api/ble_keyboard/status` | GET | — | Returns `{"connected":bool,"paired":bool,"device_name":"...",…}`. Its `edits` count goes up whenever Host Actions, an on-connect action, typing settings or the macros are saved, by anyone — the page reads those lists again when it moves. `timers` lists [timers](#running-an-action-later) still to fire as `[name, seconds left, slot]`, soonest first |
 | `/api/ble_keyboard/state` | GET | — | `/hosts`, `/status` and the drawn host's `/hidden`, `/repeat` and `/hold` replies in one object, and the macros as `[name, hash]` pairs (FNV-1a of the action, 8 hex digits) with `macro_max` and `macro_len`, how many it holds and how long one can be — what a [linked keyboard](#linking-a-second-keyboard) reads |
 | `/api/ble_keyboard/peers` | GET | — | Each linked keyboard's last `/state`, with `ok` and its `age` in seconds. Only on a keyboard with `peers:` |
