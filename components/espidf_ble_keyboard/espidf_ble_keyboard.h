@@ -904,12 +904,13 @@ class EspidfBleKeyboard : public Component
   /// happen on the ESPHome loop, like every other queued BLE update here.
   void queue_battery_notify() { pending_battery_notify_.store(true); }
 
-  void set_connected(bool connected, uint16_t conn_id) {
+  /// slot is the one the link was made to (slot_called_), -1 for the active one.
+  void set_connected(bool connected, uint16_t conn_id, int8_t slot = -1) {
     is_connected_ = connected;
     conn_id_ = conn_id;
     // Which slot this link was made for. Advertising only ever runs for the
-    // active slot, so that is the one a new connection belongs to.
-    link_slot_.store(connected ? (int8_t) active_slot_ : (int8_t) -1);
+    // active slot, but a switch may have come in between.
+    link_slot_.store(!connected ? (int8_t) -1 : slot >= 0 ? slot : (int8_t) active_slot_);
 #ifdef USE_BLE_KB_HOST_EVENTS
     if (connected) link_seq_.fetch_add(1);
 #endif
@@ -996,6 +997,11 @@ class EspidfBleKeyboard : public Component
   const HostSlot &get_host_slot(uint8_t slot) const { return hosts_[slot]; }
   const uint8_t *get_slot_addr(uint8_t slot) const { return slot_addrs_[slot]; }
   void assign_host_slot_(uint8_t slot, const esp_bd_addr_t addr, esp_ble_addr_type_t addr_type);
+  void clear_moved_host_(uint8_t slot, uint8_t to);
+  bool slot_certain_() const;
+  uint8_t slot_called_(const esp_bd_addr_t peer) const;
+  uint8_t slot_linked_(const esp_bd_addr_t peer) const;
+  bool may_pair_(const esp_bd_addr_t peer);
   bool save_host_slots_(bool or_nothing = false);
   bool restore_host_slot(uint8_t slot, const esp_bd_addr_t addr, esp_ble_addr_type_t addr_type);
   void remove_host_bonds_(uint8_t slot, const esp_bd_addr_t addr, bool keep_shared);
@@ -1043,7 +1049,7 @@ class EspidfBleKeyboard : public Component
   /// Slot holding this peer, compared by identity so a rotated address still
   /// matches, falling back to the raw address when no identity is available.
   /// -1 when no slot holds it.
-  int8_t find_slot_for_peer(const esp_bd_addr_t addr) const;
+  int8_t find_slot_for_peer(const esp_bd_addr_t peer) const;
 
   /// True when this slot's owner can be told apart from any other device. False
   /// means its stored address rotated beyond what we can resolve, so a returning
@@ -1259,11 +1265,13 @@ class EspidfBleKeyboard : public Component
   }
 #endif
 
-  /// Turn away a peer that bonded while the active slot was already taken. Called
+  /// Turn away a peer that bonded on a slot already taken, or one about to pair
+  /// that is paired on another slot (elsewhere), which keeps its bond. Called
   /// from the GAP handler; the disconnect and bond removal happen in loop().
-  void queue_host_reject(const esp_bd_addr_t addr, uint8_t slot) {
+  void queue_host_reject(const esp_bd_addr_t addr, uint8_t slot, bool elsewhere) {
     memcpy(reject_addr_, addr, sizeof(esp_bd_addr_t));
     reject_slot_ = slot;
+    reject_elsewhere_ = elsewhere;
     pending_host_reject_.store(true);
   }
 
@@ -1361,6 +1369,7 @@ class EspidfBleKeyboard : public Component
   std::atomic<bool> pending_host_reject_{false};
   esp_bd_addr_t reject_addr_{};
   uint8_t reject_slot_{0};
+  bool reject_elsewhere_{false};
   void publish_host_mac_();
   void remember_host_identity_();
   void reject_host_();

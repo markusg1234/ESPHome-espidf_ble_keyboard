@@ -198,7 +198,7 @@ espidf_ble_keyboard:
   on_pair_refused:
     then:
       - logger.log:
-          format: "Refused %s: its slot is taken"
+          format: "Refused %s: the line before says why"
           args: [mac.c_str()]
 
 button:

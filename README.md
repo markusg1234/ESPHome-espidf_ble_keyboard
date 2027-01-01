@@ -27,7 +27,7 @@ This is a custom [ESPHome](https://esphome.io) component that turns an ESP32 int
 * **Custom Text Input:** Send any text typed in Home Assistant directly to the paired host device.
 * **RSSI Sensor:** Read the signal strength (dBm) of the connected host on a configurable interval. Supports proximity-based automations via `on_rssi_above` / `on_rssi_below`.
 * **Host MAC Sensor:** Expose the Bluetooth address of the connected host, so automations can act on *which* machine is connected. Reports the stable identity address, so it holds even on Android and iOS where the connection address rotates.
-* **Bonded Slot Protection:** A host slot belongs to its host until you forget it. A stranger that pairs while a bonded slot is active is refused and its bond removed, instead of quietly taking the slot over.
+* **Bonded Slot Protection:** A host slot belongs to its host until you forget it. A stranger that pairs while a bonded slot is active is refused and its bond removed, instead of quietly taking the slot over. A device that is already paired on another slot is refused too, since pairing it twice would break the pairing it has.
 * **IR Codes:** With an IR LED and receiver on the ESP32, learn codes from your remotes on the web page and send them with `ir:<name>` from any key, macro or Host Action. The same hardware can show up in Home Assistant as an infrared emitter and receiver. See [IR codes](#ir-codes).
 * **PC Helper:** A small tray app for Windows, `docs/pc_helper.bat`, tells the keyboard what Bluetooth can't: where the cursor really is, the monitor layout, the volume and the app in front. `mouse_goto` then lands exactly, and panels, pots and `if:` can use the PC's volume and app. See [PC Helper](#pc-helper).
 * **Host Select and Events:** The hosts as a Home Assistant drop-down that switches on a pick and follows every switch, and YAML triggers for a host connecting, leaving, being switched to, or a stranger being refused. See [`select`](#select-platform-espidf_ble_keyboard) and [Host events](#host-events).
@@ -590,7 +590,7 @@ Four more triggers on the main component follow the hosts. Slots count from 0, a
 | `on_connect` | A slot's own host has connected and is ready for keys | `slot` (int), `mac` (string, as the [Host MAC](#host-mac) sensor shows it) |
 | `on_disconnect` | That host's link has gone | `slot` (int) |
 | `on_host_switch` | The active host changes, from anywhere | `from`, `to` (int) |
-| `on_pair_refused` | A device paired into a slot another host is bonded to, and was turned away | `mac` (string) |
+| `on_pair_refused` | A device was turned away: another host is bonded to the slot, or the device is [paired on another slot](#protecting-a-bonded-host-slot) | `mac` (string) |
 
 ```yaml
 espidf_ble_keyboard:
@@ -996,7 +996,7 @@ The keyboard supports up to 10 bonded hosts and can switch between them on the f
 2. **Switch to an empty slot** (e.g. slot 1) — the keyboard disconnects and starts advertising. Pair a new host; it is saved to that slot.
 3. **Switch back** — the keyboard disconnects from the current host and uses directed advertising to reconnect to the stored host. The target host reconnects automatically (no re-pairing needed).
 
-Each host slot uses a unique BLE address, so other bonded hosts won't interfere during pairing.
+Each host slot uses a unique BLE address, so other bonded hosts won't interfere during pairing. Your devices see each slot as a keyboard of its own, but pair a device with only one of them: [a second pairing is refused](#protecting-a-bonded-host-slot).
 
 Switching takes 1–3 seconds depending on the host OS. Text still waiting to be typed when you switch — the rest of a long paste — is dropped rather than typed on the next host.
 
@@ -1154,14 +1154,22 @@ espidf_ble_keyboard:
 
 Once a slot is bonded to a host, only that host can hold it. A different device that pairs while that slot is active is turned away: its bond is removed, it is disconnected, and the slot keeps its original host. To hand a slot to a different machine, forget it first.
 
+**A device can be paired on one slot at a time.** The ESP32 keeps one pairing for each device, so a second would replace the first, and the device would then be cut off each time it connects to its first slot. A device that is paired on one slot is therefore turned away when you pair it on another. To move it:
+
+1. On the web page's **Host Actions** card, pick the slot it is on and press **Forget Host**, twice.
+2. Remove the keyboard from the device's Bluetooth settings.
+3. Switch to the new slot and pair it there.
+
+On ESPHome 2026.9 and older the device isn't refused. It moves to the new slot, and its old one shows empty.
+
 This matters most on Android, which [cannot use a passkey with a BLE HID keyboard](#pairing-with-android) — pairing is unauthenticated, so anyone who scans for Bluetooth devices can attempt to pair. Without this, whoever paired last took over the active slot, and any automation keyed on the [active host sensor](#active-host-sensor) would have been none the wiser, because the slot number does not change when the device behind it does.
 
 A few things worth knowing:
 
-* **The refusal happens just after pairing, not instead of it.** The other device briefly shows as paired on its own screen before being dropped. That is expected — it is only at that point that the keyboard learns who connected. It ends up with no usable bond and cannot reconnect.
+* **A stranger is refused just after pairing, not before it.** The other device briefly shows as paired on its own screen before being dropped. That is expected — it is only at that point that the keyboard learns who connected. It ends up with no usable bond and cannot reconnect.
 * **Your own host is not locked out.** Hosts are matched by identity, so a phone returning on a rotated address, or re-pairing after you unpaired it, is recognised as the slot's owner and let straight back in. No forget needed.
 * **A slot with no live bond is still free to take.** After restoring a backup, or after a stale bond is cleared, the slot holds an address but no pairing keys — it accepts a new host as before, since refusing would leave no way back in. The slot picker marks these; such a host needs pairing again from its own side.
-* **Rejections are logged.** A warning naming the refused address and the slot it tried to take is the only notification you get, so check the logs if a device unexpectedly will not pair.
+* **Rejections are logged.** A warning names the refused address and the slot to forget first. The web page doesn't show it, so check the logs if a device unexpectedly will not pair, or use [`on_pair_refused`](#host-events).
 
 ### Host Switching from Home Assistant
 
@@ -4086,5 +4094,6 @@ After the first successful bond, reconnect behavior is typically stable.
 * **PC not waking from sleep:** Check that **USB Wake Support** (or similar) is enabled in your BIOS/UEFI Power Management settings.
 * **Re-pair after firmware update:** If the HID descriptor changes (e.g. after adding media keys), you must remove and re-pair the device in Windows Bluetooth settings.
 * **Hosts stop reconnecting after updating ESPHome to 2026.10 or later:** its ESP-IDF (5.5.6, and 6.1.1 from 2026.12) lets a paired host reconnect once after each restart and refuses it from then on. Versions of this component from before the fix are affected — update it and install again. A host that still won't reconnect has thrown its key away after being refused: pair it again once.
+* **A host connects and disconnects over and over,** while the web page doesn't show it connected and the log may show `rsn 0x3d`: with an older version of this component it was paired on two slots, and only the later pairing works. Press **Forget Host** on both slots, remove the keyboard from the host's Bluetooth settings, and pair it on one slot. See [Protecting a Bonded Host Slot](#protecting-a-bonded-host-slot).
 * **Web page slow to load or stalls on refresh, with `httpd_accept_conn: error in accept (23)` in the log:** the device has run out of network connections. Loading the page opens several at once and each finished request holds its connection briefly afterwards, so a refresh can use up the pool. With `web_control: true` the component reserves what the page needs, which raises the pool on its own — no config change required. If you still see it, set a larger value explicitly (it wins over the component's): add `CONFIG_LWIP_MAX_SOCKETS: "16"` (16 is the maximum) to the `sdkconfig_options` block. A page that is slow **only after the device has been idle**, with no such error in the log, is a different thing — that is Wi-Fi power saving. The example config above uses `power_save_mode: none` for this reason; if yours is set to `light` or `high`, the radio sleeps between beacons and the first load after a quiet spell pays for waking it up (measured here: 3.6s idle versus 1.3s warm). `none` costs a little more current, so it is the wrong trade on a battery device.
 * **A card still behaves as it did before an update:** usually the browser is still running the card files it loaded earlier. Open the dashboard in a private window: if the card is right there, clear the old copy from your usual browser. In Chrome or Edge, press F12, then right-click the reload button and choose **Empty Cache and Hard Reload** (it is only offered while F12's tools are open); a plain Ctrl+Shift+R may not reload the cards. In other browsers, clear the cached files. In the Companion app, use **Settings → Companion app → Reset frontend cache**. If the private window shows the old card too, the update isn't installed yet: check **Settings → Updates**.

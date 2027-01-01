@@ -29,6 +29,12 @@ web control page shows the matching version badge.
   that name each other can't loop.
 
 ### Fixed
+- **A host that connects and disconnects over and over.** The ESP32 keeps one pairing for each device, so
+  pairing a device on a second host slot broke the pairing it had, and nothing said so. It is now turned
+  away until its first slot is forgotten, and the log says which slot that is.
+- **A host saved on the wrong slot.** One that paired or hung up just as you switched could be saved on the
+  slot you switched to, and its own then showed empty while it was connected. Wrong addresses saved by
+  an older version are put right.
 - **A custom remote style could seem to have deleted itself, and then be lost.** When the keyboard was
   short of memory for a long style, the web page showed no custom styles, and saving another one went
   over it. The page now says it could not read them and keeps asking. Saving and deleting go by what the
